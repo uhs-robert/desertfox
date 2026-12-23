@@ -35,7 +35,8 @@ function setup(text: string, { caret = 0, keymap, ...deps }: Partial<KeyLoopDeps
 }
 
 test("every vim command that the keymap can bind has its engine keys here", () => {
-  const bindable = registry.list().filter((command) => command.modes?.includes("vim") && command.id.startsWith("vim.")).map((command) => command.id);
+  // `vim.keys` is the macro step, which carries engine keys itself.
+  const bindable = registry.list().filter((command) => command.modes?.includes("vim") && command.id.startsWith("vim.") && command.id !== "vim.keys").map((command) => command.id);
   assert.deepEqual(Object.keys(COMMAND_KEYS).sort(), bindable.sort());
 });
 
@@ -130,4 +131,12 @@ test("cancel ends a half-typed command, a count and a selection", () => {
     press("x");
     assert.equal(box.value, "ne two", `after ${half}`);
   }
+});
+
+test("a macro key does nothing in these hosts, and the key after it keeps its meaning", () => {
+  const { box, loop, press } = setup("abc");
+  assert.deepEqual(press("q"), ["handled"]);
+  assert.deepEqual(loop.typed_keys(), []);
+  press("x", "3", "@", "x");
+  assert.equal(box.value, "c", "x, then x with no count left");
 });

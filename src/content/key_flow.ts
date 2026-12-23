@@ -283,7 +283,8 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // Ahead of the sink, so the one-shot normal prefix reaches hint, caret and command line mode too. The other chords run only in normal and insert mode, which have no sink.
     if (run_browser_chord(token)) return "cancel";
     // A sink takes the token before the keymap, and "pass" lets the keymap see it.
-    if (deps.sink_of_(deps.get_mode_())?.on_token_(token, layout_fallback ? physical : null) === "handled") {
+    // The key a command waits for as its argument is the keymap's.
+    if (!awaiting_argument && deps.sink_of_(deps.get_mode_())?.on_token_(token, layout_fallback ? physical : null) === "handled") {
       reset_sequence_();
       return "cancel";
     }

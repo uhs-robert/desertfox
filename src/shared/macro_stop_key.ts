@@ -1,5 +1,5 @@
 // The stop key of a macro recording. While a macro records, the key that started it stops it, as in vim.
-// A page swaps it in its own keymap (`site/page_keymap_resolve.ts`). The browser module's tree and the check of its `run` request swap it here, so a locked page stops a recording the same way.
+// A page swaps it in its own keymap, in normal and in vim mode (`site/page_keymap_resolve.ts`). The browser module's tree and the check of its `run` request swap it here, so a locked page stops a recording the same way.
 
 import { ANY_KEY, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeLeaf } from "./prefix_tree.ts";

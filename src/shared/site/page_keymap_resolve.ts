@@ -95,7 +95,10 @@ const with_recording = (reply: PageKeymap, recording: string): PageKeymap => {
     const own = with_stop_for_record({ kind: "branch", children: mode.tree }).children;
     return [name, { ...mode, tree: stopped ? with_stop_over(own, stopped) : own }];
   }));
-  return { ...reply, ...(site_modes && { site_modes }), keymap: stopped ? { ...reply.keymap, modes: { ...reply.keymap.modes, normal: stopped } } : reply.keymap, recording };
+  // Vim mode has a record key of its own.
+  const { vim } = reply.keymap.modes;
+  const modes = { ...reply.keymap.modes, ...(stopped && { normal: stopped }), ...(vim && { vim: with_stop_for_record(vim) }) };
+  return { ...reply, ...(site_modes && { site_modes }), keymap: { ...reply.keymap, modes }, recording };
 };
 
 // The stored keymap trimmed for the page's addresses: the table's columns are resolved away, so the content script holds no rule logic. Undefined when no usable keymap is stored.

@@ -9,6 +9,6 @@ export const COUNTS_ITSELF_IN_CONTENT: ReadonlySet<string> = new Set(["find.next
 // One entry per run: "repeat" yields `count` copies of the args, or one run with the count in its args for a command that counts itself.
 export function args_for_count(args: CheckedArgs, count: number | undefined, rule: CountBehavior, counts_itself = false): CheckedArgs[] {
   if (count === undefined || rule === "ignore") return [args];
-  if (rule === "repeat") return counts_itself ? [count > 1 ? { ...args, count } : args] : Array.from({ length: count }, () => args);
+  if (rule === "repeat") return counts_itself ? [count > 1 ? { ...args, count } : args] : Array<CheckedArgs>(count).fill(args);
   return [{ ...args, [rule.param]: count }];
 }

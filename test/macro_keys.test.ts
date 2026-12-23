@@ -62,3 +62,17 @@ test("which-key under q lists the stored macros, and the tree when there are non
   assert.equal(bare.length, 1);
   assert.equal(bare[0]!.keys, "<key>");
 });
+
+test("vim mode has the record and play keys, and q alone stops there while a macro records", async () => {
+  const idle = create_matcher(compiled());
+  idle.feed("vim", "q");
+  assert.deepEqual(first_step(idle.feed("vim", "a")), { id: "macro.record", args: { reg: "a" } });
+  idle.feed("vim", "3");
+  idle.feed("vim", "@");
+  const play = idle.feed("vim", "@");
+  assert.deepEqual([first_step(play), play.kind_ === "match" && play.count], [{ id: "macro.play", args: { reg: "@" } }, 3]);
+  const recording = create_matcher((await page_keymap_for(storage_of(compiled()), ["https://a.test/"], "a"))!.keymap);
+  assert.equal(first_step(recording.feed("vim", "q"))?.id, "macro.stop");
+  recording.feed("vim", "r");
+  assert.deepEqual(first_step(recording.feed("vim", "q")), { id: "vim.replace", args: { char: "q" } });
+});

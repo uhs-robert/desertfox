@@ -9,6 +9,7 @@ This folder imports only `src/shared`.
 - `yank_message.ts`: the `register_yank` message for what one key wrote, the same for every host.
 - `own_edit.ts`: `as_own_edit` and `is_own_edit`, the flag that lets the mode's own edit past the block on typed characters.
 - `key_loop.ts`: the key flow with no content script: the session's sink, then the `vim` keymap section, then engine keys. The command line page and the background use it.
+- `vim_macro.ts`: the `vim.keys` macro step: its format, what a recording keeps, `q` and `@` in visual mode, and the replay. The `vim` bundle wires it to the session, and the recorder joins its steps.
 - `command_keys.ts`: the table from the args of a `vim.*` command to engine keys.
 
 Options for a host whose editor is not a plain field. The behavior is in `docs/design/keys.md`, "Vim mode":

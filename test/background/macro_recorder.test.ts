@@ -170,3 +170,30 @@ test("a request that fills the cap exactly is kept", async () => {
   await recorder.record([step("tab.new"), step("open.url")], { ok: true }, NORMAL);
   assert.equal((await recorder.stop(false)).steps.length, MAX_RECORDED_STEPS);
 });
+
+test("keys of a vim session join into one step, and the commands of those keys are dropped", async () => {
+  const { recorder } = make();
+  const keys = (text: string) => step("vim.keys", { args: { mode: "vim", keys: text } });
+  await recorder.start("a", false);
+  await recorder.record([step("vim.enter")], { ok: true }, NORMAL);
+  await recorder.record([step("vim.operator", { args: { operator: "delete" } })], { ok: true }, NORMAL);
+  await recorder.record([keys("d w")], { ok: true }, NORMAL);
+  await recorder.record([step("vim.find", { args: { char: "s" } }), step("vim.replace", { args: { char: "s" } })], { ok: true }, NORMAL);
+  await recorder.record([keys("x")], { ok: true }, NORMAL);
+  await recorder.record([step("mode.escape")], { ok: true }, NORMAL);
+  await recorder.record([keys("x")], { ok: true }, NORMAL);
+  assert.deepEqual((await recorder.stop(false)).steps, [step("vim.enter"), keys("d w x"), step("mode.escape"), keys("x")]);
+});
+
+test("a step still being checked when the stop arrives is stored, in the order the keys came", async () => {
+  const { recorder } = make();
+  const keys = (text: string) => step("vim.keys", { args: { mode: "vim", keys: text } });
+  await recorder.start("a", false);
+  let checked: (steps: BoundInvocation[]) => void = () => {};
+  const slow = recorder.record_page(new Promise((resolve) => void (checked = resolve)), { ok: true }, NORMAL);
+  const fast = recorder.record_page(Promise.resolve([keys("x")]), { ok: true }, NORMAL);
+  const stopped = recorder.stop(false);
+  checked([keys("d w")]);
+  await Promise.all([slow, fast]);
+  assert.deepEqual((await stopped).steps, [keys("d w x")]);
+});

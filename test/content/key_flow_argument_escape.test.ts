@@ -132,3 +132,10 @@ test("insert mode Escape is unchanged", () => {
   flow.handle_token_("<Escape>");
   assert.equal(state.get_mode_(), "normal");
 });
+
+test("the sink never sees the key a command waits for", () => {
+  const { flow, ran, sink_tokens } = make_flow("visual");
+  for (const key of ["f", "x", "l"]) flow.handle_token_(key);
+  assert.deepEqual(ran, ["caret.find", "caret.move"]);
+  assert.deepEqual(sink_tokens, ["f", "l"]);
+});

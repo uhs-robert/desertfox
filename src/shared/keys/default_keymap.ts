@@ -103,6 +103,8 @@ const VIM_KEYS: ModeBindings = {
   ".": { id: "vim.repeat" },
   u: { id: "vim.undo" },
   "<C-r>": { id: "vim.redo" },
+  q: { id: "macro.record" },
+  "@": { id: "macro.play" },
 };
 
 // The keys both visual modes share.
