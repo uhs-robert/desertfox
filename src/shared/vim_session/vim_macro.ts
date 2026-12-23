@@ -1,8 +1,9 @@
 // Macros of vim mode: what a recording keeps of a session's keys, and their replay.
 //
 // The step is `vim.keys { mode, keys }`.
+// `mode` is the mode the keys were pressed in, `vim` for normal, visual and Replace mode, and `insert` for the insert of a session.
 // `keys` holds the keys as the engine read them, one space between two tokens: `3 d w`, `" a p`, `f <Space>`, `v e d`. A count, a register name and a visual mode are keys like any other, so the step needs no field for them. A key token holds no space (Space is `<Space>`).
-// `mode` is the mode the keys were pressed in, `vim` for normal, visual and Replace mode.
+// In an insert a token that is no `<name>` is text, of one character or more, and can hold a tab or a line break: `h i <Backspace> <Space>`. Enter is `<Enter>` when the user pressed it and a line break when the editor or a paste put it there. `vim_insert_record.ts` says what is kept of an insert.
 // A command is reported when it completes, so a step never ends inside one. The recorder puts a command onto the step before it (`joined_vim_keys`), so a long edit is one step.
 //
 // The session calls `key_read_` and `mouse_took_`, and the host asks `on_token_` before the session's own.
@@ -25,7 +26,9 @@ export function joined_vim_keys(before: BoundInvocation | undefined, after: Boun
 }
 
 export type VimMacroDeps = {
-  session_: () => Pick<ReturnType<typeof create_session>, "peek_" | "feed_key_" | "on_token">;
+  session_: () => Pick<ReturnType<typeof create_session>, "peek_" | "feed_key_" | "on_token" | "open_insert_">;
+  // Runs one key in the open insert (`vim_insert_replay.ts`). False when it had no effect.
+  press_insert_key_: (key: string) => boolean;
   // The focused field while vim mode is on there.
   vim_field_: () => unknown;
   record_: (keys: string) => void;
@@ -80,14 +83,17 @@ export function create_vim_macro(deps: VimMacroDeps) {
       deps.hand_back_([...parse.typed, `<${key}>`]);
       return "handled";
     },
-    // Runs recorded keys as if typed, in the field that is in vim mode now. Fails with no message at the first key that found nothing to act on, and with one when the field or the mode is gone before the last key.
-    async replay_(keys: string): Promise<Outcome> {
+    // Runs recorded keys as if typed, in the field that is in vim mode now, or in the open insert of its session. Fails with no message at the first key of vim mode that found nothing to act on, and with one when the field or the mode is gone before the last key.
+    async replay_(keys: string, in_insert = false): Promise<Outcome> {
       const field = deps.vim_field_();
       const session = deps.session_();
       let outcome: Outcome = { ok: true };
       muted = true;
       for (const key of keys.split(" ")) {
-        if (!field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
+        if (in_insert && session.open_insert_()) {
+          // Awaited, because a framework reads the page's edit in a microtask, which has to come before the next key.
+          outcome = await (deps.press_insert_key_(key) ? outcome : { ok: false, message: `Macro stopped at ${key}` });
+        } else if (in_insert || !field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
         else {
           // The store holds the registers, so the one this key reads is fetched first: the name after `"`, or the register of a put or of a repeated put.
           const { parse, last_change } = session.peek_();

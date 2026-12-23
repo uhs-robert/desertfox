@@ -41,7 +41,8 @@ function fresh_page(text = "abc def") {
   const frame = { field: undefined as FakeTextarea | undefined | null, replay: undefined as (() => void) | undefined };
   frame.field = new FakeTextarea(fake_root(editor));
   host.connect({
-    request_bundle_: (name) => new Promise<boolean>((resolve) => (requested.push(name), answers.set(name, resolve))),
+    // The `text` bundle, which every start of the mode asks for, comes at once.
+    request_bundle_: (name) => (name === "text" ? Promise.resolve(true) : new Promise<boolean>((resolve) => (requested.push(name), answers.set(name, resolve)))),
     on_idle_: () => {
       if (host.is_loading_() || !frame.replay) return;
       const replay = frame.replay;

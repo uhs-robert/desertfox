@@ -19,7 +19,7 @@ export type KeyLoopDeps<Field> = Omit<SessionDeps<Field>, "block" | "load_block_
   step_line?: (direction: "next" | "prev", count: number) => void;
 };
 
-// The keys each command stands for. The `vim` bundle registers the same ids one by one.
+// The keys each command stands for. The `vim` bundle registers a handler for each.
 export const COMMAND_KEYS: Record<string, (args: Args) => string[]> = {
   "vim.move": move_keys,
   "vim.find": find_keys,

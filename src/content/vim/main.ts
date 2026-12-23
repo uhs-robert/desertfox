@@ -6,14 +6,16 @@ import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { real_exec } from "../../shared/vim_session/direct_adapter.ts";
 import type { Exec, TextBox } from "../../shared/vim_session/direct_adapter.ts";
-import { EDIT_KEYS, find_keys, INSERT_KEYS, move_keys, OPERATOR_KEYS, search_keys, VISUAL_KEYS } from "../../shared/vim_session/command_keys.ts";
 import type { Args } from "../../shared/vim_session/command_keys.ts";
+import { COMMAND_KEYS } from "../../shared/vim_session/key_loop.ts";
 import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../../shared/default_settings.ts";
 import { CONFIG_STATUS_STORAGE_KEY, watch_stored } from "../../shared/storage_watch.ts";
 import type { BlockOps, Indent } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
-import type { RecordStep } from "../../shared/messages/content.ts";
+import type { RecordStep, ReplayEnd } from "../../shared/messages/content.ts";
 import { create_vim_macro } from "../../shared/vim_session/vim_macro.ts";
+import type { InsertView } from "../../shared/vim_session/vim_insert_record.ts";
+import { create_insert_press } from "../../shared/vim_session/vim_insert_replay.ts";
 import { create_session } from "../../shared/vim_session/session.ts";
 import { block_typed_text } from "./typed_text.ts";
 
@@ -21,10 +23,11 @@ declare const browser: MessagingBrowser;
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
+// `desertfox_insert` is what the `text` bundle reads of the insert of the session, to record its keys for a macro.
 // `desertfox_editor` is the `vim_editor` bundle, once loaded: the same for a code editor, whose hidden textarea is no box of the text.
 type BoxHook = { box_: (field: Element) => TextBox | undefined };
 type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps };
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps; desertfox_insert?: InsertView };
 const page = window as unknown as VimWindow;
 
 // A field the direct adapter reads is its own box. For the other kinds the box comes from the bundle that holds it: `vim_virtual` where `selectionStart` is null, `vim_rich` where the field has none. Undefined until that bundle is in.
@@ -51,8 +54,29 @@ function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
   const as_box = (element: Element | null) => (takes_vim_mode(element) && element!.isConnected ? (hook_of(element!)?.box_(element!) as (Element & TextBox) | undefined) : undefined);
+  const exec: Exec = (command, text) => page.desertfox_editor?.exec_(command, text) ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text);
+  // A macro plays in the page.
+  let is_playing: true | undefined;
+  const is_secret = () => is_secret_field(host.focused_());
+  const is_editor_ = () => kind_of(host.focused_()!) === "editor";
+  page.desertfox_insert = { insert_: () => (is_secret() ? undefined : session.open_insert_()), is_playing_: () => !!is_playing };
+  const press = create_insert_press({
+    exec_: exec,
+    is_editor_,
+    enter_: (shiftKey) => {
+      // The editor's own Enter would indent again, and the indent is in the macro as text.
+      if (is_editor_()) return exec("insertText", "\n");
+      const field = host.focused_()!;
+      const send = (type: string) => field.dispatchEvent(new KeyboardEvent(type, { key: "Enter", keyCode: 13, shiftKey, bubbles: true, cancelable: true, composed: true }));
+      const is_free = ["keydown", "keypress"].every(send) && host.focused_() === field;
+      if (is_free) document.execCommand(shiftKey ? "insertLineBreak" : "insertParagraph");
+      send("keyup");
+      return !is_free;
+    },
+  });
   const vim_macro = create_vim_macro({
     session_: () => session,
+    press_insert_key_: (key) => press(session.open_insert_()!, key),
     vim_field_: () => host.get_mode() === "vim" && host.focused_(),
     // Sent for every command, because only the background knows whether a macro records. It leaves before anything the command causes, so the steps keep their order.
     record_: (keys) => void browser.runtime.sendMessage({ type: "record_step", invocations: [{ id: "vim.keys", args: { mode: "vim", keys } }], outcome: { ok: true } } satisfies RecordStep),
@@ -65,7 +89,7 @@ function commands(host: PageHostApi): void {
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box_: as_box,
     // The focused field, not the box: `vim_virtual` makes a new box for each session, and a field seen as secret stays secret.
-    is_secret_: () => is_secret_field(host.focused_()),
+    is_secret_: is_secret,
     show_toast_: (message) => host.show_toast_(message),
     set_mode_: (mode) => {
       own_insert = mode === "insert";
@@ -79,31 +103,39 @@ function commands(host: PageHostApi): void {
     drop_held_: host.drop_held_,
     read_register_: read_stored,
     write_registers_: write_stored,
-    exec: (command, text) => page.desertfox_editor?.exec_(command, text) ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
+    exec,
   });
   // The key layer fills `register` and `count`. An empty register is none.
   const run = (keys: (args: Args) => string[]) => (args: Args) => session.run(keys(args), (args.register as string | undefined) || undefined, args.count as number | undefined);
-  host.register_handler_("vim.move", run(move_keys));
-  host.register_handler_("vim.find", run(find_keys));
-  host.register_handler_("vim.search", run(search_keys));
-  host.register_handler_("vim.enter_insert", run((args) => [INSERT_KEYS[args.where as string]!]));
-  host.register_handler_("vim.operator", run((args) => [OPERATOR_KEYS[args.operator as string]!]));
-  host.register_handler_("vim.edit", run((args) => [EDIT_KEYS[args.edit as string]!]));
-  host.register_handler_("vim.replace", run((args) => ["r", args.char as string]));
-  host.register_handler_("vim.replace_mode", run(() => ["R"]));
-  host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
-  host.register_handler_("vim.visual", run((args) => [VISUAL_KEYS[args.kind as string]!]));
-  host.register_handler_("vim.repeat", run(() => ["."]));
-  host.register_handler_("vim.undo", run(() => ["u"]));
-  host.register_handler_("vim.redo", run(() => ["<C-r>"]));
+  for (const id in COMMAND_KEYS) host.register_handler_(id, run(COMMAND_KEYS[id]!));
+  // Keys typed into the insert while a macro plays wait with the others: a mode with a sink holds its keys (`key_flow.ts`). Printable ones then type in the page, and the sink runs the others, which a page event cannot.
+  const hold_insert_keys = (): void => {
+    if (is_playing) return;
+    is_playing = true;
+    host.register_sink_("insert", {
+      on_token_: (token, physical) => {
+        const insert = session.open_insert_();
+        // With no `physical` the keymap has passed the key and it has no text.
+        return insert && physical === undefined && press(insert, token) ? "handled" : "pass";
+      },
+      exit: () => {},
+    });
+    const release = () => host.register_sink_("insert", (is_playing = undefined));
+    const ask_end = () => browser.runtime.sendMessage({ type: "replay_end" } satisfies ReplayEnd);
+    // A step that waits for a page makes the content script ask again, after this. So this asks a second time, and that answer comes after all of the content script's.
+    void ask_end().then(ask_end).then(release, release);
+  };
   // A start that still loads the bundle of its field. A macro runs `vim.enter` and the keys after it with no pause between them.
   let starting: Promise<unknown> | undefined;
   host.register_handler_("vim.keys", async (args) => {
+    hold_insert_keys();
     await starting;
-    return vim_macro.replay_(args.keys as string);
+    return vim_macro.replay_(args.keys as string, args.mode === "insert");
   });
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
+    // The keys wait for the load, so no insert starts without its recorder.
+    void host.run_command_("text.settle", "text", {});
     const field = host.focused_();
     // A field with no box (an editor with no instance, read-only, its own vim on or too large, or a field that left) answers a failure with no message: the entry handler ends the mode there and shows nothing, so the field types as plain insert.
     const begin = () => (host.get_mode() !== "vim" ? undefined : as_box(field) ? void session.start(args.back === 1) : { ok: false as const, message: "" });

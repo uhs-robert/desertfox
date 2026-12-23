@@ -20,7 +20,7 @@ function setup(entries: Map<Element | null, Invocation> = new Map()) {
       return entry;
     },
     read_text_: (field) => (field as unknown as FakeField).text,
-    record_: (steps) => void recorded.push(steps),
+    in_vim_: () => false, record_: (steps) => void recorded.push(steps),
   });
   // The page edits the field after the recorder saw the text before the edit.
   const edit = (field: FakeField, after: string) => {
@@ -133,7 +133,7 @@ test("a field that turns secret mid-session records nothing", () => {
   const secret = { name: "toggled", text: "" };
   let is_password = false;
   const recorded: Invocation[][] = [];
-  const recorder = create_text_recorder({ is_secret_: () => is_password, take_entry_: () => undefined, read_text_: () => secret.text, record_: (steps) => void recorded.push(steps) });
+  const recorder = create_text_recorder({ is_secret_: () => is_password, take_entry_: () => undefined, read_text_: () => secret.text, in_vim_: () => false, record_: (steps) => void recorded.push(steps) });
   recorder.on_input_(as_element(secret), "");
   secret.text = "pw";
   is_password = true;
@@ -211,7 +211,7 @@ test("a flush records the text the field held when it was asked for, not the tex
 
 test("a field that was a password at the edit is not recorded, though it reads as text by the time the bundle runs", () => {
   const recorded: Invocation[][] = [];
-  const recorder = create_text_recorder({ is_secret_: (_field, type) => type === "password", take_entry_: () => undefined, read_text_: () => field_a.text, record_: (steps) => void recorded.push(steps) });
+  const recorder = create_text_recorder({ is_secret_: (_field, type) => type === "password", take_entry_: () => undefined, read_text_: () => field_a.text, in_vim_: () => false, record_: (steps) => void recorded.push(steps) });
   assert.equal(recorder.on_input_(as_element(field_a), "", "password"), false);
   field_a.text = "pw";
   recorder.flush_();

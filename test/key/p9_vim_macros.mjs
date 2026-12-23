@@ -121,7 +121,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_label("vm_args", "VIM [N] recording @e");
     await press_keys("q");
     await wait_label("vm_args", "VIM [N]");
-    await wait_steps("e", [vim_keys("f <Space> 0 f q r q i"), { id: "text.insert", args: { text: "@q@" } }, { id: "mode.escape", args: {} }]);
+    await wait_steps("e", [vim_keys("f <Space> 0 f q r q i"), { id: "vim.keys", args: { mode: "insert", keys: "@ q @" } }, { id: "mode.escape", args: {} }]);
     await reset("ta", "abqcd e");
     await press_keys("@", "e");
     await wait_value("ta", "ab@q@qcd e");

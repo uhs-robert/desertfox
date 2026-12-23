@@ -320,7 +320,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "any",
       run: (request, sender) => {
         // The turn is entered before the first await, so records land in arrival order and a `.` that arrives next waits for this write.
-        const origin = { ...(text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }), ...(request.pick === true && { from_pick: true }) };
+        const origin = { ...(text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }), ...(request.pick === true && { from_pick: true }), ...(request.vim_insert === true && { vim_insert: true }) };
         const checked = repeat_memory.in_turn(async (unqueued) => {
           await get_config();
           const steps = page_steps(request, (id) => registry.get(id), { search_engines: await deps.get_search_engine_names(), containers: await container_names() });

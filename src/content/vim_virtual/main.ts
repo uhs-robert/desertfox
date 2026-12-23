@@ -61,7 +61,7 @@ function start(host: PageHostApi): void {
     // Undefined when the focus is in no kept field, so the `vim` bundle runs the page's own command.
     exec_: (command, text) => {
       const field = focused_kept();
-      return field && boxes.exec_(field, command, text);
+      return field && boxes.exec_(field, command, text, host.get_mode() === "insert");
     },
   };
   // The `vim` bundle calls it to load this bundle. Loading is all it does.

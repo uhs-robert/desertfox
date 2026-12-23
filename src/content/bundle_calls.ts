@@ -66,6 +66,7 @@ type BundleCalls = {
   "ui.badge": { bundle: "ui"; args: Partial<BadgeState> };
 
   "text.input": { bundle: "text"; args: { field_: Element; before_: string; type_?: string | undefined; autocomplete_?: string | undefined } };
+  "text.settle": { bundle: "text"; args: Record<string, never> };
   "text.flush": { bundle: "text"; args: { after_?: string | undefined } };
 
   "item.start": { bundle: "item"; args: { selectors?: string[] | undefined; resume?: boolean | undefined } };

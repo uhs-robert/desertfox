@@ -25,7 +25,8 @@ export type BundleHandler = (args: Record<string, unknown>) => HandlerResult;
 
 // What a bundle sees of the host.
 export type BundleHostApi = {
-  register_sink_: (mode: Mode, sink: Sink) => void;
+  // Without a sink the mode has none any more.
+  register_sink_: (mode: Mode, sink: Sink | undefined) => void;
   // The args of an id in `bundle_calls.ts` are typed there. Any other id takes a record.
   register_handler_: <Id extends string>(command_id: Id, handler: (args: ArgsOf<Id>) => HandlerResult) => void;
   // Any mode, the same path as a key that changes mode. A bundle uses it to enter its own mode.
@@ -81,7 +82,7 @@ export function settle(call: () => HandlerResult): Promise<Outcome> {
 }
 
 export function create_bundle_host() {
-  const sinks = new Map<Mode, Sink>();
+  const sinks = new Map<Mode, Sink | undefined>();
   const handlers = new Map<string, BundleHandler>();
   // "hidden": the page went into the back-forward cache before the answer came, which then never comes.
   const loads = new Map<BundleName, Promise<boolean | "hidden">>();

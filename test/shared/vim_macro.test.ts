@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_session } from "../../src/shared/vim_session/session.ts";
 import { create_vim_macro, joined_vim_keys, MAX_VIM_KEYS_CHARS } from "../../src/shared/vim_session/vim_macro.ts";
+import { create_insert_press } from "../../src/shared/vim_session/vim_insert_replay.ts";
 import type { Register } from "../../src/shared/vim_edit/index.ts";
 import { plain_box } from "../support/plain_box.ts";
 
@@ -16,6 +17,7 @@ function setup(text: string, { caret = 0, secret = false, registers = {} as Reco
   const macro = create_vim_macro({
     session_: () => session,
     vim_field_: () => page.mode === "vim" && page.field,
+    press_insert_key_: (key) => press(session.open_insert_()!, key),
     record_: (keys) => void recorded.push(keys),
     hand_back_: (keys) => void handed.push([...keys]),
   });
@@ -37,6 +39,7 @@ function setup(text: string, { caret = 0, secret = false, registers = {} as Reco
     write_registers_: (wrote) => wrote.forEach(({ name, register }) => (registers[name] = register)),
     exec,
   });
+  const press = create_insert_press({ exec_: exec, enter_: () => false, is_editor_: () => false });
   session.start();
   return { box, page, session, macro, recorded, handed, toasts, reads };
 }
@@ -165,6 +168,30 @@ test("q and @ in visual mode go back to the keymap with their count, and stay ar
   assert.equal(handed.length, 1);
   macro.on_token_("q");
   assert.deepEqual(handed[1], ["<q>"]);
+});
+
+test("insert keys run in the open insert only, and Escape gives `.` the text they typed", async () => {
+  const { box, page, session, macro } = setup("one two");
+  assert.deepEqual(await macro.replay_("x", true), { ok: false, message: "Macro needs vim mode in a field" });
+  assert.equal(box.value, "one two");
+  await macro.replay_("c w");
+  assert.deepEqual(await macro.replay_("a b c <Backspace> d", true), { ok: true });
+  assert.equal(box.value, "abd two");
+  page.mode = "vim";
+  session.start(true);
+  assert.deepEqual(await macro.replay_("w ."), { ok: true });
+  assert.equal(box.value, "abd abd");
+});
+
+test("an insert key with no effect, or whose edit takes the field away, stops the replay with a message", async () => {
+  const stopped = setup("one");
+  await stopped.macro.replay_("i");
+  assert.deepEqual(await stopped.macro.replay_("a <Tab> b", true), { ok: false, message: "Macro stopped at <Tab>" });
+  assert.equal(stopped.box.value, "aone");
+  const gone = setup("one", { on_input: () => void (gone.page.field = undefined) });
+  await gone.macro.replay_("i");
+  assert.deepEqual(await gone.macro.replay_("a b", true), { ok: false, message: "Macro needs vim mode in a field" });
+  assert.equal(gone.box.value, "aone");
 });
 
 test("steps join up to the size of one step, and never across modes or other commands", () => {
