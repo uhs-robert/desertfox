@@ -14,16 +14,16 @@ const shown = (marked: string) => {
 };
 const keys = (was: string, now: string) => edit_keys(shown(was), shown(now)).join(" ");
 
-const setup = (marked: string, { multiline = true, editor = false, enter = false } = {}) => {
+const setup = (marked: string, { multiline = true, editor = false, enter = false, enter_with = [] as unknown[] } = {}) => {
   const { text_, start_, end_ } = shown(marked);
   const plain = plain_box(text_);
   const box: TextBox = plain.box;
   if (multiline) Object.assign(box, { localName: "textarea" });
   box.setSelectionRange(start_, end_);
   const insert = { box, inputs: 0, moved: false };
-  const press = create_insert_press({ exec_: plain.exec, enter_: () => (enter ? false : plain.exec("insertText", "\n")), is_editor_: () => editor });
+  const press = create_insert_press({ exec_: plain.exec, enter_: (...held) => (enter_with.push(...held), enter ? false : plain.exec("insertText", "\n")), is_editor_: () => editor });
   const marked_now = () => (box.selectionStart === box.selectionEnd ? `${box.value.slice(0, box.selectionStart!)}|${box.value.slice(box.selectionEnd!)}` : `${box.value.slice(0, box.selectionStart!)}|${box.value.slice(box.selectionStart!, box.selectionEnd!)}|${box.value.slice(box.selectionEnd!)}`);
-  return { box, insert, marked_now, press: (tokens: string) => tokens.split(" ").map((token) => press(insert, token)) };
+  return { box, insert, marked_now, press_in: press, press: (tokens: string) => tokens.split(" ").map((token) => press(insert, token)) };
 };
 const pressed = (marked: string, tokens: string, options = {}) => {
   const { press, marked_now } = setup(marked, options);
@@ -123,6 +123,28 @@ test("a key that has no effect answers false: an Enter that the page ignores, a 
   const put_back = create_insert_press({ exec_: () => insert.inputs++, enter_: () => false, is_editor_: () => false });
   assert.equal(put_back(insert, "x"), true, "the page got the edit and took it back");
   assert.equal(box.value, "ab");
+});
+
+test("Enter tells the page of Shift and Ctrl", () => {
+  const enter_with: unknown[] = [];
+  setup("|", { enter_with }).press("<Enter> <S-Enter> <C-Enter>");
+  assert.deepEqual(enter_with, [false, false, true, false, false, true]);
+});
+
+test("Up and Down never land inside an emoji", () => {
+  assert.equal(pressed("\u{1f600}\na|b", "<ArrowUp>"), "|\u{1f600}\nab");
+  assert.equal(pressed("a|b\n\u{1f600}", "<ArrowDown>"), "ab\n|\u{1f600}");
+  assert.equal(pressed("abc|\na\u{1f600}", "<ArrowDown>"), "abc\na\u{1f600}|", "the end of a shorter line");
+});
+
+test("the column that Up and Down keep ends with its insert", () => {
+  const { box, press, press_in, marked_now } = setup("abcd|\nx\nefgh");
+  press("<ArrowDown>");
+  box.setSelectionRange(1, 1);
+  const next = { box, inputs: 0 };
+  press_in(next, "<ArrowDown>");
+  press_in(next, "<ArrowDown>");
+  assert.equal(marked_now(), "abcd\nx\ne|fgh");
 });
 
 test("a caret key marks the insert as moved, so `.` and undo treat it as they do for the user's own", () => {

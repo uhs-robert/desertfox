@@ -194,6 +194,18 @@ test("an insert key with no effect, or whose edit takes the field away, stops th
   assert.equal(gone.box.value, "aone");
 });
 
+test("an insert key that throws ends the replay, and the user's next commands are recorded", async () => {
+  const { box, session, macro, recorded } = setup("one");
+  await macro.replay_("i");
+  const value = Object.getOwnPropertyDescriptor(box, "value")!;
+  Object.defineProperty(box, "value", { get: () => { throw new Error("the editor is gone"); }, configurable: true });
+  await assert.rejects(macro.replay_("x", true));
+  Object.defineProperty(box, "value", value);
+  session.start();
+  session.run(["l"], undefined, undefined);
+  assert.deepEqual(recorded, ["l"]);
+});
+
 test("steps join up to the size of one step, and never across modes or other commands", () => {
   const keys = (text: string, mode = "vim") => ({ id: "vim.keys", args: { mode, keys: text } });
   assert.deepEqual(joined_vim_keys(keys("d w"), keys("x")), keys("d w x"));

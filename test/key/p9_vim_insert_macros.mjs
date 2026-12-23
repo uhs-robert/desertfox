@@ -286,6 +286,66 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_steps("k", [vim("i"), insert("a <Tab>"), ESCAPE]);
   });
 
+  await run_case("Ctrl-Enter goes to the page with its Ctrl, and one that the page ignores breaks no line and stops nothing", async () => {
+    await vim_on("vi_ctrl_enter", TEXTAREA, "", `document.getElementById("f").addEventListener("keydown", (event) => { if (event.key !== "Enter") return; event.preventDefault(); if (event.ctrlKey) event.target.setRangeText("\\n", event.target.selectionStart, event.target.selectionEnd, "end"); else event.target.value = ""; })`);
+    await record("vi_ctrl_enter", "k", "i", "a", ...with_ctrl("Return"), "b");
+    await wait_text("a\nb");
+    await wait_steps("k", [vim("i"), insert("a <C-Enter> b"), ESCAPE]);
+    await reset("");
+    await press_keys("@", "k");
+    await wait_text("a\nb");
+
+    await vim_on("vi_ctrl_enter2", TEXTAREA, "");
+    await record("vi_ctrl_enter2", "k", "i", "a", ...with_ctrl("Return"), "b");
+    await wait_text("ab");
+    await wait_steps("k", [vim("i"), insert("a <C-Enter> b"), ESCAPE]);
+    await reset("");
+    await press_keys("@", "k");
+    await wait_text("ab");
+  });
+
+  await run_case("a macro played while another records is one step, also in an editor that makes the edits itself", async () => {
+    const own_edits = `document.getElementById("f").addEventListener("beforeinput", (event) => { event.preventDefault(); event.target.setRangeText(event.data ?? "", event.target.selectionStart, event.target.selectionEnd, "end"); })`;
+    for (const [page, script] of [["vi_nested", ""], ["vi_nested_own", own_edits]]) {
+      await store_macro("r", [vim("A"), insert("m a c")]);
+      await vim_on(page, TEXTAREA, "", script);
+      await press_keys("q", "s");
+      await wait_label(page, "VIM [N] recording @s");
+      await press_keys("@", "r");
+      await wait_text("mac");
+      await sleep(300);
+      await press_keys("x");
+      await wait_text("macx");
+      await escape();
+      await wait_label(page, "VIM [N] recording @s");
+      await press_keys("q");
+      await wait_label(page, "VIM [N]");
+      await wait_steps("s", [{ id: "macro.play", args: { reg: "r" } }, insert("x"), ESCAPE]);
+      await reset("");
+      await press_keys("@", "s");
+      await wait_text("macx");
+    }
+  });
+
+  await run_case("a number deleted to a bare exponent replays as the number", async () => {
+    await vim_on("vi_exponent", '<input id="f" type="number">', "1e3");
+    await record("vi_exponent", "c", "A", ...key("BackSpace"), "4");
+    await wait_text("1e4");
+    await reset("1e3");
+    await press_keys("@", "c");
+    await wait_text("1e4");
+  });
+
+  await run_case("a Tab and a function key pressed in the insert while a macro plays reach the page after it", async () => {
+    await vim_on("vi_held_page", TEXTAREA, "", `document.body.dataset.keys = ""; document.getElementById("f").addEventListener("keydown", (event) => { if (!event.isTrusted) document.body.dataset.keys += event.key + " "; })`);
+    await store_macro("n", [vim("i"), insert("a"), PAUSE, insert("b")]);
+    await press_keys("@", "n");
+    await wait_text("a");
+    await press_keys(...key("Tab"), ...key("F9"), "c");
+    await wait_text("abc");
+    await poll_until("the page to get both keys", async () => (await in_active_tab("document.body.dataset.keys")) === "Tab F9 ");
+  });
+
   await run_case("a click in the insert is told and left out", async () => {
     await vim_on("vi_click", TEXTAREA, "one two");
     await press_keys("q", "l");

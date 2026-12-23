@@ -198,7 +198,7 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     },
     kept_of_: kept_of,
     // Vim mode's `execCommand` for a kept field: one edit over the kept selection, or one step of undo or redo. True when it landed.
-    // In an insert only a macro calls it. A delete there can leave a number that is none yet (`3.`), which the browser keeps and `value` reads without its end, so the end goes too.
+    // In an insert only a macro calls it. A delete there can leave a number that is none yet, which the browser keeps. `value` reads `3.` without its end and `1e` as empty, and the macro goes on from what it read.
     exec_(field: VirtualField, command: "insertText" | "delete" | "undo" | "redo", text = "", in_insert = false): boolean {
       const state = fresh_history(field, kept.get(field) ?? create(field));
       if (command === "undo" || command === "redo") return walk(field, state, command);
@@ -206,8 +206,8 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       const insert = command === "delete" ? "" : text;
       const caret = state.start_ + insert.length;
       const next = value.slice(0, state.start_) + insert + value.slice(state.end_);
-      const land = (result: string): boolean => write(field, state, result, insert ? "insertText" : "deleteContentBackward", insert, caret);
-      return land(next) || (in_insert && !insert && field.type === "number" && land(next.replace(/\D+$/, "")));
+      const is_partial = in_insert && !insert && field.type === "number" && deps.sanitized_(field, next) !== next;
+      return write(field, state, is_partial ? next.replace(/.*e.*|\D+$/i, "") : next, insert ? "insertText" : "deleteContentBackward", insert, caret);
     },
     // A typed edit in an insert of the session, from a trusted `beforeinput`: the same write, at the kept caret. Undefined for an input type this file leaves to the browser (a line break, a composition, a cut, the page's undo).
     typed_(field: VirtualField, input_type: string, data: string): boolean | undefined {

@@ -89,25 +89,29 @@ export function create_vim_macro(deps: VimMacroDeps) {
       const session = deps.session_();
       let outcome: Outcome = { ok: true };
       muted = true;
-      for (const key of keys.split(" ")) {
-        if (in_insert && session.open_insert_()) {
-          // Awaited, because a framework reads the page's edit in a microtask, which has to come before the next key.
-          outcome = await (deps.press_insert_key_(key) ? outcome : { ok: false, message: `Macro stopped at ${key}` });
-        } else if (in_insert || !field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
-        else {
-          // The store holds the registers, so the one this key reads is fetched first: the name after `"`, or the register of a put or of a repeated put.
-          const { parse, last_change } = session.peek_();
-          const change = key === "." ? last_change : undefined;
-          const puts = !parse.wait && /^p$/i.test(`${change?.keys ?? key}`);
-          const name = parse.wait === "register" ? key : puts ? ((change ?? parse).register ?? '"') : undefined;
-          refused = false;
-          // Never rejects: the session turns a page error into the end of the mode, and a register that cannot be read is empty.
-          outcome = await session.feed_key_(key, name && storage_name(name), puts);
-          if (refused) outcome = { ok: false, message: "" };
+      try {
+        for (const key of keys.split(" ")) {
+          if (in_insert && session.open_insert_()) {
+            // Awaited, because a framework reads the page's edit in a microtask, which has to come before the next key.
+            outcome = await (deps.press_insert_key_(key) ? outcome : { ok: false, message: `Macro stopped at ${key}` });
+          } else if (in_insert || !field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
+          else {
+            // The store holds the registers, so the one this key reads is fetched first: the name after `"`, or the register of a put or of a repeated put.
+            const { parse, last_change } = session.peek_();
+            const change = key === "." ? last_change : undefined;
+            const puts = !parse.wait && /^p$/i.test(`${change?.keys ?? key}`);
+            const name = parse.wait === "register" ? key : puts ? ((change ?? parse).register ?? '"') : undefined;
+            refused = false;
+            // Never rejects: the session turns a page error into the end of the mode, and a register that cannot be read is empty.
+            outcome = await session.feed_key_(key, name && storage_name(name), puts);
+            if (refused) outcome = { ok: false, message: "" };
+          }
+          if (!outcome.ok || outcome.cancelled) break;
         }
-        if (!outcome.ok || outcome.cancelled) break;
+      } finally {
+        // An insert key throws where the page took the caret or the editor away.
+        muted = false;
       }
-      muted = false;
       return outcome;
     },
   };
