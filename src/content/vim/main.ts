@@ -77,6 +77,8 @@ function commands(host: PageHostApi): void {
       // The editor's own Enter would indent again, and the indent is in the macro as text.
       if (is_editor_()) return exec("insertText", "\n");
       const field = host.focused_()!;
+      // A page that takes the key can edit with no `beforeinput`.
+      replay_undo.before_edit_();
       const send = (type: string) => field.dispatchEvent(new KeyboardEvent(type, { key: "Enter", keyCode: 13, shiftKey, ctrlKey, bubbles: true, cancelable: true, composed: true }));
       const is_free = ["keydown", "keypress"].every(send) && host.focused_() === field;
       if (is_free && !ctrlKey) document.execCommand(shiftKey ? "insertLineBreak" : "insertParagraph");

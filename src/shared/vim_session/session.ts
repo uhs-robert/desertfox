@@ -193,7 +193,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (target === counted_box && text === counted_value) return;
     lose_history();
     const kept = deps.kept_groups_?.(text);
-    if (kept) ({ undo_: groups, redo_: redo_groups } = kept);
+    if (!kept) return;
+    ({ undo_: groups, redo_: redo_groups } = kept);
+    // They are handed out once, and the undo of a macro asks here again before its first step.
+    counted_box = target;
+    counted_value = text;
   };
 
   // Nothing typed in a password outlives the session, and no insert is left half-counted.

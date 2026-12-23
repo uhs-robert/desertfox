@@ -306,6 +306,27 @@ test("a rich editor that merged the replay into the edit before it takes one ste
   }
 });
 
+test("a replay that starts with u right after another replay leaves the first one a single undo", async () => {
+  const { box, replay, key } = setup(["abcdefgh"]);
+  await replay("x x x");
+  await replay("u");
+  assert.equal(box.value, "abcdefgh");
+  key("u");
+  assert.equal(box.value, "defgh");
+  key("u");
+  assert.equal(box.value, "abcdefgh");
+});
+
+test("in a secret field u after a replay of only u brings the edit back", async () => {
+  const { box, fields, replay, key } = setup(["abcdefgh"]);
+  fields[0]!.secret = true;
+  key("x", "x", "x");
+  await replay("u");
+  assert.equal(box.value, "cdefgh");
+  key("u");
+  assert.equal(box.value, "defgh");
+});
+
 test("a secret field goes back in one step and keeps no text, and an edit in between ends that", async () => {
   const { box, fields, page, replay, key, undo } = setup(["secret"]);
   fields[0]!.secret = true;
