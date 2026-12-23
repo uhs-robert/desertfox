@@ -52,16 +52,20 @@ export function create_vim_macro(deps: VimMacroDeps) {
     key_read_: ((key, { mode, parse }, result, secret) => {
       refused = result.refused;
       if (mode === "normal") by_mouse = false;
+      if (result.status) return;
       // `f`, `t`, `r` and Replace mode take a typed character. In a secret field such a command is left out whole.
       const takes_text = /replace/.test(mode + result.state.mode) || /^[ftr]$/i.test(parse.wait!);
-      if (!result.status && !by_mouse && !(secret && takes_text)) report(...parse.typed, key);
+      if (!by_mouse && !(secret && takes_text)) report(...parse.typed, key);
+      // The mode it ended in is kept, or the steps after it would run in another one.
+      else if (result.insert) report("i");
+      else if (!by_mouse && /^v/.test(mode) && result.state.mode === "normal") report("<Escape>");
     }) satisfies SessionDeps["key_read_"],
     mouse_took_: ((mode) => {
       // The keys that started this visual mode are recorded, so the macro has to leave it too.
       if (mode !== "normal" && !by_mouse) report("<Escape>");
       by_mouse = true;
     }) satisfies SessionDeps["mouse_took_"],
-    // `q` and `@` in a visual mode, where the session reads every key, go to the keymap with the count typed before them. `q` and `@` are fixed here: the session cannot see which keys the user bound.
+    // `q` and `@` in a visual mode, where the session reads every key, go to the keymap with the count typed before them, as the tokens `<q>` and `<@>`, which run the macro commands whatever the user bound to the two letters (`visual_macro_keys.ts`).
     on_token_: (key: string): "handled" | "pass" => {
       if (handed_back) return (handed_back--, "pass");
       const session = deps.session_();
@@ -73,7 +77,7 @@ export function create_vim_macro(deps: VimMacroDeps) {
       if (keys[1]) session.on_token("<Escape>");
       muted = false;
       handed_back = keys.length;
-      deps.hand_back_(keys);
+      deps.hand_back_([...parse.typed, `<${key}>`]);
       return "handled";
     },
     // Runs recorded keys as if typed, in the field that is in vim mode now. Fails with no message at the first key that found nothing to act on, and with one when the field or the mode is gone before the last key.

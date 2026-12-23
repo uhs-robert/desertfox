@@ -19,6 +19,7 @@ import { page_mode_trees_for } from "./page_keymap.ts";
 import { shown_steps } from "../shared/keys/mode_parents.ts";
 import { normal_tree_for, site_columns_for } from "../shared/site/site_columns.ts";
 import { warn_and_go } from "../shared/swallow.ts";
+import { VISUAL_MACRO_KEYS } from "../shared/visual_macro_keys.ts";
 import { compare_rows, panel_after_prefix } from "../shared/whichkey/rows.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
@@ -109,7 +110,11 @@ export async function list_keys(
   const own_only = request.mode === "item" && request.prefix.length === 0;
   const trees_keymap = keymap && own_only ? { ...keymap, mode_parents: without_item_parent(keymap.mode_parents) } : keymap;
   const mode_binds = trees_keymap && page_normal && !page_normal.all_off ? page_mode_trees_for(trees_keymap, columns, addresses[0])[request.mode as keyof CompiledKeymap["modes"]] : undefined;
-  const listed = mode_binds ?? (request.mode === "normal" ? page_normal?.tree : mode_root);
+  const tree = mode_binds ?? (request.mode === "normal" ? page_normal?.tree : mode_root);
+  // A key that visual mode gave back is no key of its own, so only its prefix lists it, under the command's name.
+  const visual_key = request.mode === "vim" ? VISUAL_MACRO_KEYS[request.prefix[0] as keyof typeof VISUAL_MACRO_KEYS] : undefined;
+  const label = visual_key && find_command((visual_key.children[ANY_KEY] as TreeLeaf).steps[0]!.invocation.id)?.label;
+  const listed: TreeBranch | undefined = visual_key ? { kind: "branch", children: { [request.prefix[0]!]: { ...visual_key, ...(label && { label }) } } } : tree;
   const root = listed && own ? (walks ? only_walked_keys(own, walks, listed) : only_own_keys(own, listed)) : listed;
   const shown = root && availability ? without_unavailable(root, availability) : root;
   const listed_panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);

@@ -73,7 +73,20 @@ test("a secret field records no key that carries a typed character, with an oper
   session.run(["v"], undefined, undefined);
   for (const key of ["F", "a", "r", "Q"]) macro.on_token_(key);
   session.run(["x"], undefined, undefined);
-  assert.deepEqual(recorded, ["v", "x"]);
+  assert.deepEqual(recorded, ["v", "<Escape>", "x"], "the replace ended visual mode, so x deletes one character");
+});
+
+test("a command that is left out still records the insert it entered, so the keys after it run in the same mode", () => {
+  const mouse = setup("one two three");
+  mouse.box.setSelectionRange(4, 7);
+  mouse.session.mouse_up();
+  mouse.session.run(["c"], undefined, undefined);
+  assert.deepEqual([mouse.page.mode, mouse.recorded], ["insert", ["i"]]);
+
+  const secret = setup("abcabc", { secret: true });
+  secret.session.run(["c"], undefined, undefined);
+  for (const key of ["t", "c"]) secret.macro.on_token_(key);
+  assert.deepEqual([secret.page.mode, secret.recorded], ["insert", ["i"]]);
 });
 
 test("commands on a mouse selection stay out, and a visual mode that was recorded is closed", () => {
@@ -141,8 +154,8 @@ test("q and @ in visual mode go back to the keymap with their count, and stay ar
   session.run(["v"], undefined, undefined);
   assert.equal(macro.on_token_("3"), "handled");
   assert.equal(macro.on_token_("@"), "handled");
-  assert.deepEqual(handed, [["3", "@"]]);
-  assert.deepEqual([macro.on_token_("3"), macro.on_token_("@")], ["pass", "pass"]);
+  assert.deepEqual(handed, [["3", "<@>"]]);
+  assert.deepEqual([macro.on_token_("3"), macro.on_token_("<@>")], ["pass", "pass"]);
   assert.equal(session.peek_().mode, "visual");
   // The count is gone, so this moves by one.
   macro.on_token_("l");
@@ -151,7 +164,7 @@ test("q and @ in visual mode go back to the keymap with their count, and stay ar
   assert.deepEqual(recorded, ["v", "l", "f @"]);
   assert.equal(handed.length, 1);
   macro.on_token_("q");
-  assert.deepEqual(handed[1], ["q"]);
+  assert.deepEqual(handed[1], ["<q>"]);
 });
 
 test("steps join up to the size of one step, and never across modes or other commands", () => {

@@ -76,3 +76,22 @@ test("vim mode has the record and play keys, and q alone stops there while a mac
   recording.feed("vim", "r");
   assert.deepEqual(first_step(recording.feed("vim", "q")), { id: "vim.replace", args: { char: "q" } });
 });
+
+test("the keys visual mode gives back run the macro commands, whatever the user bound to q and @", async () => {
+  const keymap = compiled({ vim: { Q: { id: "macro.record" }, q: { id: "vim.undo" }, "@": { id: "vim.redo" } } });
+  const reply = async (recording?: string) => create_matcher((await page_keymap_for(storage_of(keymap), ["https://a.test/"], recording))!.keymap);
+  const idle = await reply();
+  idle.feed("vim", "<q>");
+  assert.deepEqual(first_step(idle.feed("vim", "b")), { id: "macro.record", args: { reg: "b" } });
+  for (const key of ["3", "<@>"]) idle.feed("vim", key);
+  const play = idle.feed("vim", "b");
+  assert.deepEqual([first_step(play), play.kind_ === "match" && play.count], [{ id: "macro.play", args: { reg: "b" } }, 3]);
+  assert.equal(first_step((await reply("b")).feed("vim", "<q>"))?.id, "macro.stop");
+});
+
+test("which-key lists the visual keys under their prefix only", async () => {
+  const ask = (prefix: string[]) => list_keys(storage_of(compiled()), (id) => registry.get(id), { mode: "vim", prefix }, { macros: async () => [{ name: "a", description: "3 steps" }] });
+  const panel = await ask(["<@>"]);
+  assert.deepEqual([panel.title, panel.rows.map((row) => row.keys)], [(await ask(["@"])).title, ["a"]]);
+  assert.equal((await ask([])).rows.some((row) => /<[q@]>/.test(row.keys)), false);
+});
