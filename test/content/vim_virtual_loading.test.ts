@@ -18,6 +18,7 @@ class FakeInput {
   maxLength = -1;
   readOnly = false;
   autocomplete = "";
+  getAttribute = () => this.autocomplete;
   selectionStart = null;
   validity = { badInput: false };
   closest = () => null;

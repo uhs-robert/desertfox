@@ -11,7 +11,7 @@ import { FakeCm5, fake_root, install_page_globals } from "../support/fake_cm5.ts
 class FakeTextarea {
   localName = "textarea";
   type = "textarea";
-  autocomplete = "";
+  getAttribute = () => null;
   disabled = false;
   isConnected = true;
   isContentEditable = false;
