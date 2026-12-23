@@ -406,6 +406,23 @@ test("a delete at the end that leaves partial number text goes to the browser", 
   assert.equal(field.value, "1", "a delete that leaves a number writes");
 });
 
+test("a macro's delete that leaves partial number text writes what the browser would answer for it", () => {
+  for (const [value, left] of [["3.5", "3"], ["-3", ""], ["1e3", ""], ["1e-3", ""], ["12", "1"]] as const) {
+    const { field, boxes } = setup("number", value);
+    boxes.box_of_(field).setSelectionRange(value.length - 1, value.length);
+    assert.equal(boxes.exec_(field, "delete", undefined, true), true, value);
+    assert.equal(field.value, left, value);
+  }
+});
+
+test("a macro's delete that the page cancels is asked once", () => {
+  const { field, boxes } = setup("number", "123");
+  boxes.box_of_(field).setSelectionRange(2, 3);
+  field.cancel_input = true;
+  assert.equal(boxes.exec_(field, "delete", undefined, true), false);
+  assert.deepEqual([field.value, field.seen.length], ["123", 1]);
+});
+
 test("u and <C-r> refuse in a field the page made read-only, and the history waits", () => {
   const { field, keys } = setup("email", "ab@c.d");
   keys("x");

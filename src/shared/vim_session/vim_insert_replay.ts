@@ -7,20 +7,18 @@ import { move_once } from "../text_motion.ts";
 
 export type InsertPressDeps = {
   exec_: (command: "insertText" | "delete", text?: string) => unknown;
-  // Sends the page an Enter and breaks the line where the page left it alone. True when the page took it.
-  enter_: (shift: boolean) => boolean;
+  // Sends the page an Enter and breaks the line where the page left it alone. True when the page took it. Ctrl-Enter breaks no line of its own, as in Firefox, and is true even so.
+  enter_: (shift: boolean, ctrl: boolean) => boolean;
   // A code editor. Its Home goes to the first character of the line that is not blank, and to the line start from there.
   is_editor_: () => boolean;
 };
 
 // Answers a function that presses one key. It answers false for a key that had no effect, where the macro has to stop.
 export function create_insert_press(deps: InsertPressDeps) {
-  // The column that Up and Down keep over a shorter line.
-  let goal: number | undefined;
-  return (insert: { box: TextBox; moved?: boolean; inputs: number }, token: string): boolean => {
-    const { box, inputs } = insert;
-    const kept_goal = goal;
-    goal = undefined;
+  // `goal_` is the column that Up and Down keep over a shorter line.
+  return (insert: { box: TextBox; moved?: boolean; inputs: number; goal_?: number | undefined }, token: string): boolean => {
+    const { box, inputs, goal_ } = insert;
+    insert.goal_ = undefined;
     const text = box.value;
     const start = caret_of(box);
     const end = box.selectionEnd!;
@@ -33,7 +31,7 @@ export function create_insert_press(deps: InsertPressDeps) {
       return insert.inputs > inputs || box.value !== text;
     };
     if (!key || key === "Space") return edit(key ? " " : token);
-    if (key === "Enter") return deps.enter_(!!shift) || box.value !== text;
+    if (key === "Enter") return deps.enter_(!!shift, !!ctrl) || box.value !== text;
     const back = /Left|Ba/.test(key);
     const word = (unit: "word" | "word_end", direction: "back" | "forward", from: number): number => move_once(text, from, { unit, direction, big: false });
     // Firefox on Linux goes forward to the end of a word and back to the start of one.
@@ -51,14 +49,14 @@ export function create_insert_press(deps: InsertPressDeps) {
     }
     const row = row_start(text, caret);
     const last = row_end(text, caret);
-    const column = kept_goal ?? caret - row;
-    if (/[pn]$/.test(key)) goal = column;
+    const column = goal_ ?? caret - row;
+    if (/[pn]$/.test(key)) insert.goal_ = column;
     const first_character = first_non_blank_in_row(text, caret);
     const to = {
       ArrowLeft: step,
       ArrowRight: step,
-      ArrowUp: row && Math.min(row_start(text, row - 1) + column, row - 1),
-      ArrowDown: Math.min(last + 1 + column, row_end(text, last + 1)),
+      ArrowUp: row && base_start(text, Math.min(row_start(text, row - 1) + column, row - 1)),
+      ArrowDown: base_start(text, Math.min(last + 1 + column, row_end(text, last + 1))),
       Home: ctrl ? 0 : deps.is_editor_() && caret !== first_character ? first_character : row,
       End: ctrl ? text.length : last,
       a: text.length,

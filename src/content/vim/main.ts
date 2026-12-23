@@ -63,15 +63,15 @@ function commands(host: PageHostApi): void {
   const press = create_insert_press({
     exec_: exec,
     is_editor_,
-    enter_: (shiftKey) => {
+    enter_: (shiftKey, ctrlKey) => {
       // The editor's own Enter would indent again, and the indent is in the macro as text.
       if (is_editor_()) return exec("insertText", "\n");
       const field = host.focused_()!;
-      const send = (type: string) => field.dispatchEvent(new KeyboardEvent(type, { key: "Enter", keyCode: 13, shiftKey, bubbles: true, cancelable: true, composed: true }));
+      const send = (type: string) => field.dispatchEvent(new KeyboardEvent(type, { key: "Enter", keyCode: 13, shiftKey, ctrlKey, bubbles: true, cancelable: true, composed: true }));
       const is_free = ["keydown", "keypress"].every(send) && host.focused_() === field;
-      if (is_free) document.execCommand(shiftKey ? "insertLineBreak" : "insertParagraph");
+      if (is_free && !ctrlKey) document.execCommand(shiftKey ? "insertLineBreak" : "insertParagraph");
       send("keyup");
-      return !is_free;
+      return !is_free || ctrlKey;
     },
   });
   const vim_macro = create_vim_macro({
@@ -115,7 +115,7 @@ function commands(host: PageHostApi): void {
       on_token_: (token, physical) => {
         const insert = session.open_insert_();
         // With no `physical` the keymap has passed the key and it has no text. An Enter the page left alone reached it all the same, so it is never sent again.
-        return insert && physical === undefined ? (press(insert, token), "handled") : "pass";
+        return insert && physical === undefined && (press(insert, token) || token === "<Enter>") ? "handled" : "pass";
       },
       exit: () => host.register_sink_("insert", undefined),
     });
