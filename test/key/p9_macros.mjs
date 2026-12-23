@@ -35,4 +35,27 @@ export async function run_cases({ run_case, open_page, poll_until, press_keys, h
     await wait_event(mark, badge_is("p9mac_hint", "NORMAL"), "the plain badge after q");
   });
 
+  // Firefox itself answers "" from `.autocomplete` for these two tokens, which no fake field in a unit test does. The plain field shows that the recording takes typed text at all.
+  await run_case("a macro holds no text typed in a one-time-code or a card security code field", async () => {
+    await open_page("page", "p9mac_code", { new_tab: true });
+    await settle_focus();
+    const fields = [["plain", "off", "ok"], ["otp", "one-time-code", "482913"], ["csc", "cc-csc", "737"]];
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(fields.map(([id, autocomplete]) => `<input id="${id}" autocomplete="${autocomplete}">`).join(""))}); 0`);
+    let mark = events.length;
+    await press_keys("q", "s");
+    await wait_event(mark, badge_is("p9mac_code", "NORMAL recording @s"), "the recording badge after qs");
+    for (const [id, , typed] of fields) {
+      await in_active_tab(`document.getElementById("${id}").focus(); 0`);
+      await press_keys(typed);
+      await poll_until(`${id} to hold the typed text`, async () => (await in_active_tab(`document.getElementById("${id}").value`)) === typed);
+      await press_keys("-k", "Escape");
+      await poll_until(`Escape to leave ${id}`, async () => (await in_active_tab(`document.activeElement.id`)) !== id);
+    }
+    mark = events.length;
+    await press_keys("q");
+    await wait_event(mark, badge_is("p9mac_code", "NORMAL"), "the plain badge after q");
+    await poll_until("register s to hold the plain field's text", async () => (await read_register("s"))?.length > 0);
+    const texts = (await read_register("s")).filter((step) => step.id === "text.insert").map((step) => step.args.text);
+    expect(JSON.stringify(texts) === JSON.stringify(["ok"]), `register s holds the typed texts ${JSON.stringify(texts)}`);
+  });
 }

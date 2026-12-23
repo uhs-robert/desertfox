@@ -9,6 +9,9 @@ class FakeHTMLElement {
   isContentEditable = false;
   isConnected = true;
   autocomplete = "";
+  getAttribute(_name: string): string | null {
+    return null;
+  }
   events: string[] = [];
   focus_handler: (() => void) | undefined;
   event_handler: ((type: string) => void) | undefined;
