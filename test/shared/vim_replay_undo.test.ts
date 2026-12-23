@@ -1,0 +1,344 @@
+// One undo for a whole macro replay, without a page: the session over plain boxes that keep a history as Firefox does, and over ones that merge, lose or lack it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Exec, TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
+import { create_session } from "../../src/shared/vim_session/session.ts";
+import { create_vim_macro } from "../../src/shared/vim_session/vim_macro.ts";
+import { create_insert_press } from "../../src/shared/vim_session/vim_insert_replay.ts";
+import { create_replay_undo } from "../../src/shared/vim_session/vim_replay_undo.ts";
+import type { ReplayUndo } from "../../src/shared/vim_session/vim_replay_undo.ts";
+import { plain_box } from "../support/plain_box.ts";
+
+type Field = { box: TextBox; exec: Exec; secret?: boolean; type?: (text: string) => void };
+
+function setup(texts: string[], { wrap = (field: Field): Field => field, on_input = (_box: TextBox): void => {} } = {}) {
+  let command = "";
+  const fields = texts.map((text): Field => {
+    const plain = plain_box(text, 0, () => {
+      undo.count_(command);
+      session.count_input_({ inputType: command } as InputEvent);
+      on_input(plain.box);
+    });
+    return wrap({ box: plain.box, exec: plain.exec as Exec, type: (typed) => ((command = "insertText"), plain.type(typed)) });
+  });
+  const page = { field: fields[0]!, mode: "vim" };
+  const exec: Exec = (name, text) => {
+    undo.before_edit_();
+    command = name;
+    return page.field.exec(name, text);
+  };
+  const undo: ReplayUndo = create_replay_undo<Field>({ focused_: () => page.field, as_box_: (field) => field?.box, is_secret_: (field) => !!field.secret, session_: () => session });
+  const macro = create_vim_macro({
+    session_: () => session,
+    vim_field_: () => page.mode === "vim" && page.field,
+    press_insert_key_: (key) => press(session.open_insert_()!, key),
+    record_: () => {},
+    hand_back_: () => {},
+  });
+  const session = create_session<Field>({
+    key_read_: macro.key_read_,
+    kept_groups_: undo.take_,
+    focused_: () => page.field,
+    as_box_: (field) => field?.box,
+    is_secret_: () => !!page.field.secret,
+    show_toast_: () => {},
+    set_mode_: (mode) => void (page.mode = mode),
+    set_part_: () => {},
+    block: () => undefined,
+    indent: () => ({ width: 2, expand: true }),
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async () => undefined,
+    write_registers_: () => {},
+    exec,
+  });
+  const press = create_insert_press({ exec_: exec, enter_: () => false, is_editor_: () => false });
+  session.start();
+  // The steps of a macro: vim keys, or the insert keys after `insert:`, or the Escape between them.
+  let playing = false;
+  const play = async (...steps: string[]) => {
+    if (!playing) undo.begin_();
+    playing = true;
+    for (const step of steps) {
+      if (step === "Escape") ((page.mode = "vim"), session.start(true));
+      else if (step.startsWith("insert:")) await macro.replay_(step.slice(7), true);
+      else await macro.replay_(step);
+    }
+  };
+  const end = () => ((playing = false), undo.end_());
+  const replay = async (...steps: string[]) => (await play(...steps), end());
+  const focus = (at: number) => {
+    session.focus_left_();
+    session.exit();
+    page.field = fields[at]!;
+    page.mode = "vim";
+    session.start();
+  };
+  const key = (...keys: string[]) => keys.map((one) => session.run([one], undefined, undefined) as { ok: boolean; message?: string }).at(-1)!;
+  const escape = () => ((page.mode = "vim"), session.start(true));
+  return { fields, box: fields[0]!.box, page, undo, session, play, end, replay, focus, key, escape };
+}
+
+test("one u takes back a replay of commands, inserts, caret keys and an open Replace run, and one redo brings it back", async () => {
+  const { box, replay, key } = setup(["one two three four"]);
+  key("x");
+  await replay("d w i", "insert:a b <Backspace> <ArrowLeft> c", "Escape", "2 x", "A", "insert:!", "Escape", "0 R z y <Escape>");
+  const made = box.value;
+  for (const _ of [1, 2]) {
+    key("u");
+    assert.equal(box.value, "ne two three four");
+    key("<C-r>");
+    assert.equal(box.value, made);
+  }
+  key("u", "u");
+  assert.equal(box.value, "one two three four", "the edit before the replay is a group of its own");
+  key("<C-r>", "<C-r>");
+  assert.equal(box.value, made);
+});
+
+test("2u takes the replay and the edit before it", async () => {
+  const { box, replay, key, session } = setup(["abcdef"]);
+  key("x");
+  await replay("x", "x");
+  session.run(["u"], undefined, 2);
+  assert.equal(box.value, "abcdef");
+});
+
+test("a text that shows again in the middle of the replay does not stop the undo, also when the replay changed nothing", async () => {
+  const { box, replay, key } = setup(["abc"]);
+  key("x");
+  await replay("i", "insert:q <Backspace> z", "Escape");
+  assert.equal(box.value, "zbc");
+  key("u");
+  assert.equal(box.value, "bc");
+  key("u");
+  assert.equal(box.value, "abc", "no step of the replay is left below");
+  key("<C-r>", "<C-r>");
+  assert.equal(box.value, "zbc");
+  key("u");
+  await replay("i", "insert:q <Backspace>", "Escape");
+  assert.equal(box.value, "bc");
+  key("u");
+  key("u");
+  assert.equal(box.value, "abc");
+});
+
+test("the user's edits after the replay are their own undo, also typing that goes on in the insert it left open", async () => {
+  const { box, fields, replay, key, escape } = setup(["abc"]);
+  await replay("x");
+  key("x");
+  key("u");
+  assert.equal(box.value, "bc");
+  key("u");
+  assert.equal(box.value, "abc");
+  await replay("x i", "insert:a <ArrowLeft> b");
+  fields[0]!.type!("me");
+  escape();
+  assert.equal(box.value, "bmeabc");
+  key("u");
+  assert.equal(box.value, "babc");
+  key("u");
+  assert.equal(box.value, "abc");
+});
+
+test("a replay that failed or was cut short is one undo for the part it did", async () => {
+  const { box, replay, key } = setup(["abc def"]);
+  await replay("x x f Q");
+  assert.equal(box.value, "c def");
+  key("u");
+  assert.equal(box.value, "abc def");
+  assert.equal(key("u").message, "Nothing to undo");
+});
+
+test("a replay with only motions leaves the undo groups alone", async () => {
+  const { box, replay, key, session } = setup(["abcd"]);
+  session.run(["R"], undefined, undefined);
+  for (const typed of ["x", "y", "<Escape>"]) session.on_token(typed);
+  await replay("l l 0");
+  key("u");
+  assert.equal(box.value, "abcd", "the Replace run goes in one");
+});
+
+test("u in the macro: past the start of the replay, inside it, and before an edit that cuts off the redo", async () => {
+  const { box, replay, key } = setup(["abcdef"]);
+  key("x", "x");
+  await replay("u");
+  assert.equal(box.value, "bcdef");
+  key("u");
+  assert.equal(box.value, "cdef", "the undo of an undo");
+  key("<C-r>");
+  assert.equal(box.value, "bcdef");
+  key("u", "u", "u");
+  assert.equal(box.value, "abcdef");
+
+  key("x");
+  await replay("x x u");
+  assert.equal(box.value, "cdef");
+  key("u");
+  assert.equal(box.value, "bcdef");
+  key("u");
+  assert.equal(box.value, "abcdef");
+
+  key("x", "x");
+  await replay("u $ x");
+  assert.equal(box.value, "bcde");
+  key("u");
+  assert.equal(box.value, "cdef");
+  key("<C-r>");
+  assert.equal(box.value, "bcde");
+});
+
+test("each field that a replay edited gets its own undo, and the user's own groups stay out of it", async () => {
+  const { fields, play, end, focus, key } = setup(["one two", "abcd"]);
+  await play("d w x");
+  focus(1);
+  await play("x", "x");
+  end();
+  assert.deepEqual(fields.map(({ box }) => box.value), ["wo", "cd"]);
+  key("u");
+  assert.deepEqual(fields.map(({ box }) => box.value), ["wo", "abcd"]);
+  focus(0);
+  key("u");
+  assert.deepEqual(fields.map(({ box }) => box.value), ["one two", "abcd"]);
+  key("<C-r>");
+  assert.equal(fields[0]!.box.value, "wo");
+});
+
+test("a text changed since the replay does not match it, and u takes one step", async () => {
+  const { box, fields, replay, focus, key } = setup(["abcdef", ""]);
+  await replay("x", "x");
+  focus(1);
+  fields[0]!.exec("insertText", "Z");
+  focus(0);
+  key("u");
+  assert.equal(box.value, "cdef");
+});
+
+test("a page that writes the value during the replay clears the history, and u puts the text back", async () => {
+  const upper = (target: TextBox): void => {
+    const at = target.selectionStart!;
+    if (target.value === target.value.toUpperCase()) return;
+    target.value = target.value.toUpperCase();
+    target.setSelectionRange(at, at);
+  };
+  const { box, replay, key } = setup(["ABC \u{1f600}"], { on_input: upper });
+  await replay("x", "$ i", "insert:a b \u{1f601}", "Escape");
+  const made = box.value;
+  assert.equal(made, "BC AB\u{1f601}\u{1f600}");
+  key("u");
+  assert.equal(box.value, "ABC \u{1f600}");
+  assert.equal(key("u").message, "Nothing to undo", "not the replay again");
+  key("<C-r>");
+  assert.equal(box.value, made);
+  key("u");
+  assert.equal(box.value, "ABC \u{1f600}");
+});
+
+test("a field that lost its history with the focus gets the text back", async () => {
+  const { box, replay, focus, key } = setup(["1234", ""]);
+  await replay("x", "x");
+  focus(1);
+  // The write and back clears the plain box's history, as the new box of a number input has none.
+  const left = box.value;
+  box.value = "";
+  box.value = left;
+  focus(0);
+  key("u");
+  assert.equal(box.value, "1234");
+  key("<C-r>");
+  assert.equal(box.value, "34");
+});
+
+// An editor that keeps each run of edits as one entry, as ProseMirror does with edits less than 500 ms apart. `cut` starts a new entry.
+function merging(rich = false) {
+  const state = { entries: [] as string[], redo: [] as string[], open: false };
+  const wrap = (field: Field): Field => {
+    const { box, exec } = field;
+    if (rich) Object.assign(box, { writable_: (text: string) => text });
+    return {
+      ...field,
+      exec: (command, text) => {
+        if (command === "insertText" || command === "delete") {
+          if (!state.open) state.entries.push(box.value);
+          state.open = true;
+          state.redo = [];
+          return exec(command, text);
+        }
+        state.open = false;
+        const [from, to] = command === "undo" ? [state.entries, state.redo] : [state.redo, state.entries];
+        const next = from.pop();
+        if (next === undefined) return false;
+        to.push(box.value);
+        box.value = next;
+        return true;
+      },
+    };
+  };
+  return { wrap, cut: () => (state.open = false) };
+}
+
+test("an editor that merges the edits of the replay does not lose the user's older edits with them", async () => {
+  const { wrap, cut } = merging(true);
+  const { box, replay, key } = setup(["abcdefgh"], { wrap });
+  key("x");
+  cut();
+  key("x");
+  cut();
+  await replay("x x x", "i", "insert:z", "Escape");
+  assert.equal(box.value, "zfgh");
+  key("u");
+  assert.equal(box.value, "cdefgh");
+  key("<C-r>");
+  assert.equal(box.value, "zfgh");
+  key("u", "u", "u");
+  assert.equal(box.value, "abcdefgh");
+});
+
+test("a rich editor that merged the replay into the edit before it takes one step, and any other gets the text back", async () => {
+  for (const [rich, expected] of [[true, "abcdef"], [false, "bcdef"]] as const) {
+    const { wrap } = merging(rich);
+    const { box, replay, key } = setup(["abcdef"], { wrap });
+    key("x");
+    await replay("x x");
+    key("u");
+    assert.equal(box.value, expected);
+  }
+});
+
+test("a secret field goes back in one step and keeps no text, and an edit in between ends that", async () => {
+  const { box, fields, page, replay, key, undo } = setup(["secret"]);
+  fields[0]!.secret = true;
+  await replay("x x", "x");
+  assert.equal(undo.take_("not its text")?.undo_.length, 1, "it has no text to compare");
+  await replay("x");
+  key("u");
+  assert.equal(box.value, "ret");
+  key("<C-r>");
+  assert.equal(box.value, "et");
+  key("u");
+  assert.equal(box.value, "ret");
+  await replay("x x");
+  page.field.exec("insertText", "Q");
+  key("u");
+  assert.equal(box.value, "t", "one step, the typed character");
+});
+
+test("a field that turns secret during the replay keeps no text either", async () => {
+  const { box, fields, play, end, undo, key } = setup(["secret"]);
+  await play("x x");
+  fields[0]!.secret = true;
+  end();
+  assert.equal(undo.take_("not its text")?.undo_.length, 1);
+  await play("x");
+  end();
+  key("u");
+  assert.equal(box.value, "cret");
+});
+
+test("a replay that edits nothing of a box that is gone does not throw", async () => {
+  const { fields, play, end } = setup(["abc"]);
+  await play("x");
+  Object.defineProperty(fields[0]!.box, "value", { get: () => { throw new Error("the editor is gone"); } });
+  assert.doesNotThrow(() => end());
+});

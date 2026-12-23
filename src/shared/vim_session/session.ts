@@ -44,6 +44,8 @@ export type SessionDeps<Field = Element> = {
   key_read_?: (key: string, before: VimState, result: VimResult, secret: boolean) => void;
   // For the same host: a visual mode is about to work on a mouse selection. `mode` is the one the session was in.
   mouse_took_?: (mode: VimState["mode"]) => void;
+  // For the same host: the groups that a replay left for the focused box, while it shows `text` (`vim_replay_undo.ts`). Asked when the session has none that fit.
+  kept_groups_?: (text: string | undefined) => KeptGroups | undefined;
 };
 
 const DONE: Outcome = { ok: true };
@@ -65,13 +67,17 @@ const SURE_MARGIN = 9;
 // `cap` bounds the steps of a walk: it is sized from the edits the group landed, not from the box, so a long text costs no long walk.
 // `sure` is the steps of the walk after the first that surely belong to the group, so a walk reads no text for them.
 // `idle` marks the put of a payload, where a step in the middle can leave the text as it is, so the walk goes on over such a step. One that put the same text back, such as a link over its plain word, is a count of one step.
-type Group = number | { before: string; after: string; cap: number; sure?: number; idle?: boolean };
+type StepGroup = number | { before: string; after: string; cap: number; sure?: number; idle?: boolean; walk_?: undefined };
+// The group of a macro replay walks by itself, with the answer of `walk_group`. `from` is the list it is the last of. Only a page has one, so no stored session holds it.
+export type WalkGroup = { walk_: (target: TextBox, kind: "undo" | "redo", exec: Exec, land: (target: TextBox, edit: Edit) => Landing, from: Group[]) => Group | string | undefined };
+export type Group = StepGroup | WalkGroup;
+export type KeptGroups = { undo_: Group[]; redo_: Group[] };
 // The text typed in the last insert of the session, which `.` types again. It belongs to a password only while the session lasts.
 type Typed = { text: string; secret: boolean };
 type Failed = Extract<Landing, { ok: false }>;
 
 // What `save` gives a host that keeps nothing in memory between keys, for the next `create_session`. It leaves out the box, which the insert and the counted text refer to by identity, and the registers, which the store holds. Every part is plain data.
-export type SavedSession = { state: VimState; ends: typeof ENDS; insert: (Omit<Insert, "box"> & { box?: undefined }) | undefined; typed: Typed | undefined; groups: Group[]; redo_groups: Group[]; run_open: boolean; counted: string | undefined; mouse_selected: boolean; drawn: string | undefined };
+export type SavedSession = { state: VimState; ends: typeof ENDS; insert: (Omit<Insert, "box"> & { box?: undefined }) | undefined; typed: Typed | undefined; groups: StepGroup[]; redo_groups: StepGroup[]; run_open: boolean; counted: string | undefined; mouse_selected: boolean; drawn: string | undefined };
 
 const ENDS = { anchor: 0, caret: 0 };
 
@@ -184,7 +190,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
 
   // Drops the groups when `text`, the box's text before the step at hand, is not the one the session left there.
   const check_history = (target: TextBox, text: string | undefined): void => {
-    if (target !== counted_box || text !== counted_value) lose_history();
+    if (target === counted_box && text === counted_value) return;
+    lose_history();
+    const kept = deps.kept_groups_?.(text);
+    if (kept) ({ undo_: groups, redo_: redo_groups } = kept);
   };
 
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
@@ -243,8 +252,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back as many steps as it took and takes one step of the page's history instead, so it never leaves older text undone past that step.
   // That step can take an older group's edit with it, so the groups no longer fit the page's history and are dropped.
   // Answers the group the walk took, the text it could not get back to, 0 for a step that changed no text, or undefined when the page took no step.
-  function walk_group(target: TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
+  function walk_group(target: TextBox, kind: "undo" | "redo", group: Group, from: Group[]): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
+    if (group.walk_) return group.walk_(target, kind, exec, land, from);
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
     // A missing or bad count from a stored record is 0. The box takes the count back when the page's own history takes a step.
     target.sure_steps_ = Number.isSafeInteger(group.sure) ? Math.max(0, Math.min(group.sure!, group.cap)) : 0;
@@ -278,7 +288,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       const wanted = from.at(-1) ?? 1;
       const was = target.value;
       walking = target;
-      took = walk_group(target, kind, wanted);
+      took = walk_group(target, kind, wanted, from);
       walking = undefined;
       if (strayed || typeof took === "string") {
         lose_history();
@@ -535,6 +545,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // For a macro replay: the state between two keys, and one key fed with the register it reads.
     peek_: () => state,
     feed_key_: (key: string, reads: string | undefined, puts: boolean) => load_then([key], reads, puts),
+    // For the undo of a macro replay: the groups that fit the text the box shows, and the end of the replay. The groups the replay made are dropped, and an insert it left open goes on as the user's own.
+    groups_at_: (target: TextBox, text: string | undefined): Group[] => (check_history(target, text), groups),
+    end_replay_: (): void => {
+      lose_history();
+      if (insert) Object.assign(insert, { before: insert.secret ? undefined : insert.box.value, moved: false, inputs: 0 });
+    },
     // The insert of the session, while its box holds the focus.
     open_insert_: () => (insert_field === deps.focused_() ? insert : undefined),
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
@@ -620,5 +636,5 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     },
   };
   // Typed as always there, because only a build whose hosts never call it leaves it out.
-  return (can_save ? { ...session, save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }) } : session) as typeof session & { save: () => SavedSession };
+  return (can_save ? { ...session, save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups: groups as StepGroup[], redo_groups: redo_groups as StepGroup[], run_open, counted: counted_value, mouse_selected, drawn }) } : session) as typeof session & { save: () => SavedSession };
 }

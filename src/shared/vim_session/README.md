@@ -12,6 +12,7 @@ This folder imports only `src/shared`.
 - `vim_macro.ts`: the `vim.keys` macro step: its format, what a recording keeps, `q` and `@` in visual mode, and the replay. The `vim` bundle wires it to the session, and the recorder joins its steps.
 - `vim_insert_record.ts`: what a macro keeps of an insert: the keys, or the text that a paste, an IME or an editor put in. The `text` bundle feeds it the page's events.
 - `vim_insert_replay.ts`: runs one such key in the open insert, as an edit or a move of the caret.
+- `vim_replay_undo.ts`: one undo group for all that a macro replay did in a field: what it keeps per field, and the walk back. The `vim` bundle tells it when a replay begins and ends.
 - `command_keys.ts`: the table from the args of a `vim.*` command to engine keys.
 
 Options for a host whose editor is not a plain field. The behavior is in `docs/design/keys.md`, "Vim mode":

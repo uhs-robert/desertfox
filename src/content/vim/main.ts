@@ -16,6 +16,9 @@ import type { RecordStep, ReplayEnd } from "../../shared/messages/content.ts";
 import { create_vim_macro } from "../../shared/vim_session/vim_macro.ts";
 import type { InsertView } from "../../shared/vim_session/vim_insert_record.ts";
 import { create_insert_press } from "../../shared/vim_session/vim_insert_replay.ts";
+import { create_replay_undo } from "../../shared/vim_session/vim_replay_undo.ts";
+import type { ReplayUndo } from "../../shared/vim_session/vim_replay_undo.ts";
+import { refused_as } from "../../shared/swallow.ts";
 import { create_session } from "../../shared/vim_session/session.ts";
 import { block_typed_text } from "./typed_text.ts";
 
@@ -54,7 +57,14 @@ function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
   const as_box = (element: Element | null) => (takes_vim_mode(element) && element!.isConnected ? (hook_of(element!)?.box_(element!) as (Element & TextBox) | undefined) : undefined);
-  const exec: Exec = (command, text) => page.desertfox_editor?.exec_(command, text) ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text);
+  const replay_undo: ReplayUndo = create_replay_undo({ focused_: host.focused_, as_box_: as_box, is_secret_: is_secret_field, session_: () => session });
+  const exec: Exec = (command, text) => {
+    replay_undo.before_edit_();
+    const in_editor = page.desertfox_editor?.exec_(command, text);
+    // An editor changes its own text, with no `input` event to count.
+    if (in_editor) replay_undo.count_(command);
+    return in_editor ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text);
+  };
   // A macro plays in the page.
   let is_playing: true | undefined;
   const is_secret = () => is_secret_field(host.focused_());
@@ -85,6 +95,7 @@ function commands(host: PageHostApi): void {
   const session = create_session({
     key_read_: vim_macro.key_read_,
     mouse_took_: vim_macro.mouse_took_,
+    kept_groups_: replay_undo.take_,
     focused_: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box_: as_box,
@@ -123,13 +134,25 @@ function commands(host: PageHostApi): void {
   const start_playing = (): void => {
     if (is_playing) return;
     is_playing = true;
+    replay_undo.begin_();
     if (session.open_insert_()) hold_insert_keys();
     const ask_end = () => browser.runtime.sendMessage({ type: "replay_end" } satisfies ReplayEnd);
+    // The undo group ends at the first answer. The content script can run the keys that waited before it, so they wait for this too.
     // A step that waits for a page makes the content script ask again, after this. So this asks a second time, and that answer comes after all of the content script's.
-    void ask_end().then(ask_end).then(stop_playing, stop_playing);
+    const ended = refused_as(ask_end().then(replay_undo.end_, replay_undo.end_).then(ask_end), undefined).then(() => []);
+    host.hold_keys_until_(ended, true);
+    // The keys that waited run first, and the sink takes some of them.
+    void ended.then(() => setTimeout(stop_playing));
   };
+  // The replay reached this page. Steps other than `vim.keys` can edit a field too.
+  browser.runtime.onMessage.addListener((message: { type: string }) => {
+    if (message.type === "replay_hold") start_playing();
+  });
   // A page in the back-forward cache never gets the answer.
-  window.addEventListener("pagehide", stop_playing);
+  window.addEventListener("pagehide", () => (replay_undo.end_(), stop_playing()));
+  // Ahead of the page's own listeners. The replay of text in a field with no session comes through here alone.
+  window.addEventListener("beforeinput", replay_undo.before_edit_, true);
+  window.addEventListener("input", (event) => replay_undo.count_((event as InputEvent).inputType), true);
   // A start that still loads the bundle of its field. A macro runs `vim.enter` and the keys after it with no pause between them.
   let starting: Promise<unknown> | undefined;
   host.register_handler_("vim.keys", async (args) => {
