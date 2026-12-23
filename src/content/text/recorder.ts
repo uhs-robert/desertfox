@@ -1,14 +1,14 @@
 import type { Invocation } from "../../shared/invocation.ts";
 
 export type TextRecorderDeps = {
-  is_secret: (field: Element | null, type?: string, autocomplete?: string) => boolean;
-  take_entry: (field: Element | null) => Invocation | undefined;
-  read_text: (field: Element) => string;
+  is_secret_: (field: Element | null, type?: string, autocomplete?: string) => boolean;
+  take_entry_: (field: Element | null) => Invocation | undefined;
+  read_text_: (field: Element) => string;
   // Gets the steps of one finished insert session: the entry, if a command focused the field, then `text.insert`.
-  record: (steps: Invocation[]) => void;
+  record_: (steps: Invocation[]) => void;
 };
 
-type Session = { field: Element; before: string; entry: Invocation | undefined };
+type Session = { field_: Element; before_: string; entry_: Invocation | undefined };
 
 // What the edit put in, from the common prefix and suffix of the field's text before and after. A deletion puts in nothing.
 // Comparing the text, not modelling each input event, covers word and forward delete, a selection replaced, a paste, IME and autocorrect with one rule.
@@ -35,18 +35,18 @@ export function create_text_recorder(deps: TextRecorderDeps) {
   function flush(after?: string): void {
     const ended = session;
     session = undefined;
-    if (!ended || deps.is_secret(ended.field)) return;
-    const text = inserted_text(ended.before, after ?? deps.read_text(ended.field));
-    if (text !== "") deps.record([...(ended.entry ? [ended.entry] : []), { id: "text.insert", args: { text } }]);
+    if (!ended || deps.is_secret_(ended.field_)) return;
+    const text = inserted_text(ended.before_, after ?? deps.read_text_(ended.field_));
+    if (text !== "") deps.record_([...(ended.entry_ ? [ended.entry_] : []), { id: "text.insert", args: { text } }]);
   }
 
   // `before` is the field's text before the edit that fired this call. It answers whether a session took the edit, so the caller does not wait on a session that never opened.
   // `type` and `autocomplete` are the field's at the edit, which count even when the field has changed since.
   function on_input(field: Element, before: string, type?: string, autocomplete?: string): boolean {
     if (replaying) return false;
-    if (session && session.field !== field) flush();
-    if (deps.is_secret(field, type, autocomplete)) return false;
-    session ??= { field, before, entry: deps.take_entry(field) };
+    if (session && session.field_ !== field) flush();
+    if (deps.is_secret_(field, type, autocomplete)) return false;
+    session ??= { field_: field, before_: before, entry_: deps.take_entry_(field) };
     return true;
   }
 
@@ -60,5 +60,5 @@ export function create_text_recorder(deps: TextRecorderDeps) {
     }
   }
 
-  return { on_input, flush, while_replaying };
+  return { on_input_: on_input, flush_: flush, while_replaying_: while_replaying };
 }

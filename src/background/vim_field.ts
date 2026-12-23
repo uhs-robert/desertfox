@@ -288,21 +288,21 @@ export function create_vim_field(deps: VimFieldDeps) {
     const loop = create_key_loop<TextBox>(
       {
         matcher,
-        focused: () => mirror.box,
-        as_box: () => mirror.box,
-        is_secret: () => false,
-        show_toast: (message) => void (note = message.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, MAX_VIM_FIELD_NOTE_CHARS) || undefined),
+        focused_: () => mirror.box,
+        as_box_: () => mirror.box,
+        is_secret_: () => false,
+        show_toast_: (message) => void (note = message.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, MAX_VIM_FIELD_NOTE_CHARS) || undefined),
         // `normal` comes when the session gives up after an error, and the box then types.
-        set_mode: (mode) => void (ended ||= mode === "normal"),
-        set_part: () => {},
+        set_mode_: (mode) => void (ended ||= mode === "normal"),
+        set_part_: () => {},
         // A put in the same request as its yank reads what the yank wrote.
-        read_register: async (name) => {
+        read_register_: async (name) => {
           await writing;
           const register = as_put_register(await deps.registers.read(name, is_private));
           // The module refuses a control character in an answer, so a put leaves it out, as it leaves out a line break.
           return register && { ...register, text: register.text.replace(/[^\P{Cc}\t\r\n]/gu, "") };
         },
-        write_registers: (wrote: readonly RegisterWrite[]) => {
+        write_registers_: (wrote: readonly RegisterWrite[]) => {
           const message = yank_message(wrote);
           if (message) writing = best_effort(deps.registers.yank(message.name, { text: message.text, linewise: message.linewise === true }, origin, true));
         },
@@ -313,7 +313,7 @@ export function create_vim_field(deps: VimFieldDeps) {
     const { session } = loop;
     if (!from) session.start();
     // A selection that the last answer did not leave is the user's mouse, which starts visual mode, as in a page field.
-    if (from && request.op === "keys" && `${request.start} ${request.end}` !== last_selection) session.mouse_up();
+    if (from && request.op === "keys" && `${request.start} ${request.end}` !== last_selection) session.mouse_up_();
 
     const in_insert = () => session.save().insert !== undefined;
     let used = 0;

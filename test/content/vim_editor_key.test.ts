@@ -22,22 +22,22 @@ function open(adapter: typeof ace | typeof monaco, root: Element): Kit {
   const box = create_editor_box(adapter as never, root);
   const modes: string[] = [];
   const deps: SessionDeps = {
-    focused: () => root,
-    as_box: () => box as never,
-    is_secret: () => false,
-    show_toast: () => {},
-    set_mode: (mode) => {
+    focused_: () => root,
+    as_box_: () => box as never,
+    is_secret_: () => false,
+    show_toast_: () => {},
+    set_mode_: (mode) => {
       modes.push(mode);
       session.exit(mode);
     },
-    set_part: () => {},
+    set_part_: () => {},
     block: () => undefined,
     indent: () => ({ width: 4, expand: true }),
-    load_block: () => undefined,
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: async () => undefined,
-    write_registers: () => {},
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async () => undefined,
+    write_registers_: () => {},
     exec: (command, text) => run_editor_command(adapter as never, root, command, text),
   };
   const session = create_session(deps);

@@ -18,14 +18,14 @@ function setup(text: string, { caret = 0, keymap, ...deps }: Partial<KeyLoopDeps
   const written: RegisterWrite[][] = [];
   const loop = create_key_loop<object>({
     matcher: create_matcher(compiled_default_keymap(keymap)),
-    focused: () => box,
-    as_box: () => box,
-    is_secret: () => false,
-    show_toast: (message) => void toasts.push(message),
-    set_mode: (mode) => void modes.push(mode),
-    set_part: () => {},
-    read_register: async () => undefined,
-    write_registers: (wrote) => void written.push([...wrote]),
+    focused_: () => box,
+    as_box_: () => box,
+    is_secret_: () => false,
+    show_toast_: (message) => void toasts.push(message),
+    set_mode_: (mode) => void modes.push(mode),
+    set_part_: () => {},
+    read_register_: async () => undefined,
+    write_registers_: (wrote) => void written.push([...wrote]),
     exec,
     ...deps,
   });
@@ -58,7 +58,7 @@ test("a register name goes with the command, and the write carries it", async ()
 
 test("a put waits for its register, and the host sees the wait", async () => {
   let answer: (register: Register) => void = () => {};
-  const { box, loop, press } = setup("ab", { read_register: () => new Promise((resolve) => void (answer = resolve)) });
+  const { box, loop, press } = setup("ab", { read_register_: () => new Promise((resolve) => void (answer = resolve)) });
   assert.deepEqual(press("p"), ["handled"]);
   assert.ok(loop.reading(), "the put reads");
   answer({ text: "X", linewise: false });
@@ -69,7 +69,7 @@ test("a put waits for its register, and the host sees the wait", async () => {
 test("a key bound to a put and an edit runs the edit after the put lands, and the keys after it wait for both", async () => {
   const answers: ((register: Register) => void)[] = [];
   const keymap = { vim: { Q: [{ id: "vim.put", args: { where: "after" } }, { id: "vim.put", args: { where: "after" } }, { id: "vim.edit", args: { edit: "delete_char" } }] } } as KeymapConfig;
-  const { box, loop, press } = setup("ab", { keymap, read_register: () => new Promise((resolve) => void answers.push(resolve)) });
+  const { box, loop, press } = setup("ab", { keymap, read_register_: () => new Promise((resolve) => void answers.push(resolve)) });
   press("Q");
   const first = loop.reading();
   assert.deepEqual([box.value, answers.length], ["ab", 1], "nothing after the put ran yet");

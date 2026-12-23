@@ -14,10 +14,10 @@ This folder imports only `src/shared`.
 
 Options for a host whose editor is not a plain field. The behavior is in `docs/design/keys.md`, "Vim mode":
 
-- `accept_changed: true` in `SessionDeps`: an edit that lands with more or fewer blanks or line breaks between words stands, and the command goes on from the box. Any other is undone and refused.
-- `payloads: payload_port({ capture, put })` in `SessionDeps`: a register carries a payload beside its text.
-- `writable_(text, in_block)` on a `TextBox`: the part of a text that can be typed into the box. What stays out is told through `show_toast`, and the register keeps it.
-- A box that has it is a rich one, so a refused edit there is undone also without `accept_changed`.
+- `accept_changed_: true` in `SessionDeps`: an edit that lands with more or fewer blanks or line breaks between words stands, and the command goes on from the box. Any other is undone and refused.
+- `payloads_: payload_port({ capture, put })` in `SessionDeps`: a register carries a payload beside its text.
+- `writable_(text, in_block)` on a `TextBox`: the part of a text that can be typed into the box. What stays out is told through `show_toast_`, and the register keeps it.
+- A box that has it is a rich one, so a refused edit there is undone also without `accept_changed_`.
 - `refusal_` on a `TextBox`: the reason for an edit the box did not take, for the toast. `run_command` of `vim_rich` sets it.
 
 Rule: never write the value with `.value =` or `setRangeText`. Both clear the page's undo stack.

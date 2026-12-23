@@ -22,19 +22,19 @@ function setup(text: string, { caret = 0, secret = false, registers = {} as Reco
   const session = create_session<object>({
     key_read_: macro.key_read_,
     mouse_took_: macro.mouse_took_,
-    focused: () => page.field ?? null,
-    as_box: (field) => (field as typeof box | null) ?? undefined,
-    is_secret: () => secret,
-    show_toast: (message) => void toasts.push(message),
-    set_mode: (mode) => void (page.mode = mode),
-    set_part: () => {},
+    focused_: () => page.field ?? null,
+    as_box_: (field) => (field as typeof box | null) ?? undefined,
+    is_secret_: () => secret,
+    show_toast_: (message) => void toasts.push(message),
+    set_mode_: (mode) => void (page.mode = mode),
+    set_part_: () => {},
     block: () => undefined,
     indent: () => ({ width: 2, expand: true }),
-    load_block: () => undefined,
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: async (name) => (reads.push(name), registers[name]),
-    write_registers: (wrote) => wrote.forEach(({ name, register }) => (registers[name] = register)),
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async (name) => (reads.push(name), registers[name]),
+    write_registers_: (wrote) => wrote.forEach(({ name, register }) => (registers[name] = register)),
     exec,
   });
   session.start();
@@ -79,7 +79,7 @@ test("a secret field records no key that carries a typed character, with an oper
 test("a command that is left out still records the insert it entered, so the keys after it run in the same mode", () => {
   const mouse = setup("one two three");
   mouse.box.setSelectionRange(4, 7);
-  mouse.session.mouse_up();
+  mouse.session.mouse_up_();
   mouse.session.run(["c"], undefined, undefined);
   assert.deepEqual([mouse.page.mode, mouse.recorded], ["insert", ["i"]]);
 
@@ -91,7 +91,7 @@ test("a command that is left out still records the insert it entered, so the key
 
 test("commands on a mouse selection stay out, and a visual mode that was recorded is closed", () => {
   const { box, session, macro, recorded } = setup("one two three");
-  const drag = () => (box.setSelectionRange(4, 7), session.mouse_up());
+  const drag = () => (box.setSelectionRange(4, 7), session.mouse_up_());
   drag();
   session.run(["l"], undefined, undefined);
   macro.on_token_("d");

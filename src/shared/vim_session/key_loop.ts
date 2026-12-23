@@ -13,7 +13,7 @@ import type { SavedSession, SessionDeps } from "./session.ts";
 // `pass` is a key that vim mode leaves to the host, and `leave` is Escape with nothing half typed.
 export type KeyAnswer = "handled" | "pass" | "leave";
 
-export type KeyLoopDeps<Field> = Omit<SessionDeps<Field>, "block" | "load_block" | "hold_keys" | "drop_held" | "indent"> & {
+export type KeyLoopDeps<Field> = Omit<SessionDeps<Field>, "block" | "load_block_" | "hold_keys_" | "drop_held_" | "indent"> & {
   matcher: { feed: (mode: string, token: string) => MatchResult; reset: () => void };
   // Takes `j` and `k` and their counts, for a field whose lines are somewhere else, such as a list. Without it the engine gets them.
   step_line?: (direction: "next" | "prev", count: number) => void;
@@ -53,14 +53,14 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed
     ...deps,
     // Block visual mode, `<`, `>` and the put of a block work on rows and need the `vim_block` code, which a one-line field has no use for.
     block: () => undefined,
-    load_block: () => Promise.resolve({ ok: false, message: "Not available in a one-line field" }),
+    load_block_: () => Promise.resolve({ ok: false, message: "Not available in a one-line field" }),
     indent: () => ({ width: 2, expand: true }),
-    hold_keys,
-    drop_held: () => {},
+    hold_keys_: hold_keys,
+    drop_held_: () => {},
   }, saved?.session);
 
   const report = (outcome: Outcome): void => {
-    if (!outcome.ok) deps.show_toast(outcome.message);
+    if (!outcome.ok) deps.show_toast_(outcome.message);
   };
 
   // A command that reads a register answers its promise, which settles once the command has landed.

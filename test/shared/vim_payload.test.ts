@@ -48,25 +48,25 @@ function open_editor(text: string, { hooks = capture_images, store = new Map(), 
   const writes: RegisterWrite[][] = [];
   const other: TextBox = plain_box("other").box;
   const session = create_session<TextBox>({
-    focused: () => (editor.away ? other : box),
-    as_box: (found) => found ?? undefined,
-    is_secret: () => false,
-    show_toast: (message) => toasts.push(message),
-    set_mode: () => {},
-    set_part: () => {},
+    focused_: () => (editor.away ? other : box),
+    as_box_: (found) => found ?? undefined,
+    is_secret_: () => false,
+    show_toast_: (message) => toasts.push(message),
+    set_mode_: () => {},
+    set_part_: () => {},
     block: () => undefined,
     indent: () => ({ width: 2, expand: true }),
-    load_block: () => undefined,
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: async (name) => store.get(name),
-    write_registers: (wrote) => {
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async (name) => store.get(name),
+    write_registers_: (wrote) => {
       writes.push([...wrote]);
       for (const { name, register } of wrote) store.set(name, register);
     },
     exec,
-    accept_changed: true,
-    ...(with_payloads && { payloads: payload_port(ports) }),
+    accept_changed_: true,
+    ...(with_payloads && { payloads_: payload_port(ports) }),
   });
   session.start();
   // `"x` goes with the key after it, as a keymap hands both over.

@@ -359,20 +359,20 @@ const in_rows = (rows: string[]): string[] => rows.flatMap((row, at) => (at ? ["
 async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true, keys = "VGJ", saved?: SavedSession) {
   const toasts: string[] = [];
   const session = create_session<object>({
-    focused: () => editor.box,
-    as_box: () => editor.box as unknown as TextBox,
-    is_secret: () => false,
-    show_toast: (message) => void toasts.push(message),
-    accept_changed,
-    set_mode: () => {},
-    set_part: () => {},
+    focused_: () => editor.box,
+    as_box_: () => editor.box as unknown as TextBox,
+    is_secret_: () => false,
+    show_toast_: (message) => void toasts.push(message),
+    accept_changed_: accept_changed,
+    set_mode_: () => {},
+    set_part_: () => {},
     block: () => undefined,
-    load_block: () => Promise.resolve({ ok: true }),
+    load_block_: () => Promise.resolve({ ok: true }),
     indent: () => ({ width: 2, expand: true }),
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: () => Promise.resolve(undefined),
-    write_registers: () => {},
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: () => Promise.resolve(undefined),
+    write_registers_: () => {},
     exec: editor.exec,
   }, saved);
   const press = (key: string) => {

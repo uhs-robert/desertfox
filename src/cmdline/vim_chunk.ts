@@ -44,7 +44,7 @@ export function create_line_vim({ input_: input, session_: line, matcher_: match
   let entry_caret: number | null | undefined;
   // List mode had the keys at the last draw.
   let was_suspended = false;
-  let part: Parameters<SessionDeps["set_part"]>[0];
+  let part: Parameters<SessionDeps["set_part_"]>[0];
   // The note of the last refused key. The next key clears it, as a toast goes on its own in a page.
   let shown_note: string | undefined;
   let run_line: (steps: LineStep[]) => void = () => {};
@@ -60,18 +60,18 @@ export function create_line_vim({ input_: input, session_: line, matcher_: match
   };
   const loop = create_key_loop<HTMLInputElement>({
     matcher,
-    focused: () => input,
-    as_box: () => input,
-    is_secret: () => false,
-    show_toast: note,
+    focused_: () => input,
+    as_box_: () => input,
+    is_secret_: () => false,
+    show_toast_: note,
     // `normal` comes when the session gives up after an error. The line then types.
-    set_mode: (mode) => {
+    set_mode_: (mode) => {
       state = "typing";
       in_session = mode === "insert";
     },
-    set_part: (next) => void (part = next),
-    read_register: (name) => within_limit(read_register(name)),
-    write_registers,
+    set_part_: (next) => void (part = next),
+    read_register_: (name) => within_limit(read_register(name)),
+    write_registers_: write_registers,
     exec: edit,
     step_line: (direction, count) => run_line(Array.from({ length: Math.min(count, MAX_LINE_STEPS) }, () => ({ id: "cmdline.history", args: { direction } }))),
   });
@@ -108,11 +108,11 @@ export function create_line_vim({ input_: input, session_: line, matcher_: match
   });
   input.addEventListener("input", () => {
     entry_caret = undefined;
-    session.count_input();
+    session.count_input_();
   });
-  input.addEventListener("keydown", session.caret_key);
-  input.addEventListener("focusout", session.focus_left);
-  window.addEventListener("mouseup", session.mouse_up);
+  input.addEventListener("keydown", session.caret_key_);
+  input.addEventListener("focusout", session.focus_left_);
+  window.addEventListener("mouseup", session.mouse_up_);
 
   return {
     start_: () => {

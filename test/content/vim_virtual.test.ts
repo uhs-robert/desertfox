@@ -53,22 +53,22 @@ function setup(type: string, value: string) {
   const modes: string[] = [];
   const toasts: string[] = [];
   const session = create_session({
-    focused: () => field as unknown as Element,
-    as_box: (element) => (element ? (boxes.box_of_(element as unknown as VirtualField) as unknown as Element & TextBox) : undefined),
-    is_secret: () => false,
-    show_toast: (message) => toasts.push(message),
-    set_mode: (mode) => {
+    focused_: () => field as unknown as Element,
+    as_box_: (element) => (element ? (boxes.box_of_(element as unknown as VirtualField) as unknown as Element & TextBox) : undefined),
+    is_secret_: () => false,
+    show_toast_: (message) => toasts.push(message),
+    set_mode_: (mode) => {
       modes.push(mode);
       session.exit(mode);
     },
-    set_part: () => {},
+    set_part_: () => {},
     block: () => undefined,
     indent: () => ({ width: 4, expand: true }),
-    load_block: () => undefined,
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: async () => undefined,
-    write_registers: () => {},
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async () => undefined,
+    write_registers_: () => {},
     exec: (command, text) => boxes.exec_(field, command, text),
   });
   session.start();
@@ -371,7 +371,7 @@ test("a caret key in an insert starts a new undo step, as in Vim", () => {
   keys("A");
   boxes.typed_(field, "insertText", "x");
   // The key reaches the window too, where vim mode marks the insert split.
-  session.caret_key({ key: "Home" } as KeyboardEvent);
+  session.caret_key_({ key: "Home" } as KeyboardEvent);
   boxes.move_(field, "Home");
   boxes.typed_(field, "insertText", "y");
   session.start(true);
