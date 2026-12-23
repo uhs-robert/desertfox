@@ -178,6 +178,8 @@ test("a file selects the pieces that a narrower rule missed", () => {
 const importer_exceptions: Record<string, string> = {
   "src/background/last_tab.ts <- src/background/browser_module_close.ts": "of the pieces that use the module, only those that close tabs reach the rule, and the areas of last_tab.ts select them",
   "src/background/close_batches.ts <- src/background/browser_module_close.ts": "of the pieces that use the module, only those that close tabs reach the redo clear, and the areas of close_batches.ts select them",
+  "src/shared/vim_session/key_loop.ts <- src/background/macro_recorder.ts": "the recorder reads only the list of vim command ids, which no which-key piece reaches",
+  "src/shared/vim_session/vim_macro.ts <- src/background/macro_recorder.ts": "the recorder joins vim.keys steps with it, which no which-key piece records",
 };
 
 test("a src file selects every piece that a file importing it selects", () => {

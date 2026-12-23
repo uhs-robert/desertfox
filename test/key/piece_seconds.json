@@ -188,5 +188,6 @@
   "p9_registers": 6,
   "p9_sessions": 8,
   "p9_snippets": 2,
-  "p9_tabs_bookmarks": 23
+  "p9_tabs_bookmarks": 23,
+  "p9_vim_macros": 20
 }

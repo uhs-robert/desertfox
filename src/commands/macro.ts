@@ -64,6 +64,7 @@ define("macro.record", {
   params: [{ name: "reg", type: "key", pattern: MACRO_REGISTER_PATTERN, description: "Record into this register, a-z or A-Z." }],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "vim"],
   repeatable: false,
   run: (ctx, args) => handlers.record(ctx, args),
 });
@@ -73,6 +74,7 @@ define("macro.stop", {
   intent: "Stop recording the macro and store it in its register.",
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "vim"],
   repeatable: false,
   run: (ctx) => handlers.stop(ctx),
 });
@@ -87,6 +89,7 @@ define("macro.play", {
   ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "vim"],
   count: { param: "count" },
   repeatable: false,
   run: (ctx, args) => handlers.play(ctx, args),

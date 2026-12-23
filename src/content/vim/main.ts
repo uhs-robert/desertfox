@@ -12,8 +12,12 @@ import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../../shared/default_sett
 import { CONFIG_STATUS_STORAGE_KEY, watch_stored } from "../../shared/storage_watch.ts";
 import type { BlockOps, Indent } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
+import type { RecordStep } from "../../shared/messages/content.ts";
+import { create_vim_macro } from "../../shared/vim_session/vim_macro.ts";
 import { create_session } from "../../shared/vim_session/session.ts";
 import { block_typed_text } from "./typed_text.ts";
+
+declare const browser: MessagingBrowser;
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
@@ -47,7 +51,16 @@ function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
   const as_box = (element: Element | null) => (takes_vim_mode(element) && element!.isConnected ? (hook_of(element!)?.box_(element!) as (Element & TextBox) | undefined) : undefined);
+  const vim_macro = create_vim_macro({
+    session_: () => session,
+    vim_field_: () => host.get_mode() === "vim" && host.focused_(),
+    // Sent for every command, because only the background knows whether a macro records. It leaves before anything the command causes, so the steps keep their order.
+    record_: (keys) => void browser.runtime.sendMessage({ type: "record_step", invocations: [{ id: "vim.keys", args: { mode: "vim", keys } }], outcome: { ok: true } } satisfies RecordStep),
+    hand_back_: (keys) => host.hold_keys_until_(Promise.resolve(keys), true),
+  });
   const session = create_session({
+    key_read_: vim_macro.key_read_,
+    mouse_took_: vim_macro.mouse_took_,
     focused: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box,
@@ -83,6 +96,12 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.repeat", run(() => ["."]));
   host.register_handler_("vim.undo", run(() => ["u"]));
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
+  // A start that still loads the bundle of its field. A macro runs `vim.enter` and the keys after it with no pause between them.
+  let starting: Promise<unknown> | undefined;
+  host.register_handler_("vim.keys", async (args) => {
+    await starting;
+    return vim_macro.replay_(args.keys as string);
+  });
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
     const field = host.focused_();
@@ -95,10 +114,10 @@ function commands(host: PageHostApi): void {
     const started = host.run_command_(`${bundle}.ready`, bundle, {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
     // After a failed start the keys wait one more turn of the event loop: the entry handler ends the session when the answer reaches it, and a key that replayed before that would run in vim mode.
     host.hold_keys_until_(started.then((result) => (result && !result.ok ? new Promise<never[]>((resolve) => setTimeout(() => resolve([]))) : [])), true);
-    return started;
+    return (starting = started);
   });
   host.register_sink_("vim", {
-    on_token_: session.on_token,
+    on_token_: vim_macro.on_token_,
     exit: (to) => {
       if (!own_insert) page.desertfox_virtual?.end_();
       own_insert = false;

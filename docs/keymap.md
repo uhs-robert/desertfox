@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 789 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 13, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 67, ignore 1, browser 4, window 4)
+bound: 791 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 13, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 69, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -1017,6 +1017,8 @@ Every key of list mode that this table does not bind also works here: it runs as
 | `.` | `vim.repeat` | Repeat the last change |
 | `u` | `vim.undo` | Undo |
 | `<C-r>` | `vim.redo` | Redo |
+| `q` | `macro.record` | Record macro |
+| `@` | `macro.play` | Play macro |
 | `<Escape>` | `mode.escape` | Escape |
 | `<C-[>` | `mode.escape` | Escape |
 | `<C-o>` | `text.edit_external` | Edit the field in the external editor |

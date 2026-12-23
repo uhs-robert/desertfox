@@ -1,4 +1,5 @@
 import { define } from "../shared/registry/builtin.ts";
+import { MAX_VIM_KEYS_CHARS } from "../shared/vim_session/vim_macro.ts";
 import { REGISTER_PARAM } from "./register_param.ts";
 
 // The names the vim session takes: a letter, the unnamed register, the black hole and the clipboard (`+`, and `*` for the same). The search registers are refused there.
@@ -17,6 +18,18 @@ define("vim.enter", {
   runs_in: "content",
   repeatable: false,
   modes: ["insert", "cmdline"],
+});
+
+// The step a macro keeps for the keys of a vim mode session (`src/shared/vim_session/vim_macro.ts`).
+define("vim.keys", {
+  completion: "hidden",
+  label: "Vim keys",
+  intent: "Run recorded keys of vim mode in the focused text box. A key that finds nothing to act on stops the macro.",
+  params: [
+    { name: "mode", type: "enum", values: ["vim"], description: { vim: "Run them as keys of vim mode, not as typed text." } },
+    { name: "keys", type: "string", main: true, pattern: `^(?=.{1,${MAX_VIM_KEYS_CHARS}}$)[^ ]+(?: [^ ]+)*$`, pattern_message: `must be key names with one space between them, at most ${MAX_VIM_KEYS_CHARS} characters`, description: "Run these keys, with one space between them." },
+  ],
+  ...IN_VIM,
 });
 
 define("vim.enter_insert", {

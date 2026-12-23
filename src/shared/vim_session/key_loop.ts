@@ -3,6 +3,7 @@
 import type { MatchResult } from "../keys/index.ts";
 import { is_chord } from "../keys/token.ts";
 import type { Outcome } from "../messages/content.ts";
+import { ANY_KEY } from "../prefix_tree.ts";
 import type { LeafStep } from "../prefix_tree.ts";
 import { EDIT_KEYS, find_keys, INSERT_KEYS, move_keys, OPERATOR_KEYS, search_keys, VISUAL_KEYS } from "./command_keys.ts";
 import type { Args } from "./command_keys.ts";
@@ -88,6 +89,13 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed
       if (session.on_token(token) === "handled") return "handled";
       const was_half_typed = typed_keys.length > 0;
       const result = deps.matcher.feed("vim", token);
+      // No macro records or plays in these hosts, so a macro key does nothing. Left pending, it would take the next key as its register.
+      const argument = result.kind_ === "pending" && result.node.children[ANY_KEY];
+      if (argument && argument.kind === "leaf" && argument.steps[0]!.invocation.id.startsWith("macro.")) {
+        deps.matcher.reset();
+        typed_keys = held_keys = [];
+        return "handled";
+      }
       typed_keys = result.kind_ === "pending" ? result.keys : [];
       held_keys = (result.kind_ !== "no_match" && result.held_) || [];
       if (typed_keys.length) return "handled";

@@ -5,6 +5,8 @@ import { registry } from "../shared/registry/builtin.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
+import { COMMAND_KEYS } from "../shared/vim_session/key_loop.ts";
+import { joined_vim_keys } from "../shared/vim_session/vim_macro.ts";
 import { can_repeat } from "./record_step.ts";
 import type { RecordStep, StepOrigin, StepOutcome } from "./record_step.ts";
 import { as_stored } from "./repeat_memory.ts";
@@ -41,7 +43,8 @@ const is_recording = (value: unknown): value is Recording => typeof (value as Re
 
 // Starting and stopping a recording are the macro's own business, and a nested `macro.play` stays so macros can call macros.
 // `command.repeat` runs the saved steps through the router, which records them. Keeping it too would replay them twice.
-const NEVER_RECORDED = new Set(["macro.record", "macro.stop", "command.repeat"]);
+// The page reports a vim key's command as well, but only the vim session knows the whole command (`d` and then `w`) and whether the field is secret, so its `vim.keys` step is the one kept.
+const NEVER_RECORDED = new Set(["macro.record", "macro.stop", "command.repeat", ...Object.keys(COMMAND_KEYS)]);
 
 export function create_macro_recorder(deps: MacroRecorderDeps) {
   const in_turn = create_write_queue();
@@ -70,13 +73,15 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
     const reached = outcome.failed_step === undefined ? steps : steps.slice(0, outcome.failed_step + 1);
     const kept = reached.filter((step) => !NEVER_RECORDED.has(step.id) && !refuses_replay(step) && (step.id !== "hint.run" || origin.from_pick === true)).map(as_stored);
     if (kept.length === 0 || recording.full === true) return;
+    const joined = kept.length === 1 && joined_vim_keys(recording.steps.at(-1), kept[0]!);
+    const recorded = joined ? [...recording.steps.slice(0, -1), joined] : [...recording.steps, ...kept];
     // A request that does not fit whole is dropped whole, so a replay never runs half a binding.
-    if (recording.steps.length + kept.length > MAX_RECORDED_STEPS) {
+    if (recorded.length > MAX_RECORDED_STEPS) {
       await deps.session().set({ [key_of(origin.is_private)]: { ...recording, full: true } });
       if (deps.tell_full) void best_effort(deps.tell_full(origin.is_private));
       return;
     }
-    await deps.session().set({ [key_of(origin.is_private)]: { ...recording, steps: [...recording.steps, ...kept], ...(origin.from_addon && { from_addon: true as const }) } satisfies Recording });
+    await deps.session().set({ [key_of(origin.is_private)]: { ...recording, steps: recorded, ...(origin.from_addon && { from_addon: true as const }) } satisfies Recording });
   }
 
   const record: RecordStep = (steps, outcome, origin) => (replay_running() ? Promise.resolve() : in_turn(() => record_now(steps, outcome, origin)));

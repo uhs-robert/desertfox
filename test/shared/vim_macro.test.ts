@@ -1,0 +1,164 @@
+// Macros of vim mode without a page: the session over a plain box, the keys a recording gets and their replay.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { create_session } from "../../src/shared/vim_session/session.ts";
+import { create_vim_macro, joined_vim_keys, MAX_VIM_KEYS_CHARS } from "../../src/shared/vim_session/vim_macro.ts";
+import type { Register } from "../../src/shared/vim_edit/index.ts";
+import { plain_box } from "../support/plain_box.ts";
+
+function setup(text: string, { caret = 0, secret = false, registers = {} as Record<string, Register>, on_input = () => {} } = {}) {
+  const { box, exec } = plain_box(text, caret, () => on_input());
+  const page = { field: box as typeof box | undefined, mode: "vim" };
+  const recorded: string[] = [];
+  const handed: string[][] = [];
+  const toasts: string[] = [];
+  const reads: string[] = [];
+  const macro = create_vim_macro({
+    session_: () => session,
+    vim_field_: () => page.mode === "vim" && page.field,
+    record_: (keys) => void recorded.push(keys),
+    hand_back_: (keys) => void handed.push([...keys]),
+  });
+  const session = create_session<object>({
+    key_read_: macro.key_read_,
+    mouse_took_: macro.mouse_took_,
+    focused: () => page.field ?? null,
+    as_box: (field) => (field as typeof box | null) ?? undefined,
+    is_secret: () => secret,
+    show_toast: (message) => void toasts.push(message),
+    set_mode: (mode) => void (page.mode = mode),
+    set_part: () => {},
+    block: () => undefined,
+    indent: () => ({ width: 2, expand: true }),
+    load_block: () => undefined,
+    hold_keys: () => {},
+    drop_held: () => {},
+    read_register: async (name) => (reads.push(name), registers[name]),
+    write_registers: (wrote) => wrote.forEach(({ name, register }) => (registers[name] = register)),
+    exec,
+  });
+  session.start();
+  return { box, page, session, macro, recorded, handed, toasts, reads };
+}
+
+test("a command is recorded once, when it completes, with its count and register", async () => {
+  const { session, macro, recorded } = setup("one two three four");
+  session.run(["d"], undefined, 2);
+  assert.deepEqual(recorded, [], "the operator alone is no command");
+  macro.on_token_("w");
+  await session.run(["y"], "a", undefined);
+  macro.on_token_("w");
+  session.run(["f", " "], undefined, undefined);
+  assert.deepEqual(recorded, ["2 d w", '" a y w', "f <Space>"]);
+});
+
+test("an operator that the mode's end drops is not recorded, and neither is it put before the next command", () => {
+  const { session, recorded } = setup("one two");
+  session.run(["d"], undefined, undefined);
+  session.exit();
+  session.start();
+  session.run(["x"], undefined, undefined);
+  assert.deepEqual(recorded, ["x"]);
+});
+
+test("a secret field records no key that carries a typed character, with an operator and in visual mode too", () => {
+  const { session, macro, recorded } = setup("abcabcabc", { secret: true });
+  for (const key of ["f", "t"]) session.run([key, "c"], undefined, undefined);
+  session.run(["d"], undefined, undefined);
+  for (const key of ["f", "c"]) macro.on_token_(key);
+  session.run(["r", "Z"], undefined, undefined);
+  session.run(["R"], undefined, undefined);
+  for (const key of ["s", "e", "<Backspace>", "<Escape>"]) macro.on_token_(key);
+  assert.deepEqual(recorded, []);
+  session.run(["v"], undefined, undefined);
+  for (const key of ["F", "a", "r", "Q"]) macro.on_token_(key);
+  session.run(["x"], undefined, undefined);
+  assert.deepEqual(recorded, ["v", "x"]);
+});
+
+test("commands on a mouse selection stay out, and a visual mode that was recorded is closed", () => {
+  const { box, session, macro, recorded } = setup("one two three");
+  const drag = () => (box.setSelectionRange(4, 7), session.mouse_up());
+  drag();
+  session.run(["l"], undefined, undefined);
+  macro.on_token_("d");
+  session.run(["x"], undefined, undefined);
+  assert.deepEqual(recorded, ["x"]);
+  session.run(["v"], undefined, undefined);
+  drag();
+  macro.on_token_("d");
+  session.run(["x"], undefined, undefined);
+  assert.deepEqual(recorded, ["x", "v", "<Escape>", "x"]);
+});
+
+test("a replay runs the keys as typed and records none of them", async () => {
+  const { box, macro, recorded } = setup("one two three four");
+  assert.deepEqual(await macro.replay_("2 d w v e d"), { ok: true });
+  assert.deepEqual([box.value, recorded], [" four", []]);
+  assert.deepEqual(await setup("a b").macro.replay_("f <Space>"), { ok: true });
+});
+
+test("a replay reads the store for a named register, a put and a repeated put", async () => {
+  const registers = { a: { text: "A", linewise: false }, '"': { text: "U", linewise: false } };
+  const { box, macro, reads } = setup("x", { registers });
+  assert.deepEqual(await macro.replay_('" a p . p'), { ok: true });
+  assert.equal(box.value, "xAAU");
+  assert.deepEqual(reads, ["a", "a", "a", '"']);
+});
+
+test("a key that finds nothing ends the replay with no message, and live typing shows no toast for it", async () => {
+  const { box, session, macro, toasts } = setup("one two");
+  assert.deepEqual(await macro.replay_("x f Z x"), { ok: false, message: "" });
+  assert.equal(box.value, "ne two");
+  assert.deepEqual(session.run(["f", "Z"], undefined, undefined), { ok: true });
+  session.run(["d"], undefined, undefined);
+  assert.equal(macro.on_token_("k"), "handled");
+  await Promise.resolve();
+  assert.deepEqual(toasts, []);
+  assert.deepEqual(await macro.replay_("x"), { ok: true }, "the live failure does not count for the next replay");
+});
+
+test("a replay with no field, or whose edit takes the focus or the mode away, stops with a message", async () => {
+  const refusal = { ok: false, message: "Macro needs vim mode in a field" };
+  const none = setup("one");
+  none.page.field = undefined;
+  assert.deepEqual(await none.macro.replay_("x"), refusal);
+  assert.equal(none.box.value, "one");
+
+  const other = plain_box("other");
+  const moved = setup("one", { on_input: () => void (moved.page.field = other.box) });
+  assert.deepEqual(await moved.macro.replay_("x x"), refusal);
+  assert.deepEqual([moved.box.value, other.box.value], ["ne", "other"]);
+
+  const inserted = setup("one");
+  assert.deepEqual(await inserted.macro.replay_("i x"), refusal);
+  assert.equal(inserted.box.value, "one");
+  assert.deepEqual(inserted.recorded, [], "the replay's own insert key");
+});
+
+test("q and @ in visual mode go back to the keymap with their count, and stay arguments and text elsewhere", () => {
+  const { session, macro, handed, recorded } = setup("a@b@c qq");
+  session.run(["v"], undefined, undefined);
+  assert.equal(macro.on_token_("3"), "handled");
+  assert.equal(macro.on_token_("@"), "handled");
+  assert.deepEqual(handed, [["3", "@"]]);
+  assert.deepEqual([macro.on_token_("3"), macro.on_token_("@")], ["pass", "pass"]);
+  assert.equal(session.peek_().mode, "visual");
+  // The count is gone, so this moves by one.
+  macro.on_token_("l");
+  macro.on_token_("f");
+  macro.on_token_("@");
+  assert.deepEqual(recorded, ["v", "l", "f @"]);
+  assert.equal(handed.length, 1);
+  macro.on_token_("q");
+  assert.deepEqual(handed[1], ["q"]);
+});
+
+test("steps join up to the size of one step, and never across modes or other commands", () => {
+  const keys = (text: string, mode = "vim") => ({ id: "vim.keys", args: { mode, keys: text } });
+  assert.deepEqual(joined_vim_keys(keys("d w"), keys("x")), keys("d w x"));
+  assert.equal(joined_vim_keys(keys("x", "insert"), keys("x")), undefined);
+  assert.equal(joined_vim_keys({ id: "vim.enter", args: {} }, keys("x")), undefined);
+  assert.equal(joined_vim_keys(undefined, keys("x")), undefined);
+  assert.equal(joined_vim_keys(keys("x".repeat(MAX_VIM_KEYS_CHARS - 1)), keys("x")), undefined);
+});

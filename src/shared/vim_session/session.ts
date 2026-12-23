@@ -37,6 +37,10 @@ export type SessionDeps<Field = Element> = {
   accept_changed?: boolean;
   // For a host that keeps more than text in a register: `payload_port` of `payload.ts` over its two hooks. Without it a register holds text only.
   payloads?: PayloadPort;
+  // For a host that records macros (`vim_macro.ts`): each key the engine read, before its edit lands, with the state before and after it.
+  key_read_?: (key: string, before: VimState, result: VimResult, secret: boolean) => void;
+  // For the same host: a visual mode is about to work on a mouse selection. `mode` is the one the session was in.
+  mouse_took_?: (mode: VimState["mode"]) => void;
 };
 
 const DONE: Outcome = { ok: true };
@@ -441,6 +445,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const mouse_took = mouse_selected && (from_normal || state.mode.startsWith("visual")) && has_selection(target);
     const backward = target.selectionDirection === "backward";
     if (mouse_took) {
+      deps.mouse_took_?.(state.mode);
       const [first, last] = [target.selectionStart!, target.selectionEnd! - 1];
       ends = backward ? { anchor: last, caret: first } : { anchor: first, caret: last };
       // The motion goal belongs to the text the mouse just left.
@@ -464,6 +469,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const result = payload?.result_ ?? vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
+    deps.key_read_?.(token, before_key, result, secret);
     return result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload);
   }
 
@@ -517,6 +523,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   }
 
   return {
+    // For a macro replay: the state between two keys, and one key fed with the register it reads.
+    peek_: () => state,
+    feed_key_: (key: string, reads: string | undefined, puts: boolean) => load_then([key], reads, puts),
     save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }),
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void =>
