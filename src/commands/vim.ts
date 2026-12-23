@@ -27,7 +27,7 @@ define("vim.keys", {
   intent: "Run recorded keys of vim mode in the focused text box. A key that finds nothing to act on stops the macro.",
   params: [
     { name: "mode", type: "enum", values: ["vim", "insert"], description: { vim: "Run them as keys of vim mode, not as typed text.", insert: "Type them in the insert mode of a vim mode session." } },
-    { name: "keys", type: "string", main: true, pattern: `^(?=[^]{1,${MAX_VIM_KEYS_CHARS}}$)[^ ]+(?: [^ ]+)*$`, pattern_message: `must be key names with one space between them, at most ${MAX_VIM_KEYS_CHARS} characters`, description: "Run these keys, with one space between them." },
+    { name: "keys", type: "string", main: true, blank: true, pattern: `^(?=[^]{1,${MAX_VIM_KEYS_CHARS}}$)[^ ]+(?: [^ ]+)*$`, pattern_message: `must be key names with one space between them, at most ${MAX_VIM_KEYS_CHARS} characters`, description: "Run these keys, with one space between them." },
   ],
   ...IN_VIM,
 });

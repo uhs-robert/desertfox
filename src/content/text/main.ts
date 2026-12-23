@@ -35,6 +35,8 @@ if (!page.desertfox_text_ready) {
   const insert_record = create_insert_record(
     vim_insert,
     (keys) => record([{ id: "vim.keys", args: { mode: "insert", keys } }]),
+    deepest_focused_element,
+    is_secret_field,
   );
   // The `vim` bundle calls it at each start of vim mode, which loads this bundle before the first insert, and before a return from an insert.
   host.register_handler_("text.settle", () => insert_record.settle_());

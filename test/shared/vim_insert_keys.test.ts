@@ -137,8 +137,8 @@ test("a caret key marks the insert as moved, so `.` and undo treat it as they do
 function record_in(marked: string) {
   const { box } = setup(marked);
   const recorded: string[] = [];
-  const page = { box: box as TextBox | undefined, playing: false };
-  const { on_event_, settle_ } = create_insert_record(() => ({ insert_: () => page.box && { box: page.box }, is_playing_: () => page.playing }), (tokens) => void recorded.push(tokens));
+  const page = { box: box as TextBox | undefined, playing: false, secret: false };
+  const { on_event_, settle_ } = create_insert_record(() => ({ insert_: () => page.box && { box: page.box }, is_playing_: () => page.playing }), (tokens) => void recorded.push(tokens), () => null, () => page.secret);
   const send = (type: string, init: Record<string, unknown> = {}) => {
     assert.ok(INSERT_EVENTS.includes(type), type);
     const event = { type, isTrusted: true, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), ...init };
@@ -323,4 +323,44 @@ test("a letter that comes through as a macro ends types and is recorded, and one
   show("macroa|");
   send("input");
   assert.deepEqual(recorded, ["a"]);
+});
+
+test("text that a replay typed is not recorded after it, in an editor that cancels the edit and makes its own", () => {
+  const { page, recorded, send, show, native } = record_in("|");
+  page.playing = true;
+  send("beforeinput", { defaultPrevented: true });
+  show("macro|");
+  page.playing = false;
+  native("a", "macroa|");
+  assert.deepEqual(recorded, ["a"]);
+});
+
+test("a key that waited for the macro types as it ends, and is recorded", () => {
+  const { page, recorded, send, show } = record_in("|");
+  page.playing = true;
+  send("beforeinput");
+  show("x|");
+  send("input");
+  assert.deepEqual(recorded, ["x"]);
+});
+
+test("an edit whose field turns secret before its input is not recorded", () => {
+  const { page, recorded, send, show, native } = record_in("|");
+  native("a", "a|");
+  send("keydown", { key: "b" });
+  page.secret = true;
+  show("ab|");
+  send("input");
+  page.secret = false;
+  send("keyup");
+  assert.deepEqual(recorded, ["a"]);
+});
+
+test("Ctrl-A is one key with Caps Lock on and on a layout with no Latin letters", () => {
+  const { recorded, native } = record_in("ab|");
+  native("A", "|ab|", { ctrlKey: true, code: "KeyA" });
+  native("Delete", "|");
+  native("a", "a|");
+  native("\u0444", "|a|", { ctrlKey: true, code: "KeyA" });
+  assert.deepEqual(recorded, ["<C-a>", "<Delete>", "a", "<C-a>"]);
 });
