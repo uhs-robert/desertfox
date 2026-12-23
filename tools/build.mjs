@@ -23,7 +23,7 @@ const MAX_BYTES = {
   // Rare page commands: scroll alignment, page copy, marks and the jump list, the page size for a screenshot, and the return after a one-shot normal command.
   "page.js": 7.5 * 1024,
   // The typed-text recorder for `.`.
-  "text.js": 4.125 * 1024,
+  "text.js": 4.25 * 1024,
   // The external editor hand-off and the clipboard fallback for code editors.
   "editor.js": 6.5 * 1024,
   // Media keys. The background injects it into each frame.
@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
-  "vim.js": 52.375 * 1024,
+  "vim.js": 52.25 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
   // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.

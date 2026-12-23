@@ -13,8 +13,10 @@ export const INSERT_EVENTS = "keydown keyup mousedown mouseup beforeinput input 
 const EXACT_KEY = /^<(C?S?-)?(Arr|Ho|En|Page|Ba|Del|Ta)|^<C-a>/;
 
 const key_of = (event: KeyboardEvent): string => {
+  // Firefox selects all with Caps Lock on too, and by the place of the key on a layout with no Latin letters.
+  const key = event.key === "A" || (event.code === "KeyA" && event.key > "z") ? "a" : event.key;
   const mods = (event.altKey || event.metaKey ? "A" : "") + (event.ctrlKey ? "C" : "") + (event.shiftKey ? "S" : "");
-  const token = `<${mods && `${mods}-`}${event.key}>`;
+  const token = `<${mods && `${mods}-`}${key}>`;
   return EXACT_KEY.test(token) ? token : "";
 };
 
@@ -56,15 +58,17 @@ export type InsertView = {
   is_playing_: () => boolean;
 };
 
-export function create_insert_record(view: () => InsertView | undefined, record: (keys: string) => void) {
+export function create_insert_record(view: () => InsertView | undefined, record: (keys: string) => void, focused: () => Element | null, is_secret: (field: Element | null) => boolean) {
   // What the box showed before the key or the edit at hand. A change that nothing announced, such as one of a page script, finds none and is not the user's.
-  let pending: { box_: TextBox; was_: Shown; key_: string; event_: Event } | undefined;
+  let pending: { field_: Element | null; box_: TextBox; was_: Shown; key_: string; event_: Event; played_: boolean | undefined } | undefined;
 
   // Records what came of the pending key, once it shows. `leaves` is true as the focus leaves the box, after which nothing more can come of a click.
   const settle_ = (leaves = false): void => {
-    if (!pending) return;
+    const page_took_it = pending?.event_.defaultPrevented;
+    // An editor that cancels an edit of a macro and makes its own sends no `input`, so the edit is still pending when the macro has ended.
+    // The page can make the field secret between the key and its text.
+    if (!pending || (pending.played_ && page_took_it) || is_secret(pending.field_)) return void (pending = undefined);
     const { box_, was_, key_ } = pending;
-    const page_took_it = pending.event_.defaultPrevented;
     const now = shown_in(box_);
     const keys = edit_keys(was_, now);
     const moved = now.start_ !== was_.start_ || now.end_ !== was_.end_;
@@ -104,7 +108,7 @@ export function create_insert_record(view: () => InsertView | undefined, record:
       const { ctrlKey, altKey, metaKey } = event as KeyboardEvent;
       // While a macro plays, the key flow has cancelled every key but a chord, which must not act between the keys of the macro. A plain key that comes through was pressed as the macro ended, and types.
       if (insert && is_key && view()!.is_playing_() && (event.defaultPrevented || ctrlKey || altKey || metaKey)) event.preventDefault();
-      else if (key_ || !pending) pending = insert && { box_: insert.box, was_: shown_in(insert.box), key_, event_: event };
+      else if (key_ || !pending) pending = insert && { field_: focused(), box_: insert.box, was_: shown_in(insert.box), key_, event_: event, played_: is_before && view()?.is_playing_() };
     },
   };
 }
