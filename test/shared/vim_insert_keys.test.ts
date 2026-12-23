@@ -272,6 +272,15 @@ test("a click that moves the caret is told, and one that picks a suggestion is i
   assert.deepEqual(recorded, [CLICK_KEY, "<Delete> <Delete> abc"]);
 });
 
+test("a click that leaves the box is told, and one on a suggestion is not told before the text shows", () => {
+  const { recorded, send } = record_in("ab|");
+  send("mousedown");
+  send("mouseup");
+  assert.deepEqual(recorded, []);
+  send("focusout");
+  assert.deepEqual(recorded, [CLICK_KEY]);
+});
+
 test("a selection that stays, such as for a copy, records nothing", () => {
   const { recorded, send } = record_in("|ab|");
   send("keydown", { key: "c", ctrlKey: true });

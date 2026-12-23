@@ -37,7 +37,7 @@ if (!page.desertfox_text_ready) {
     (keys) => record([{ id: "vim.keys", args: { mode: "insert", keys } }]),
   );
   // The `vim` bundle calls it at each start of vim mode, which loads this bundle before the first insert, and before a return from an insert.
-  host.register_handler_("text.settle", insert_record.settle_);
+  host.register_handler_("text.settle", () => insert_record.settle_());
   for (const type of INSERT_EVENTS) window.addEventListener(type, insert_record.on_event_, true);
   host.register_handler_("text.input", (args) => {
     // A cancelled answer tells the content script that no session is open, so the next edit comes through.
