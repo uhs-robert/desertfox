@@ -227,6 +227,12 @@ test("a macro replay's content step runs as a held key's repeat, so a scroll jum
   assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "scroll.to", args: {} }], repeat: true })}`]);
 });
 
+test("a macro replay's Escape is a press of its own, because a held Escape ends nothing in a vim session", async () => {
+  const { deps, log } = make_fake({ "mode.escape": { label: "Escape", intent: "x", runs_in: "content" } });
+  await create_router(deps).run({ invocations: [{ id: "mode.escape" }], mode: "vim", instant: true });
+  assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "mode.escape", args: {} }] })}`]);
+});
+
 test("a content command into a tab without a script refuses and stops the chain", async () => {
   const { deps, log } = make_fake(
     {

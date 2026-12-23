@@ -333,8 +333,10 @@ export function create_router(deps: RouterDeps): Router {
     const invocations = command.counts_itself
       ? [{ id: command.id, args: times > 1 ? { ...args, count: times } : args, ...(command.bundle && { bundle: command.bundle }) }]
       : Array.from({ length: times }, () => ({ id: command.id, args, ...(command.bundle && { bundle: command.bundle }) }));
+    // `repeat` makes a scroll instant. To Escape it means a held key, which ends nothing, so a macro would stay in the insert of its vim session.
+    const repeat = request.instant && command.id !== "mode.escape";
     try {
-      return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(request.instant && { repeat: true as const }) }, frame_id));
+      return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(repeat && { repeat: true as const }) }, frame_id));
     } catch {
       if (await refused_as(request.lost_reply_is_done?.() ?? Promise.resolve(false), false)) return done;
       // The stand-in acts on the tab.
