@@ -5,7 +5,7 @@ import { evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["keys", "bundles", "vim"];
 
-export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, rdp, wait_takes_keys, poll_until, events, sleep, settle_focus, expect, on_teardown }) {
+export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, rdp, url_of, wait_event, wait_takes_keys, poll_until, events, sleep, settle_focus, expect, on_teardown }) {
   const chrome = (code) => evaluate_in_chrome(rdp, code);
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label).catch(async (error) => { throw new Error(`${error.message}, label ${label_of(page_id)}, toast ${await toast_text()}, field ${await in_active_tab(`document.getElementById("f")?.value ?? document.getElementById("f")?.innerText ?? document.body.dataset.doc`)}`); });
@@ -37,9 +37,10 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   // A case that failed can leave its recording on, which would fail every case after it.
   const end_recording = () => in_background(`browser.storage.session.remove("desertfox_macro_recording")`);
   // A page with one field, in vim mode with the caret at the start of its text.
-  async function vim_on(page_id, html, value = "", script = "") {
+  const open_new_tab = (page_id) => open_page("page", page_id, { new_tab: true });
+  async function vim_on(page_id, html, value = "", script = "", open = open_new_tab) {
     await end_recording();
-    await open_page("page", page_id, { new_tab: true });
+    await open(page_id);
     await settle_focus();
     await wait_takes_keys(page_id);
     await in_active_tab(`document.body.innerHTML = ${JSON.stringify(html)}; ${script}; document.getElementById("f").focus(); 0`);
@@ -62,7 +63,10 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
 
   // Keeps a replay waiting: the load answers 204 after a pause, so the page stays.
   let nothing_ms = 1200;
-  const slow_server = createServer((_request, response) => setTimeout(() => (response.writeHead(204), response.end()), nothing_ms));
+  const slow_server = createServer((request, response) => {
+    if (request.url === "/next") return void (response.writeHead(200, { "content-type": "text/html" }), response.end("<!doctype html><title>next</title><p>next</p>"));
+    setTimeout(() => (response.writeHead(204), response.end()), nothing_ms);
+  });
   await new Promise((resolve) => slow_server.listen(0, "127.0.0.1", resolve));
   on_teardown(() => new Promise((resolve) => (slow_server.closeAllConnections(), slow_server.close(resolve))));
   const PAUSE = { id: "open.url", args: { url: `http://127.0.0.1:${slow_server.address().port}/nothing`, where: "here" } };
@@ -385,5 +389,59 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("z", ...key("Escape"));
     await wait_text("abz");
     await wait_label("vi_stop", "VIM [N]");
+  });
+
+  await run_case("Back to a page that a macro left takes typing in the insert again", async () => {
+    await vim_on("vi_back", TEXTAREA, "one two", "", async (page_id) => {
+      const mark = events.length;
+      await in_background(`browser.tabs.create({ url: ${JSON.stringify(`${url_of("page", page_id)}&cacheable`)}, active: true }).then(() => true)`);
+      await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === page_id, `the content script on ${page_id}`, 6000);
+    });
+    await store_macro("r", [vim("x"), { id: "open.url", args: { url: `http://127.0.0.1:${slow_server.address().port}/next`, where: "here" } }]);
+    await in_active_tab(`addEventListener("pageshow", (event) => { document.body.dataset.back = event.persisted; }); 0`);
+    await press_keys("@", "r");
+    await poll_until("the next page", async () => (await in_active_tab("document.title")) === "next");
+    await sleep(300);
+    await in_background(`(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); await browser.tabs.goBack(tab.id); })()`);
+    await poll_until("the page from the back-forward cache", async () => (await in_active_tab("document.body.dataset.back")) === "true");
+    await settle_focus();
+    await in_active_tab(`document.getElementById("f").blur(); document.getElementById("f").focus(); 0`);
+    await wait_label("vi_back", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("vi_back", "VIM [N]");
+    await press_keys("0", "i", "a", "b", ...with_ctrl("BackSpace"), "c");
+    await wait_text("cne two");
+  });
+
+  await run_case("keys typed on over the end of a macro all arrive", async () => {
+    await vim_on("vi_over", TEXTAREA, "");
+    nothing_ms = 400;
+    await store_macro("s", [vim("i"), insert("a b"), PAUSE, insert("c")]);
+    await press_keys("@", "s");
+    await wait_text("ab");
+    const letters = [..."defghijklmnopqrstuvwxyz".repeat(4)];
+    for (const letter of letters) await press_keys(letter);
+    nothing_ms = 1200;
+    await wait_text(`abc${letters.join("")}`);
+  });
+
+  await run_case("a plain field takes every key at once while a macro plays that edited in vim mode before", async () => {
+    await vim_on("vi_plain", TEXTAREA, "one");
+    await store_macro("t", [vim("x"), ESCAPE, { id: "page.focus_input", args: {} }, PAUSE]);
+    await press_keys("@", "t");
+    await wait_text("ne");
+    await wait_label("vi_plain", "INSERT");
+    await press_keys(...with_ctrl("End"), "x", "y", ...key("BackSpace"), "z");
+    await wait_text("nexz");
+  });
+
+  await run_case("an Enter held for the insert reaches the page once", async () => {
+    await vim_on("vi_enter_once", '<input id="f">', "", `document.getElementById("f").addEventListener("keydown", (event) => { if (event.key === "Enter") document.body.dataset.enters = Number(document.body.dataset.enters ?? 0) + 1; })`);
+    await store_macro("u", [vim("i"), insert("a"), PAUSE, insert("b")]);
+    await press_keys("@", "u");
+    await wait_text("a");
+    await press_keys(...key("Return"), "c");
+    await wait_text("abc");
+    expect((await in_active_tab("document.body.dataset.enters")) === "1", `the page got ${await in_active_tab("document.body.dataset.enters")}`);
   });
 }

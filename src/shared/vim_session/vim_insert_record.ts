@@ -101,8 +101,9 @@ export function create_insert_record(view: () => InsertView | undefined, record:
       if (!is_before && !/down/.test(type)) return;
       const key_ = is_before ? "" : is_key ? key_of(event as KeyboardEvent) : CLICK_KEY;
       const insert = view()?.insert_();
-      // Only a chord gets here while a macro plays, and it must not act between its keys.
-      if (insert && is_key && view()!.is_playing_()) event.preventDefault();
+      const { ctrlKey, altKey, metaKey } = event as KeyboardEvent;
+      // While a macro plays, the key flow has cancelled every key but a chord, which must not act between the keys of the macro. A plain key that comes through was pressed as the macro ended, and types.
+      if (insert && is_key && view()!.is_playing_() && (event.defaultPrevented || ctrlKey || altKey || metaKey)) event.preventDefault();
       else if (key_ || !pending) pending = insert && { box_: insert.box, was_: shown_in(insert.box), key_, event_: event };
     },
   };
