@@ -86,7 +86,7 @@ if (MAX_BYTES["content.js"] > CONTENT_CEILING_BYTES) {
 // KEY_TEST_BUILD=1 builds the extension the key test loads into dist-key-test/. It defines `__KEY_TEST__`, which turns on the page-readable test attributes (src/shared/key_test_build.ts). The release build never carries them, so the size guards below measure the release only.
 const key_test_build = process.env.KEY_TEST_BUILD === "1";
 const out_dir = key_test_build ? "dist-key-test" : "dist";
-const common = { bundle: true, format: "iife", target: "firefox140", logLevel: "warning", mangleProps: /_$/, define: { __KEY_TEST__: String(key_test_build) } };
+const common = { bundle: true, format: "iife", target: "firefox140", logLevel: "warning", mangleProps: /_$/, define: { __KEY_TEST__: String(key_test_build), __VIM_SESSION_SAVES__: "false" } };
 await rm(out_dir, { recursive: true, force: true });
 await mkdir(out_dir, { recursive: true });
 
@@ -100,7 +100,8 @@ async function build_with_cache(options) {
 // content.js builds first, on the empty cache: esbuild gives the shortest names to the first build's most used names, so content.js then depends on its own source alone. Any build before it makes a bundle's edit move content.js's size.
 const content_options = { entryPoints: { content: "src/content/main.ts" }, outdir: out_dir, minify: true };
 await build_with_cache(content_options);
-await build_with_cache({ entryPoints: { background: "src/background/main.ts" }, outdir: out_dir, minify: true, sourcemap: true });
+// The background alone stores a vim session between keys, for a search box of Firefox's sidebar (src/background/vim_field.ts).
+await build_with_cache({ entryPoints: { background: "src/background/main.ts" }, outdir: out_dir, minify: true, sourcemap: true, define: { ...common.define, __VIM_SESSION_SAVES__: "true" } });
 await build_with_cache({ entryPoints: { help: "src/help/main.ts" }, outdir: out_dir, minify: true, sourcemap: true });
 await build_with_cache({ entryPoints: { newtab: "src/newtab/main.ts" }, outdir: out_dir, minify: true, sourcemap: true });
 await build_with_cache({ entryPoints: { popup: "src/popup/main.ts" }, outdir: out_dir, minify: true, sourcemap: true });
