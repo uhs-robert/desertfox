@@ -9,6 +9,9 @@ import { caret_of, land_edit, place_caret, read_box, real_exec, step_left, walk_
 import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 import type { PayloadPort, PayloadRun } from "./payload.ts";
 
+// `tools/build.mjs` defines it: true for the background, false for the page scripts, whose sessions live in memory.
+declare const __VIM_SESSION_SAVES__: boolean | undefined;
+
 // `Field` is what the host calls its field: an element in a page, the box itself in a host that has only one.
 export type SessionDeps<Field = Element> = {
   // The focused field, looked at again for every key because the page can move the focus or remove the box between two keys.
@@ -79,6 +82,9 @@ const repeated = (text: string, line: boolean, times: number): string => ((line 
 let last_failure = "";
 
 export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?: SavedSession) {
+  // False leaves `save` and `saved` out of the script. With no define (the unit tests, another host's build) both are there.
+  // It stays the first statement, because esbuild folds a constant into its uses only there.
+  const can_save = typeof __VIM_SESSION_SAVES__ === "undefined" || __VIM_SESSION_SAVES__;
   const page_exec = deps.exec ?? real_exec;
   const focused_box = (): TextBox | undefined => deps.as_box_(deps.focused_());
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line, a line break and a guard for each line.
@@ -145,7 +151,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The box and its text after the last edit or undo the session counted. A text that differs was changed by something else (a paste, the page's own undo, a script), and the groups no longer fit it. A password box keeps no text here, so it keeps no groups.
   let counted_box: TextBox | undefined;
   let counted_value: string | undefined;
-  if (saved) {
+  if (can_save && saved) {
     let rest: Omit<Insert, "box"> | undefined;
     ({ state, ends, insert: rest, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn } = saved);
     // The saved state is the host's one box, so the next key finds it again and keeps what it holds.
@@ -525,13 +531,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     return loaded;
   }
 
-  return {
+  const session = {
     // For a macro replay: the state between two keys, and one key fed with the register it reads.
     peek_: () => state,
     feed_key_: (key: string, reads: string | undefined, puts: boolean) => load_then([key], reads, puts),
     // The insert of the session, while its box holds the focus.
     open_insert_: () => (insert_field === deps.focused_() ? insert : undefined),
-    save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }),
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void =>
       guard_key(undefined, () => {
@@ -614,4 +619,6 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       return "handled";
     },
   };
+  // Typed as always there, because only a build whose hosts never call it leaves it out.
+  return (can_save ? { ...session, save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }) } : session) as typeof session & { save: () => SavedSession };
 }
