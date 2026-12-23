@@ -253,7 +253,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 <summary><b>🔁 Repeat and remember</b></summary>
 
 - Repeat the last command or typed text with `.`.
-- Record a macro with `q` and a letter, and replay it with `@`.
+- Record a macro with `q` and a letter, and replay it with `@`. It works in vim mode in a text field too, and one `u` takes a replay back.
 - Mark a place on a page with `m` and return with `'`. A capital letter marks a page you can jump to from any tab.
 - Save a page under one key with `M`, and open it with `go` or `gn`.
 
