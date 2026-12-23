@@ -63,7 +63,7 @@ const HIDDEN_CARET = "rgba(0, 0, 0, 0)";
 const linked_article = () => make_article().replace("</article>", `<p>The end: <a href="/target">the target link</a>.</p></article>`);
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, take_shot } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, take_shot, in_background } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, selected_spec, set_session_value, session_value } = steps;
   const server = createServer((request, response) => {
@@ -236,7 +236,7 @@ export async function run_cases(context) {
   });
 
   // A text annotation that the user adds with pdf.js's Text tool is a contenteditable box, the one such box of the PDF viewer.
-  await run_case("vim mode edits a pdf.js text annotation box: x, the dot, u, <C-r>, cw with typing", async () => {
+  await run_case("vim mode edits a pdf.js text annotation box: x, the dot, u, <C-r>, cw with typing, and a macro with one u", async () => {
     await home("pc_free_text");
     await open_locked("the PDF viewer");
     // An edited PDF asks before its tab closes, so the tab closes with no ask.
@@ -284,6 +284,14 @@ export async function run_cases(context) {
     await text_is("X beta gamma", "cw X Escape");
     await press_keys("u");
     await text_is("pha beta gamma", "u after cw");
+    // A macro there is one undo too, in the browser's own history, and pdf.js's stays out of it.
+    await in_background(`browser.storage.local.set({ desertfox_register_a: ${JSON.stringify([{ id: "vim.keys", args: { mode: "vim", keys: "0 x i" } }, { id: "vim.keys", args: { mode: "insert", keys: "a b <Backspace> <ArrowLeft> x" } }, { id: "mode.escape", args: {} }, { id: "vim.keys", args: { mode: "vim", keys: "$ x" } }])} })`);
+    await press_keys("@", "a");
+    await text_is("xaha beta gamm", "@a");
+    await poll_until("VIM [N] after the macro", async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("u");
+    await text_is("pha beta gamma", "u after @a");
     expect((await in_selected_page(`(win) => win.document.querySelectorAll(".freeTextEditor").length`)) === 1, "pdf.js's own undo took the annotation away");
     await press_keys("-k", "Escape");
     await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.selectedTab, { skipPermitUnload: true }); })()`);

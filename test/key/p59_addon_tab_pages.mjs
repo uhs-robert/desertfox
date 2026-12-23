@@ -264,4 +264,39 @@ export async function run_cases(context) {
     const web = await register_value_on_page('"');
     expect(JSON.stringify(web?.text ?? null) === JSON.stringify("web text"), `a web page read ${JSON.stringify(web)}`);
   });
+
+  await run_case("a macro of vim mode in the add-on's tab page replays there with one undo, and stays off the disk with the text typed in it", async () => {
+    await open_page("at_vim_macro");
+    const vim = vim_steps(context, {
+      in_page: (code) => in_selected_page(code),
+      mode_is: (mode) => poll_until(`${mode} on the bar`, async () => String(await chrome(BAR_MODE)).includes(MODE_LABELS[mode]), { timeout_ms: 5000 }),
+      mode_text: () => chrome(BAR_MODE),
+      is_open: async () => true,
+      refocus: focus_page,
+    });
+    const in_session = (code) => context.in_background(`browser.storage.session.get(null).then((items) => (${code})(items))`);
+    await vim.focus_field("ta", "alpha beta gamma");
+    await press_keys(...vim.ALT_N);
+    await vim.mode_is("vim");
+    await press_keys("q", "m");
+    await poll_until("the recording into m", async () => (await in_session(`(items) => items.desertfox_macro_recording?.register`)) === "m");
+    await sleep(200);
+    await press_keys("x", "i");
+    await vim.mode_is("vim_insert");
+    await press_keys("z", "e", "b", "-k", "BackSpace", "-k", "Escape");
+    await vim.mode_is("vim");
+    await press_keys("q");
+    await poll_until("the recording to end", async () => (await in_session(`(items) => items.desertfox_macro_recording ?? null`)) === null);
+    const kept = () => in_session(`(items) => JSON.stringify(Object.entries(items).filter(([key]) => /register/.test(key)))`);
+    await poll_until("the macro in memory", async () => /z e b <Backspace>/.test(await kept())).catch(async (error) => { throw new Error(`${error.message}: ${await kept()}, on disk ${await stored_text()}`); });
+    expect(!/vim\.keys/.test(await stored_text()), `the disk holds ${await stored_text()}`);
+    await vim.text_is("ta", "zelpha beta gamma", "the recording");
+    await press_keys("0", "2", "@", "m");
+    await vim.text_is("ta", "zzeelpha beta gamma", "2@m");
+    await sleep(300);
+    await press_keys("u");
+    await vim.text_is("ta", "zelpha beta gamma", "u");
+    await to_normal();
+    await close_selected_tab();
+  });
 }
