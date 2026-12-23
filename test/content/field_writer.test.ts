@@ -78,6 +78,15 @@ test("an autocomplete of a password or a one-time code is secret, and a field on
   assert.equal(is_secret_field(toggled as unknown as Element), true);
 });
 
+test("a bundle that loads after the toggle knows the field is secret", async () => {
+  const toggled = field("password");
+  is_secret_field(toggled as unknown as Element);
+  toggled.type = "text";
+  // The query makes a second copy of the module, as each bundle has.
+  const later = (await import(`../../src/content/lib/secret_field.ts?${"later"}`)) as { is_secret_field: typeof is_secret_field };
+  assert.equal(later.is_secret_field(toggled as unknown as Element), true);
+});
+
 test("on real input elements: password type, the three autocomplete tokens, and a toggle back to text stays secret", () => {
   const input = (attributes: Record<string, string>) => Object.assign(new FakeHTMLInputElement(), attributes) as unknown as Element;
   assert.equal(is_secret_field(input({ type: "password" })), true);
