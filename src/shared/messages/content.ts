@@ -342,6 +342,8 @@ export type RecordStep = {
   outcome: Outcome;
   // Sent by the hints bundle when a pick begins, ahead of the leaf's own message.
   pick?: true;
+  // Text typed in the insert of a vim session, for `.` alone: a macro keeps the keys, which come as a `vim.keys` step.
+  vim_insert?: boolean | undefined;
 };
 
 // From the command line page when the user asks for help on a command, by link or by key. The background opens the help page

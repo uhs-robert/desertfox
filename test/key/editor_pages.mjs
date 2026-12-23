@@ -7,6 +7,7 @@
 //   cm6:      the DOM shape of CodeMirror 6 (a `.cm-editor` root with a contenteditable `.cm-content` that takes the focus), the view on the content as `cmTile.view`, and a state that only `dispatch` changes. `old` puts the view at `cmView.view`, as older versions do, and `noinstance` leaves it off. `nohistory` binds no undo key. `long` has 600 lines, of which the DOM holds the eight around the caret. `search` adds the input of a search panel inside the root. `vim` adds the caret layer of the vim add-on.
 //   ace:      the DOM shape of Ace (an `.ace_editor` root with a hidden `.ace_text-input` textarea), the instance as `env.editor` on the root, and the calls the adapter makes. `noenv` leaves the instance off the root, as a page that builds its editor by hand does. `vim` sets the vim keyboard handler.
 //   monaco:   the DOM shape of Monaco (a `.monaco-editor` root with a hidden `.inputarea` textarea), the `monaco` global with the editor list, and the calls the adapter makes. `two` adds a second editor (its textarea is `input2`) with its own text. `noglobal` leaves the global off, as a bundled page does. `vim` adds the status bar of the Monaco vim add-on.
+//   keys:     with any of the four, the editor takes the keys an editor binds itself, on keydown: Backspace (which takes back an empty pair), Left, Right, an Enter that indents as the line above, and `(`, which adds its `)`.
 //   hint_*:   an id that starts with `hint_` is a stand-in for the hint pieces, with the real hidden-input CSS (editor_hint_pages.mjs).
 // The script names its globals apart from the page reporter's (`root` is one), because both share the page's global scope.
 // The history merges a typed change into the one before it when both come within a second and a quarter, as CodeMirror's does. A change the extension makes has its own origin and never merges.
@@ -54,6 +55,29 @@ const MODEL_SCRIPT = `
     return model;
   }
 `;
+
+// `state` answers the text and the caret, and `edit` and `select` change them.
+const KEYS_SCRIPT = `
+  function bind_editor_keys(input, state, edit, select) {
+    input.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.altKey) return;
+      const { text, head } = state();
+      const pair = text.slice(head - 1, head + 1) === "()";
+      const indent = /^ */.exec(text.slice(text.lastIndexOf("\\n", head - 1) + 1, head))[0];
+      const act = {
+        Backspace: () => head && edit(head - 1, head + (pair ? 1 : 0), ""),
+        ArrowLeft: () => select(Math.max(0, head - 1)),
+        ArrowRight: () => select(Math.min(text.length, head + 1)),
+        Enter: () => edit(head, head, "\\n" + indent),
+        "(": () => (edit(head, head, "()"), select(head + 1)),
+      }[event.key];
+      if (!act) return;
+      event.preventDefault();
+      act();
+    });
+  }
+`;
+const model_keys = (words) => (words.includes("keys") ? `${KEYS_SCRIPT} bind_editor_keys(document.getElementById("input"), () => ({ text: model.text, head: model.head }), (from, to, text) => model.edit(from, to, text, true), (at) => { model.anchor = model.head = at; model.publish(); });` : "");
 
 // The Ace stand-in. Ace joins an edit to the open group while `session.mergeUndoDeltas` is on, and a timer of its own, a second here, turns it off. An edit that the extension makes turns it off first, so edits that follow each other fast stay separate steps.
 function ace_page(words) {
@@ -108,6 +132,7 @@ function ace_page(words) {
       model.edit(Math.min(model.anchor, model.head), Math.max(model.anchor, model.head), typed, Date.now() - last_typed < 1250);
       last_typed = Date.now();
     });
+    ${model_keys(words)}
     input.focus();
   })()</script>`;
   return { body: `${html}${script}` };
@@ -142,6 +167,7 @@ function monaco_page(words) {
         if (${words.includes("readonly")} || !typed) return;
         model.edit(Math.min(model.anchor, model.head), Math.max(model.anchor, model.head), typed, true);
       });
+      ${model_keys(words)}
       return {
         input,
         hasTextFocus: () => document.activeElement === input,
@@ -234,6 +260,7 @@ function cm6_page(words) {
       if (event.key === "z") model.undo();
       else model.redo();
     });
+    ${model_keys(words)}
     content.focus();
     draw();
   })()</script>`;
@@ -330,6 +357,7 @@ export function editor_page(id) {
         const to = Math.max(anchor, head);
         editor.replaceRange(typed, pos_of(from), pos_of(to), "+input");
       });
+      ${words.includes("keys") ? `${KEYS_SCRIPT} bind_editor_keys(input, () => ({ text, head }), (from, to, typed) => editor.replaceRange(typed, pos_of(from), pos_of(to), "+input"), (at) => { anchor = head = at; publish(); });` : ""}
       publish();
       input.focus();
     }

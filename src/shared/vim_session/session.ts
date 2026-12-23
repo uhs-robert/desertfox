@@ -129,6 +129,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
   let ends = ENDS;
   let insert: Insert | undefined;
+  let insert_field: Field | null;
   let typed: Typed | undefined;
   // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
   let mouse_selected = false;
@@ -417,6 +418,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       // The group stays open until the insert ends, so the typed text and the block copy join it.
       typed = undefined;
       insert = { box: target, start: caret_of(target), length: target.value.length, count: result.insert.count, line: opens_line(), secret, fill: result.insert.fill, before: secret ? undefined : before, inputs: 0 };
+      // Compared by the field, because asking for a box ends the undo entry of the typing in one with a virtual caret.
+      insert_field = deps.focused_();
       deps.set_mode_("insert");
     } else if (!in_run) record(target, before, secret, !!payload?.landing_);
     return refused ? refuse(refused, target, result, before_key, replay) : DONE;
@@ -526,6 +529,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // For a macro replay: the state between two keys, and one key fed with the register it reads.
     peek_: () => state,
     feed_key_: (key: string, reads: string | undefined, puts: boolean) => load_then([key], reads, puts),
+    // The insert of the session, while its box holds the focus.
+    open_insert_: () => (insert_field === deps.focused_() ? insert : undefined),
     save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }),
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void =>

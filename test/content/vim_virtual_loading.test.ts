@@ -49,7 +49,8 @@ function fresh_page() {
   // `ends` counts the calls that end the field's kept state.
   const frame = { field: new FakeInput() as FakeInput | null, replay: undefined as (() => void) | undefined, ends: 0 };
   host.connect({
-    request_bundle_: (name) => new Promise<boolean>((resolve) => answers.set(name, resolve)),
+    // The `text` bundle, which every start of the mode asks for, comes at once.
+    request_bundle_: (name) => (name === "text" ? Promise.resolve(true) : new Promise<boolean>((resolve) => answers.set(name, resolve))),
     // The key flow replays the held keys here, once nothing holds them.
     on_idle_: () => {
       if (host.is_loading_() || !frame.replay) return;

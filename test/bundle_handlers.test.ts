@@ -14,7 +14,7 @@ const INTERNAL_IDS: Record<BundleName, string[]> = {
   cmdline: ["cmdline.token", "cmdline.headings", "cmdline.find_status", "cmdline.focus", "cmdline.end", "cmdline.find_text", "cmdline.find_end", "cmdline.headings_ask"],
   ui: ["ui.toast", "ui.frame_watch", "ui.badge_count", "ui.badge"],
   page: ["once.start", "once.mode", "page.history_go"],
-  text: ["text.input", "text.flush"],
+  text: ["text.input", "text.flush", "text.settle"],
   editor: [],
   site_actions: [],
   grab: ["grab.mode"],

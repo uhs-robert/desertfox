@@ -10,6 +10,7 @@ import { run_content_invocation, run_content_steps } from "../../src/content/run
 import { create_matcher } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/index.ts";
 import { is_bundle_name } from "../../src/shared/bundles.ts";
+import { COMMAND_KEYS } from "../../src/shared/vim_session/key_loop.ts";
 import type { BundleName, CompiledKeymap, LeafStep } from "../../src/shared/index.ts";
 import "../../src/background/command_modules.ts";
 import { shipped_sources } from "../support/metafile.ts";
@@ -65,6 +66,8 @@ async function registered_ids(entry: string): Promise<Set<string>> {
     assert.ok(defined, `${name} is not defined as a string constant in the bundle of ${entry}`);
     ids.add(defined[1]!);
   }
+  // The `vim` bundle registers the whole table in one loop.
+  if (text.includes("for (const id in COMMAND_KEYS) host.register_handler_(id, ")) for (const id of Object.keys(COMMAND_KEYS)) ids.add(id);
   return ids;
 }
 
