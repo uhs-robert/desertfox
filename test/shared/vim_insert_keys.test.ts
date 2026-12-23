@@ -302,3 +302,16 @@ test("a chord pressed while a macro plays does nothing in the box", () => {
   assert.equal(send("keydown", { key: "Backspace", ctrlKey: true }).defaultPrevented, false);
   assert.deepEqual(recorded, []);
 });
+
+test("a letter that comes through as a macro ends types and is recorded, and one that waits is not", () => {
+  const { page, recorded, send, show } = record_in("|");
+  page.playing = true;
+  send("keydown", { key: "x", defaultPrevented: true });
+  show("macro|");
+  send("input");
+  assert.deepEqual(recorded, []);
+  assert.equal(send("keydown", { key: "a" }).defaultPrevented, false);
+  show("macroa|");
+  send("input");
+  assert.deepEqual(recorded, ["a"]);
+});

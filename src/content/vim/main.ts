@@ -93,6 +93,7 @@ function commands(host: PageHostApi): void {
     show_toast_: (message) => host.show_toast_(message),
     set_mode_: (mode) => {
       own_insert = mode === "insert";
+      if (own_insert && is_playing) hold_insert_keys();
       host.set_mode_(mode);
     },
     set_part_: host.vim_part_,
@@ -108,27 +109,31 @@ function commands(host: PageHostApi): void {
   // The key layer fills `register` and `count`. An empty register is none.
   const run = (keys: (args: Args) => string[]) => (args: Args) => session.run(keys(args), (args.register as string | undefined) || undefined, args.count as number | undefined);
   for (const id in COMMAND_KEYS) host.register_handler_(id, run(COMMAND_KEYS[id]!));
-  // Keys typed into the insert while a macro plays wait with the others: a mode with a sink holds its keys (`key_flow.ts`). Printable ones then type in the page, and the sink runs the others, which a page event cannot.
-  const hold_insert_keys = (): void => {
-    if (is_playing) return;
-    is_playing = true;
+  // Keys typed into the insert of the session while a macro plays wait with the others: a mode with a sink holds its keys (`key_flow.ts`). Printable ones then type in the page, and the sink runs the others, which a page event cannot. It goes with the insert, because a field with no session takes its keys at once.
+  const hold_insert_keys = (): void =>
     host.register_sink_("insert", {
       on_token_: (token, physical) => {
         const insert = session.open_insert_();
-        // With no `physical` the keymap has passed the key and it has no text.
-        return insert && physical === undefined && press(insert, token) ? "handled" : "pass";
+        // With no `physical` the keymap has passed the key and it has no text. An Enter the page left alone reached it all the same, so it is never sent again.
+        return insert && physical === undefined ? (press(insert, token), "handled") : "pass";
       },
-      exit: () => {},
+      exit: () => host.register_sink_("insert", undefined),
     });
-    const release = () => host.register_sink_("insert", (is_playing = undefined));
+  const stop_playing = () => host.register_sink_("insert", (is_playing = undefined));
+  const start_playing = (): void => {
+    if (is_playing) return;
+    is_playing = true;
+    if (session.open_insert_()) hold_insert_keys();
     const ask_end = () => browser.runtime.sendMessage({ type: "replay_end" } satisfies ReplayEnd);
     // A step that waits for a page makes the content script ask again, after this. So this asks a second time, and that answer comes after all of the content script's.
-    void ask_end().then(ask_end).then(release, release);
+    void ask_end().then(ask_end).then(stop_playing, stop_playing);
   };
+  // A page in the back-forward cache never gets the answer.
+  window.addEventListener("pagehide", stop_playing);
   // A start that still loads the bundle of its field. A macro runs `vim.enter` and the keys after it with no pause between them.
   let starting: Promise<unknown> | undefined;
   host.register_handler_("vim.keys", async (args) => {
-    hold_insert_keys();
+    start_playing();
     await starting;
     return vim_macro.replay_(args.keys as string, args.mode === "insert");
   });
