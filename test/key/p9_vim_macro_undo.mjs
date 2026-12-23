@@ -4,7 +4,7 @@ import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles", "vim"];
 
-export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, url_of, wait_event, wait_takes_keys, poll_until, events, sleep, settle_focus, expect, on_teardown }) {
+export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, url_of, wait_event, wait_takes_keys, poll_until, events, sleep, settle_focus, expect, on_teardown, wait_reinject_report }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label).catch(async (error) => { throw new Error(`${error.message}, label ${label_of(page_id)}, toast ${await toast_text()}`); });
   const text_of = (id = "f") => in_active_tab(`(() => { const el = document.getElementById(${JSON.stringify(id)}); return el.value ?? el.innerText; })()`);
@@ -343,4 +343,98 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("u");
     await wait_text("abcdefgh");
   });
+
+  // Where a replay is cut off from outside, the field must take keys again and the part that ran must be one undo.
+  const active_tab_id = () => in_background("browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)");
+  const show_tab = (tab_id) => in_background(`browser.tabs.update(${tab_id}, { active: true }).then(() => true)`);
+  const refocus = () => in_active_tab(`document.getElementById("f").blur(); document.getElementById("f").focus(); 0`);
+
+  for (const [where, macro, before_switch] of [
+    ["vim mode", [vim("x x"), PAUSE, vim("x")], "cdefgh"],
+    ["an insert", [vim("x i"), insert("1 2"), PAUSE, insert("3")], "12bcdefgh"],
+  ])
+    await run_case(`a switch to another tab in the middle of a macro in ${where} stops it there, and the field takes keys again with the part it did as one undo`, async () => {
+      const page = `vu_switch_${where.split(" ").at(-1)}`;
+      await open_page("page", `${page}_other`, { new_tab: true });
+      await settle_focus();
+      await in_active_tab(`document.body.innerHTML = '<textarea id="f">other</textarea>'; 0`);
+      const other = await active_tab_id();
+      await store_macro("a", macro);
+      await vim_on(page, TEXTAREA, "abcdefgh");
+      const first = await active_tab_id();
+      await press_keys("@", "a");
+      await wait_text(before_switch);
+      await show_tab(other);
+      await wait_toast("needs");
+      expect((await text_of()) === "other", `the macro wrote ${await text_of()} in the other tab`);
+      await show_tab(first);
+      await settle_focus();
+      await wait_text(before_switch);
+      await refocus();
+      await enter_vim(page);
+      await press_keys("0", "x");
+      await wait_text(before_switch.slice(1));
+      await press_keys("u");
+      await wait_text(before_switch);
+      await press_keys("u");
+      await wait_text("abcdefgh");
+      await press_keys("i", "z");
+      await wait_text("zabcdefgh");
+    });
+
+  await run_case("a tab closed in the middle of a macro ends it, and the next macro plays in another tab", async () => {
+    await vim_on("vu_close_next", TEXTAREA, "abcdefgh");
+    const next = await active_tab_id();
+    await store_macro("a", [vim("x x"), PAUSE, vim("x")]);
+    await vim_on("vu_close", TEXTAREA, "abcdefgh");
+    const closed = await active_tab_id();
+    await press_keys("@", "a");
+    await wait_text("cdefgh");
+    await in_background(`browser.tabs.update(${next}, { active: true }).then(() => browser.tabs.remove(${closed})).then(() => true)`);
+    await sleep(nothing_ms + 400);
+    await settle_focus();
+    await refocus();
+    await enter_vim("vu_close_next");
+    await press_keys("0");
+    const start = await text_of();
+    expect(start === "abcdefgh", `the macro went on in the other tab: ${start}`);
+    await store_macro("a", [vim("x x")]);
+    await press_keys("@", "a");
+    await wait_text("cdefgh");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("abcdefgh");
+  });
+
+  for (const [where, macro, before_reload] of [
+    ["vim mode", [vim("x x"), PAUSE, vim("x")], "cdefgh"],
+    ["an insert", [vim("x i"), insert("1 2"), PAUSE, insert("3")], "12bcdefgh"],
+  ])
+    await run_case(`a reload of DesertFox in the middle of a macro in ${where} ends it, and the field takes keys and macros again`, async () => {
+      const page = `vu_reload_${where.split(" ").at(-1)}`;
+      await store_macro("a", macro);
+      await vim_on(page, TEXTAREA, "abcdefgh");
+      await press_keys("@", "a");
+      await wait_text(before_reload);
+      await press_keys("q");
+      await in_background(`browser.storage.local.remove("desertfox_reinject_report").then(() => browser.storage.local.set({ desertfox_reload_pending: Date.now() })).then(() => setTimeout(() => browser.runtime.reload(), 0))`);
+      await wait_reinject_report();
+      await sleep(nothing_ms);
+      await wait_text(before_reload);
+      await settle_focus();
+      await refocus();
+      await press_keys("z");
+      await poll_until("a typed key in the field", async () => (await text_of()).includes("z"));
+      await enter_vim(page);
+      await press_keys("0", "D");
+      await wait_text("");
+      await press_keys("i", "a", "b", "c", ...key("Escape"), "0");
+      await wait_text("abc");
+      await store_macro("a", [vim("x x")]);
+      await press_keys("@", "a");
+      await wait_text("c");
+      await sleep(200);
+      await press_keys("u");
+      await wait_text("abc");
+    });
 }
