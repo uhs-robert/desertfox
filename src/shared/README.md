@@ -85,6 +85,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `browser_module_scope.ts`: which keys work on locked pages: the derived command set, the pruned tree for the module and the check of a `run` request.
 - `browser_module_mode_entries.ts`: the module command each mode starts, read by the keys, the `mode.start` request and the typed `:mode` stand-in.
 - `macro_stop_key.ts`: the stop key a recording swaps in for the record key, shared by the page keymap and the module tree and run check.
+- `visual_macro_keys.ts`: the fixed `q` and `@` of vim visual mode, which a page's keymap holds under tokens that no key press makes.
 - `firefox_pages.ts`: the page list of `:firefox`: names, addresses, which pages the browser module takes, and the match of typed text to a page.
 - `find_line.ts`: what the find line of a locked page and the extension share: the text cap, the panel mode per direction and the text cleaning.
 - `native_host.ts`: the host name, the `nativeMessaging` permission, `host_channel`, `install_hashes_of` and the install commands the Help panel shows.

@@ -33,7 +33,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await open_page("page", page_id, { new_tab: true });
     await settle_focus();
     await wait_takes_keys(page_id);
-    await in_active_tab(`document.body.insertAdjacentHTML("afterbegin", '<textarea id="ta" rows="4" cols="30"></textarea><input id="pw" type="password"><input id="other">'); 0`);
+    await in_active_tab(`document.body.insertAdjacentHTML("afterbegin", '<textarea id="ta" rows="4" cols="30"></textarea><input id="pw" type="password"><input id="code" autocomplete="cc-number"><input id="other">'); 0`);
   };
   const vim_on = async (page_id, value, field = "ta") => {
     await page_with_fields(page_id);
@@ -122,6 +122,10 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("q");
     await wait_label("vm_args", "VIM [N]");
     await wait_steps("e", [vim_keys("f <Space> 0 f q r q i"), { id: "text.insert", args: { text: "@q@" } }, { id: "mode.escape", args: {} }]);
+    await reset("ta", "abqcd e");
+    await press_keys("@", "e");
+    await wait_value("ta", "ab@q@qcd e");
+    await wait_label("vm_args", "VIM [N]");
   });
 
   await run_case("visual mode records and plays, with a count typed before @", async () => {
@@ -140,6 +144,24 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("d");
     await wait_value("ta", "fghij");
     await wait_label("vm_visual", "VIM [N]");
+  });
+
+  await run_case("a macro whose left-out command enters insert mode keeps the modes in step", async () => {
+    // A secret field that is no password box: Firefox opens a popup of its own while the user types in one, and that takes the first Escape.
+    await vim_on("vm_left_out", "abcabc", "code");
+    await press_keys("q", "p");
+    await wait_label("vm_left_out", "VIM [N] recording @p");
+    await press_keys("c", "t", "c");
+    await wait_label("vm_left_out", "VIM [I] recording @p");
+    await press_keys("Z", "-k", "Escape");
+    await wait_label("vm_left_out", "VIM [N] recording @p");
+    await press_keys("x", "q");
+    await wait_label("vm_left_out", "VIM [N]");
+    await wait_steps("p", [vim_keys("i"), { id: "mode.escape", args: {} }, vim_keys("x")]);
+    await reset("code", "abcabc");
+    await press_keys("@", "p");
+    await wait_value("code", "bcabc");
+    await wait_label("vm_left_out", "VIM [N]");
   });
 
   await run_case("a motion that fails ends every pass and the macro around it, with no toast then or in live typing", async () => {
