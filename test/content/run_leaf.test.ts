@@ -85,3 +85,8 @@ test("a held key's repeat reaches the router with the repeat flag", async () => 
   await run_leaf(leaf_of(step("tab.next", "background")), undefined, true);
   assert.deepEqual(sent, [{ type: "run", invocations: [{ id: "tab.next" }], mode: "normal", repeat: true }]);
 });
+
+test("a leaf that starts or stops a recording holds the next keys, with or without a captured register", () => {
+  for (const id of ["macro.record", "macro.stop"]) assert.equal(holds_keys_after(leaf_of(step(id, "background")), false), true, id);
+  assert.equal(holds_keys_after(leaf_of(step("macro.play", "background")), false), false);
+});

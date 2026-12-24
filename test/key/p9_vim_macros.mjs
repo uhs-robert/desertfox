@@ -259,4 +259,39 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       await poll_until(`the first word gone on ${page}`, async () => (await in_active_tab(`(() => { const box = document.getElementById("box"); return (box.value ?? box.textContent).trim(); })()`)) === "two").catch(async (error) => { throw new Error(`${error.message}, label ${label_of(page)}, toast ${await toast_text()}, focus ${await in_active_tab("document.activeElement.id")}, html ${await in_active_tab("document.body.innerHTML")}`); });
     }
   });
+
+  // Vim mode holds the keys behind the record and stop keys until the field has the new keymap, so none is read with the old one.
+  await run_case("q in one burst with the start of a vim recording stops it, and a start in one burst with the stop starts", async () => {
+    await vim_on("vm_burst", "abcdefgh");
+    for (const reg of ["g", "h", "i", "j"]) {
+      await reset("ta", "abcdefgh");
+      await press_keys(`q${reg}0xq`);
+      await wait_steps(reg, [vim_keys("0 x")]);
+      await wait_label("vm_burst", "VIM [N]");
+      await wait_value("ta", "bcdefgh");
+    }
+    await press_keys("q", "k");
+    await wait_label("vm_burst", "VIM [N] recording @k");
+    await press_keys("qql");
+    await wait_label("vm_burst", "VIM [N] recording @l");
+    await press_keys("q");
+    await wait_label("vm_burst", "VIM [N]");
+  });
+
+  // The page has the new keymap before the command replies, and a key held into an insert loses its caret move or delete. The reply is made late from here, so every key falls between the two.
+  await run_case("insert keys typed right after the recording badge keep their caret moves and deletes", async () => {
+    await vim_on("vm_late", "word");
+    await in_background(`(() => { const send = browser.tabs.sendMessage; globalThis.send_unpatched = send; browser.tabs.sendMessage = async (tab_id, message, ...rest) => { const answer = await send.call(browser.tabs, tab_id, message, ...rest); if (message.await_install) await new Promise((resolve) => setTimeout(resolve, 500)); return answer; }; return 0; })()`);
+    try {
+      await press_keys("q", "m");
+      await wait_label("vm_late", "VIM [N] recording @m");
+      await press_keys("A", "x", "-k", "Left", "y", "z", "-k", "BackSpace", "-k", "Escape");
+      await wait_value("ta", "wordyx");
+      await wait_label("vm_late", "VIM [N] recording @m");
+      await press_keys("q");
+      await wait_label("vm_late", "VIM [N]");
+    } finally {
+      await in_background(`(() => { browser.tabs.sendMessage = globalThis.send_unpatched; return 0; })()`);
+    }
+  });
 }
