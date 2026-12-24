@@ -26,12 +26,12 @@ export async function run_leaf(
   if (!repeat) void send({ type: "record_step", invocations, outcome });
 }
 
-// While a macro records, a leaf starts after the one before it has ended and sent its step, so a stop key cannot overtake a step still running. A hint pick waits on the user and sends its step when it begins, so the next leaf, which may be the Escape that ends the pick, never waits for it. A replay can wait on a pick too, and its own hold keeps a later stop key behind it. A record or stop key is not waited for either, since its hold ends before its reply (`create_leaf_release`).
+// While a macro records, a leaf starts after the one before it has ended and sent its step, so a stop key cannot overtake a step still running. A hint pick waits on the user and sends its step when it begins, so the next leaf, which may be the Escape that ends the pick, never waits for it. A replay can wait on a pick too, and its own hold keeps a later stop key behind it. A binding of macro commands alone is not waited for either, since the hold of a record or stop key ends before its reply (`create_leaf_release`). One that also runs another command is, so a stop does not leave that command out of the macro.
 export function create_leaf_order() {
   let last_leaf: Promise<unknown> = Promise.resolve();
   return (leaf: TreeLeaf, recording: boolean, run: () => Promise<unknown>): Promise<unknown> => {
     const ran = recording ? last_leaf.then(run) : run();
-    if (!leaf.steps.some((step) => /^(hint\.run$|macro\.)/.test(step.invocation.id))) last_leaf = ran;
+    if (!(leaf.steps.some((step) => /^(hint\.run|macro\.play)$/.test(step.invocation.id)) || leaf.steps.every((step) => /^macro\./.test(step.invocation.id)))) last_leaf = ran;
     // A recording starts with nothing to wait for, so a slow command from before it cannot hold its keys, the stop key included.
     else if (!recording && leaf.steps.some((step) => step.invocation.id === "macro.record")) last_leaf = Promise.resolve();
     return ran;
