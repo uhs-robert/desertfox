@@ -46,6 +46,8 @@ export function create_vim_macro(deps: VimMacroDeps) {
   let muted = false;
   // The last key found nothing to act on. Live typing shows nothing for it, as Vim only beeps, and a replay stops.
   let refused: boolean | undefined;
+  // The Replace run at hand has its `SECRET_GAP`.
+  let run_has_gap = false;
   // How many of the next keys were handed back. The keymap reads the first keys of a session anyway, so a count left by dropped keys does no harm there.
   let handed_back = 0;
 
@@ -58,12 +60,17 @@ export function create_vim_macro(deps: VimMacroDeps) {
     key_read_: ((key, { mode, parse }, result, secret) => {
       refused = result.refused;
       if (mode === "normal") by_mouse = false;
+      if (mode !== "replace") run_has_gap = false;
       if (result.status) return;
       // `f`, `t`, `r` and Replace mode take a typed character. In a secret field such a command is left out whole.
       const left_out = secret && (/replace/.test(mode + result.state.mode) || /^[ftr]$/i.test(parse.wait!));
       if (!by_mouse && !left_out) report(...parse.typed, key);
-      // Only a character leaves a gap, not an Escape that drops the command. A Replace run has one, at the key that starts it, so the gaps do not count what was typed.
-      else if (!by_mouse && mode !== "replace" && /^(.|<Space>|<Enter>)$/u.test(key)) report(SECRET_GAP);
+      // A Replace run has one gap, at its first left-out key, so the gaps do not count what was typed. That key can be the Escape, since the field can turn secret inside the run.
+      // Elsewhere only a character leaves a gap, not an Escape that drops the command.
+      else if (!by_mouse && (mode === "replace" ? !run_has_gap : /^(.|<Space>|<Enter>)$/u.test(key))) {
+        report(SECRET_GAP);
+        run_has_gap = result.state.mode === "replace";
+      }
       // The mode it ended in is kept, or the steps after it would run in another one.
       else if (result.insert) report("i");
       else if (!by_mouse && /^v/.test(mode) && result.state.mode === "normal") report("<Escape>");

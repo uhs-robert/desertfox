@@ -44,9 +44,12 @@ export function change_between(before: string, after: string, head_limit = Infin
 // The keys that make `was` into `now`. The change is taken around the selection, where the user typed, since the text alone cannot tell which of two equal characters is new.
 export function edit_keys(was: Shown, now: Shown): string[] {
   let [head, tail] = change_between(was.text_, now.text_, Math.min(was.start_, now.start_), Math.min(was.text_.length - was.end_, now.text_.length - now.start_));
-  // A Backspace can take only the accent off a letter, which no replayed delete can do, so the change covers whole characters of both texts.
-  while (head && !(is_boundary(was.text_, head) && is_boundary(now.text_, head))) head--;
-  while (tail && !(is_boundary(was.text_, was.text_.length - tail) && is_boundary(now.text_, now.text_.length - tail))) tail--;
+  // A Backspace can take only the accent off a letter, which no replayed delete can do, so what goes is widened to whole characters.
+  // Pure typing takes nothing and is not widened, or a typed mark would be recorded as its whole letter typed again.
+  if (head + tail < was.text_.length) {
+    while (head && !is_boundary(was.text_, head)) head--;
+    while (tail && !is_boundary(was.text_, was.text_.length - tail)) tail--;
+  }
   const typed_end = now.text_.length - tail;
   // A run without a blank is one token, so a paste replays in few edits. It never starts with `<`, which would read as a key, and 30 of them fit in a step.
   const typed = (now.text_.slice(head, typed_end).match(/ |<|[^ <]{1,30}/gu) ?? []).map((run) => (run === " " ? "<Space>" : run));
