@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { holds_keys_after, run_leaf } from "../../src/content/run_leaf.ts";
+import { create_leaf_order, holds_keys_after, run_leaf } from "../../src/content/run_leaf.ts";
 import type { Outcome, TreeLeaf } from "../../src/shared/index.ts";
 
 const step = (id: string, runs_in: "content" | "background") => ({ invocation: { id }, runs_in, count_rule: "repeat" as const });
@@ -89,4 +89,32 @@ test("a held key's repeat reaches the router with the repeat flag", async () => 
 test("a leaf that starts or stops a recording holds the next keys, with or without a captured register", () => {
   for (const id of ["macro.record", "macro.stop"]) assert.equal(holds_keys_after(leaf_of(step(id, "background")), false), true, id);
   assert.equal(holds_keys_after(leaf_of(step("macro.play", "background")), false), false);
+});
+
+test("while a macro records, the keys of a recording do not wait for a command pressed before it", async () => {
+  const run_in_order = create_leaf_order();
+  const started: string[] = [];
+  const leaf = (id: string) => leaf_of(step(id, "background"));
+  const press = (id: string, recording: boolean, reply: Promise<unknown> = Promise.resolve()) => void run_in_order(leaf(id), recording, () => (started.push(id), reply));
+  press("host.slow", false, new Promise(() => {}));
+  press("macro.record", false);
+  press("scroll.lines", true);
+  press("macro.stop", true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["host.slow", "macro.record", "scroll.lines", "macro.stop"]);
+});
+
+test("while a macro records, a stop key waits for the step before it, also after a record key that refused", async () => {
+  const run_in_order = create_leaf_order();
+  const started: string[] = [];
+  let end_step = () => {};
+  const press = (id: string, reply: Promise<unknown> = Promise.resolve()) => void run_in_order(leaf_of(step(id, "background")), true, () => (started.push(id), reply));
+  press("tab.next", new Promise<void>((resolve) => (end_step = resolve)));
+  press("macro.record");
+  press("macro.stop");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["tab.next"]);
+  end_step();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["tab.next", "macro.record", "macro.stop"]);
 });

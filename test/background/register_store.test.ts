@@ -214,6 +214,17 @@ test("appends from two tabs at once both land", async () => {
   assert.equal(((await store.read("a", false)) as RegisterText).text.length, 4);
 });
 
+// A macro can be played as soon as the page has the keymap of the stopped recording, which is before its write is done.
+test("a macro read that follows a write at once waits for it, however slow the disk is", async () => {
+  const { local, deps } = make_browser();
+  const set = local.area.set;
+  const store = create_register_store({ ...deps, local: () => ({ ...local.area, set: async (items: Record<string, unknown>) => (await new Promise((resolve) => setTimeout(resolve, 20)), set.call(local.area, items)) }) as RegisterArea });
+  await store.write("a", [step("page.back")], NORMAL);
+  const writing = store.write("a", [step("tab.next")], NORMAL);
+  assert.deepEqual(await store.read_macro("a", false), { steps: [step("tab.next")], from_addon: false });
+  await writing;
+});
+
 test("a failed write does not stop the writes after it", async () => {
   const { store } = make_browser();
   const failed = store.write("M", [step("x")], NORMAL).then(() => store.write("M", charwise("text"), NORMAL));

@@ -18,7 +18,7 @@ Entries:
 - `gate.ts`: which prefix changes reach the `whichkey` bundle, which holds the timer. `content.js` side of the which-key panel.
 - `key_flow.ts`: routes each key token: page, mode sink, `browser` chord or hold. Pure.
 - `fullscreen.ts`: enter and leave fullscreen through the site's own button or the player box. Shared by the `F` media key and the `;F` hint action.
-- `run_leaf.ts`: runs a matched leaf here or sends it to the router. `holds_keys_after` says whether keys wait.
+- `run_leaf.ts`: runs a matched leaf here or sends it to the router. Open it for whether later keys wait, when that hold ends and what order leaves run in while a macro records.
 - `leaf_for_page.ts`: picks the leaf under a site bind's `when_focus` and `when_present` guards.
 - `replay_key.ts`: the synthetic keydown that hands a held key back to the page. Pure.
 - `cancelled_keys.ts`: keys whose keydown was cancelled, so their keypress and keyup are too. Pure.
