@@ -122,9 +122,10 @@ function vertical(c: MotionContext, delta: number): Reach | undefined {
   const col = want ? (want.to_end ? Infinity : want.col) : c.caret - row_start(c.text, c.caret);
   const start = start_of_row(c.text, next_row);
   const length = row_end(c.text, start) - start;
-  // A short line can clamp the caret, so the goal of the row motions is kept too, for a `gj` or a `j` by rows after this move. An operator keeps no goal.
-  const box_of = c.operator || want?.x !== undefined ? undefined : c.row_boxes_?.();
-  const goal = box_of ? screen_goal(c.text, c.caret, box_of) : want?.x === undefined ? undefined : { x: want.x, row_col: want.row_col };
+  // A short line clamps the caret, so the goal of the row motions is kept too, for a `gj` or a `j` by rows after this move. On a line long enough, the caret's own place is the goal. An operator keeps none.
+  const clamped = col >= length && !c.operator;
+  const box_of = clamped && want?.x === undefined ? c.row_boxes_?.() : undefined;
+  const goal = box_of ? screen_goal(c.text, c.caret, box_of) : clamped && want?.x !== undefined ? { x: want.x, row_col: want.row_col } : undefined;
   return { target: length === 0 ? start : start + Math.min(col, length - 1), kind: "linewise", want_col: col, ...goal };
 }
 

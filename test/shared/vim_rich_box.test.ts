@@ -289,3 +289,61 @@ test("rows that run from the last row of one block into the next block are typed
   assert.equal(run_logged(box, "one", log), true);
   assert.deepEqual(log, ["select 4-9", 'insertText "one"']);
 });
+
+// A page for the scroll to the caret: elements with a place in the window, and a log of what scrolled. The caret is drawn at `caret_top`.
+function scroll_page(caret_top: number) {
+  const scrolled: string[] = [];
+  const element = (name: string, style: Record<string, string>, { top = 0, height = 600, parent = null as unknown, children = [{ nodeType: 3, data: "a" }] as unknown[] } = {}) => ({
+    nodeType: 1,
+    localName: "div",
+    childNodes: children,
+    parentElement: parent,
+    style: { display: "block", whiteSpace: "pre-wrap", overflowX: "visible", overflowY: "visible", position: "static", ...style },
+    clientTop: 0,
+    clientLeft: 0,
+    clientWidth: 800,
+    clientHeight: height,
+    scrollTop: 0,
+    scrollLeft: 0,
+    contains: () => true,
+    closest: () => null,
+    getAttribute: () => null,
+    getRootNode: () => ({}),
+    getBoundingClientRect: () => ({ left: 0, right: 800, top, bottom: top + height }),
+    scrollBy: () => void scrolled.push(name),
+  });
+  const root = element("root", {});
+  const reveal = (host: object, scrollingElement: object = root) => {
+    const caret = { left: 10, right: 18, top: caret_top, bottom: caret_top + 16, width: 8 };
+    const page_win = {
+      ...win,
+      getComputedStyle: (of: { style: unknown }) => of.style,
+      scrollBy: () => void scrolled.push("window"),
+      document: { documentElement: root, scrollingElement, createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => ((host as { childNodes: { nodeType: number }[] }).childNodes[0]!.nodeType === 3 ? [caret] : []) }) },
+    } as unknown as Window & typeof globalThis;
+    create_rich_box(page_win, host as unknown as HTMLElement).reveal_!(0);
+    return scrolled.splice(0);
+  };
+  return { element, root, reveal };
+}
+
+test("the scroll to the caret throws nothing in a box that holds only a comment", () => {
+  const { element, root, reveal } = scroll_page(100);
+  const host = element("host", {}, { parent: root, children: [{ nodeType: 8 }] });
+  assert.deepEqual(reveal(host), []);
+});
+
+test("a scroller that does not move the box is not scrolled for its caret", () => {
+  const { element, root, reveal } = scroll_page(500);
+  const scroller = element("scroller", { overflowY: "auto" }, { height: 200, parent: root });
+  assert.deepEqual(reveal(element("host", {}, { parent: scroller })), ["scroller"]);
+  assert.deepEqual(reveal(element("host", { position: "fixed" }, { parent: scroller })), []);
+  assert.deepEqual(reveal(element("host", { position: "absolute" }, { parent: scroller })), []);
+});
+
+test("the body that scrolls a quirks-mode page is left to the page step", () => {
+  const { element, root, reveal } = scroll_page(100);
+  // The body's rectangle is the whole page, scrolled far up, and its client height is the window's.
+  const body = element("body", { overflowY: "auto" }, { top: -1500, height: 600, parent: root });
+  assert.deepEqual(reveal(element("host", {}, { parent: body }), body), []);
+});

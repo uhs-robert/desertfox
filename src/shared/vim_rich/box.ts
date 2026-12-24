@@ -104,6 +104,12 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
 // How far to scroll so that [start, end) shows between `low` and `high`: nothing when it does already, and never past its start.
 const overshoot = (start: number, end: number, low: number, high: number): number => (start < low ? start - low : end > high ? Math.min(end - high, start - low) : 0);
 
+// An empty line gives its range no rectangle, and its `<br>` has one. A box of only blanks or a comment has no element there, so the box itself stands in.
+function element_at({ node, offset }: DomPoint): Element {
+  const child = node.childNodes[offset];
+  return (child?.nodeType === 1 ? child : node.nodeType === 1 ? node : node.parentElement) as Element;
+}
+
 // Firefox does not scroll to a selection that a script set, as it does in a textarea. So the boxes that scroll around the caret, and then the page, move here as far as the caret needs.
 function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText, index: number): void {
   const from = edge_at_(index);
@@ -113,24 +119,32 @@ function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText
   range.setStart(from.node, from.offset);
   if (to) range.setEnd(to.node, to.offset);
   const pieces = Array.from(range.getClientRects());
-  // An empty line gives its range no rectangle, and its `<br>` has one.
-  const rect = pieces.find((piece) => piece.width > 0) ?? pieces[0] ?? ((from.node.childNodes[from.offset] ?? from.node.parentElement) as Element).getBoundingClientRect();
+  const rect = pieces.find((piece) => piece.width > 0) ?? pieces[0] ?? element_at(from).getBoundingClientRect();
   let { left, right, top, bottom } = rect;
   const root = win.document.documentElement;
-  for (let box: Element | undefined = host; box && box !== root; box = box.parentElement ?? (box.getRootNode() as Partial<ShadowRoot>).host) {
-    const { overflowX, overflowY } = win.getComputedStyle(box);
+  // What scrolls the page. In a quirks-mode page it can be the body, whose rectangle is the whole page and whose `scrollBy` moves the window.
+  const page = win.document.scrollingElement ?? root;
+  // Past an absolutely positioned element, a scroller with no position of its own does not move it.
+  let out_of_flow = false;
+  for (let box: Element | undefined = host; box && box !== root && box !== page; box = box.parentElement ?? (box.getRootNode() as Partial<ShadowRoot>).host) {
+    const { overflowX, overflowY, position } = win.getComputedStyle(box);
+    if (out_of_flow && position === "static") continue;
     const edge = box.getBoundingClientRect();
     const [x, y] = [edge.left + box.clientLeft, edge.top + box.clientTop];
     const move_x = /auto|scroll/.test(overflowX) ? overshoot(left, right, x, x + box.clientWidth) : 0;
     const move_y = /auto|scroll/.test(overflowY) ? overshoot(top, bottom, y, y + box.clientHeight) : 0;
-    if (!move_x && !move_y) continue;
-    const { scrollLeft, scrollTop } = box;
-    // Not smooth, or the boxes further out would measure a caret that still moves.
-    box.scrollBy({ left: move_x, top: move_y, behavior: "instant" });
-    const [moved_x, moved_y] = [box.scrollLeft - scrollLeft, box.scrollTop - scrollTop];
-    [left, right, top, bottom] = [left - moved_x, right - moved_x, top - moved_y, bottom - moved_y];
+    if (move_x || move_y) {
+      const { scrollLeft, scrollTop } = box;
+      // Not smooth, or the boxes further out would measure a caret that still moves.
+      box.scrollBy({ left: move_x, top: move_y, behavior: "instant" });
+      const [moved_x, moved_y] = [box.scrollLeft - scrollLeft, box.scrollTop - scrollTop];
+      [left, right, top, bottom] = [left - moved_x, right - moved_x, top - moved_y, bottom - moved_y];
+    }
+    // Nothing further out moves a fixed element, the page included.
+    if (position === "fixed") return;
+    out_of_flow = position === "absolute";
   }
-  const [page_x, page_y] = [overshoot(left, right, 0, root.clientWidth), overshoot(top, bottom, 0, root.clientHeight)];
+  const [page_x, page_y] = [overshoot(left, right, 0, page.clientWidth), overshoot(top, bottom, 0, page.clientHeight)];
   if (page_x || page_y) win.scrollBy({ left: page_x, top: page_y, behavior: "instant" });
 }
 
