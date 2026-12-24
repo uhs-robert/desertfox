@@ -200,6 +200,15 @@ function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
   return { host, box };
 }
 
+test("the undo and redo keys carry the legacy key code, which Quill 1 reads", () => {
+  const codes: (number | undefined)[] = [];
+  const host = { closest: () => ({}), dispatchEvent: (key: KeyboardEventInit) => codes.push(key.keyCode) } as unknown as HTMLElement;
+  const { box } = editor_host([], []);
+  run_command(win, host, box, "undo");
+  run_command(win, host, box, "redo");
+  assert.deepEqual(codes, [90, 89, 90]);
+});
+
 test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
   const quill_keys: string[] = [];
   const quill = editor_host(["C-S-z"], quill_keys);
