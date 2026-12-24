@@ -59,6 +59,15 @@ function row_at(text: string, index: number, box_of: BoxOf): ScreenRow | undefin
   return { first: chars[0]!.at, last: chars.at(-1)!.at, chars, before, after };
 }
 
+// The column of a row that a caret on this index stands in: its own left edge, or that of the last drawn character before it, since a blank that hangs past a full row has no box.
+const left_of = (row: ScreenRow, caret: number): number => row.chars.findLast((char) => char.at <= caret)?.left ?? 0;
+
+// What a move over screen rows aims for, read off a caret that a move by lines is about to leave.
+export function screen_goal(text: string, caret: number, box_of: BoxOf): { x: number; row_col: number } | undefined {
+  const row = row_at(text, caret, box_of);
+  return row && { x: left_of(row, caret), row_col: caret - row.first };
+}
+
 const nearest = (row: ScreenRow, x: number): number =>
   x === Infinity ? row.last : row.chars.reduce((best, char) => (Math.abs(char.left - x) < Math.abs(best.left - x) ? char : best), row.chars[0] ?? { at: row.first, left: 0 }).at;
 
@@ -84,15 +93,17 @@ export function screen_row_reach(key: RowKey, c: MotionContext, box_of: BoxOf): 
     row = row_at(text, next, box_of);
     if (!row) return undefined;
   }
-  if (key === "g$") return { target: row.last, kind: "inclusive", want_col: row.last - row.first, x: Infinity };
+  if (key === "g$") return { target: row.last, kind: "inclusive", want_col: row.last - row_start(text, row.last), x: Infinity, row_col: row.last - row.first };
   if (!moved) return "edge";
 
   const want = c.want?.caret === caret ? c.want : undefined;
   // After `$` the caret aims for the end of each row, and takes the line break where that end is the line's own.
   const to_end = want?.col === Infinity || want?.to_end;
-  const x = to_end ? Infinity : (want?.x ?? own_row.chars.find((char) => char.at === caret)?.left ?? 0);
+  const x = to_end ? Infinity : (want?.x ?? left_of(own_row, caret));
+  const row_col = want?.row_col ?? caret - own_row.first;
   const target = nearest(row, x);
   const at_line_end = after_char(text, target) >= row_end(text, target);
-  const col = to_end && at_line_end ? Infinity : want && want.col !== Infinity ? want.col : caret - own_row.first;
-  return { target, kind: "exclusive", want_col: col, x, ...(to_end && { to_end }) };
+  // `want_col` counts from the start of the line, as `j` over lines reads it.
+  const col = to_end && at_line_end ? Infinity : row.first - row_start(text, row.first) + row_col;
+  return { target, kind: "exclusive", want_col: col, x, row_col, ...(to_end && { to_end }) };
 }

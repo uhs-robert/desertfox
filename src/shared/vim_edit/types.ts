@@ -52,8 +52,8 @@ export type VimState = {
   // The column that `j` and `k` aim for, valid only while the caret is still where they left it.
   // `exact` marks a block that `.` selected again: its column holds past the end of a short row.
   // `anchor` is the same for the other end of a block, which `O` leaves on a short row.
-  // After a move by screen rows `x` is the column they aim for, in the units of the host's boxes, and `col` counts from the start of a row. `to_end` keeps the `$` of a move by rows on a row that is not its line's last.
-  want?: { col: number; caret: number; x?: number; to_end?: boolean; exact?: true; anchor?: { col: number; caret: number } } | undefined;
+  // `col` counts from the start of a line. In a box that wraps, `x` (in the units of the host's boxes) and `row_col` (in characters) are the same goal within a screen row. `to_end` keeps the `$` of a move by rows on a row that is not its line's last.
+  want?: { col: number; caret: number; x?: number; row_col?: number | undefined; to_end?: boolean; exact?: true; anchor?: { col: number; caret: number } } | undefined;
   replace?: Replace | undefined;
   // A change command was refused, so the letters the user types next are text with no place to go. The session drops them until Escape.
   blocked?: boolean | undefined;

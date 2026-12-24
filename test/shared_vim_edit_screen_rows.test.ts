@@ -134,3 +134,28 @@ test("a character with no box takes no column and does not stop a move", () => {
 test("dot repeats a change over rows from the new caret", () => {
   assert.equal(run("a|bcdefghijklmn", "dgj."), "a|jklmn");
 });
+
+test("a counted move keeps the column for the next move by rows, over a short or an empty line", () => {
+  assert.equal(run("abcdefg|h\nx\nabcdefgh", "1jj", { width: 20 }), "abcdefgh\nx\nabcdefg|h");
+  assert.equal(run("abcdefg|h\nx\n\nabcdefgh", "2jj", { width: 20 }), "abcdefgh\nx\n\nabcdefg|h");
+  assert.equal(run("abcdefgh\nx\nabcdefg|h", "1kk", { width: 20 }), "abcdefg|h\nx\nabcdefgh");
+  assert.equal(run("abcdefg|h\nx\nabcdefgh", "1jgj", { width: 20, wrapped: false }), "abcdefgh\nx\nabcdefg|h");
+  // In a wrapped line the column on screen is kept, not the column of the line.
+  assert.equal(run("abcde|fgh\nx\nabcdefgh", "1jj"), "abcdefgh\nx\na|bcdefgh");
+});
+
+test("a counted move after a move by rows takes the column of the line", () => {
+  // Rows of four: `abcd` `efgh` `ijkl`, then `ABCD` `EFGH` `IJKL`.
+  const text = "abcdefgh|ijkl\nABCDEFGHIJKL";
+  assert.equal(run(text, "g$1j"), "abcdefghijkl\nABCDEFGHIJK|L");
+  assert.equal(run("a|bcdefgh\nijklmnop", "j1j"), "abcdefgh\nijklm|nop");
+  assert.equal(run("a|bcdefgh\nijklmnop", "gj1j"), "abcdefgh\nijklm|nop");
+  assert.equal(run("abcdefgh\nijklm|nop", "gk1k"), "a|bcdefgh\nijklmnop");
+  // Over a short row and an empty line the goal is the column, not where the caret was clamped to.
+  assert.equal(run("abc|d\n\nefgh", "j1j"), "abcd\n\nefg|h");
+  assert.equal(run("abcdef|gh\nx\nabcdefgh", "j1j"), "abcdefgh\nx\nab|cdefgh");
+});
+
+test("from a blank with no box a move by rows keeps the column it hangs after", () => {
+  assert.equal(run("abcd| efgh", "j", { hidden: " " }), "abcd efg|h");
+});

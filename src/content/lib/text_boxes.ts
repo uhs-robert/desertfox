@@ -7,13 +7,17 @@ import type { BoxOf } from "../../shared/vim_edit/index.ts";
 export type RangeSource = { host_: HTMLElement; edge_at_: (index: number) => { node: Node; offset: number } | undefined };
 
 // Every property that moves a glyph or a line break. A property missing here makes the mirror wrap or measure differently.
-export const MIRROR_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "font-feature-settings", "font-variation-settings", "letter-spacing", "word-spacing", "text-transform", "text-indent", "line-height", "tab-size", "white-space", "overflow-wrap", "word-break", "hyphens", "direction", "text-align", "padding-top", "padding-right", "padding-bottom", "padding-left"];
+export const MIRROR_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "font-feature-settings", "font-variation-settings", "letter-spacing", "word-spacing", "text-transform", "text-indent", "line-height", "tab-size", "white-space", "overflow-wrap", "word-break", "hyphens", "direction", "text-align", "text-align-last", "padding-top", "padding-right", "padding-bottom", "padding-left"];
 
 // Lays the field's text out in `mirror` over the field, so the browser wraps it the same way. False when it did not: the heights differ.
 export function fit_mirror(mirror: HTMLElement, field: HTMLTextAreaElement, style: CSSStyleDeclaration, rect: DOMRect): boolean {
   const border_left = Number.parseFloat(style.borderLeftWidth) || 0;
   const border_top = Number.parseFloat(style.borderTopWidth) || 0;
-  mirror.style.cssText = `position: fixed; visibility: hidden; overflow: hidden; box-sizing: border-box; border: 0; margin: 0; left: ${rect.left + border_left}px; top: ${rect.top + border_top}px; width: ${field.clientWidth}px; height: ${field.clientHeight}px; ${MIRROR_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
+  // `clientWidth` is a whole number, and a fraction of a pixel less can wrap a word that just fits. The computed width keeps the fraction, and no scale of the box is in it.
+  const outside = style.boxSizing === "border-box" ? 0 : ["padding-left", "padding-right", "border-left-width", "border-right-width"].reduce((sum, name) => sum + Number.parseFloat(style.getPropertyValue(name)), 0);
+  const scrollbar = field.offsetWidth - field.clientWidth - Math.round(border_left + Number.parseFloat(style.borderRightWidth));
+  const width = Number.parseFloat(style.width) + outside - border_left - (Number.parseFloat(style.borderRightWidth) || 0) - Math.max(0, scrollbar);
+  mirror.style.cssText = `position: fixed; visibility: hidden; overflow: hidden; box-sizing: border-box; border: 0; margin: 0; left: ${rect.left + border_left}px; top: ${rect.top + border_top}px; width: ${width}px; height: ${field.clientHeight}px; ${MIRROR_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
   // A textarea draws a row after a last line break, and a block of text only once something stands on it.
   mirror.textContent = field.value.endsWith("\n") ? `${field.value}\u200b` : field.value;
   mirror.scrollTop = field.scrollTop;
@@ -26,6 +30,8 @@ let mirror: HTMLElement | undefined;
 
 // The mirror stays in the page for one turn of the event loop, which covers the motion that asked for it, and then leaves with its copy of the text.
 function textarea_boxes(field: HTMLTextAreaElement): BoxOf | undefined {
+  // With no wrap a row is a line, and measuring a very long one takes far too long.
+  if (/^(pre|nowrap)$/.test(getComputedStyle(field).whiteSpace)) return undefined;
   if (!holder) {
     holder = document.createElement("div");
     holder.style.cssText = "all: initial;";

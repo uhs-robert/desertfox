@@ -66,9 +66,7 @@ function move_caret(state: VimState, found: Reach, where: Where, remembered?: Ch
   // A block keeps the column its other end rests on past a short row, while that end stays where it is.
   const anchor = state.want?.anchor?.caret === where.anchor ? state.want.anchor : undefined;
   const col = found.want_col ?? (anchor ? caret - row_start(where.text, caret) : undefined);
-  // A block is made of the lines of the text, so after a move by rows its corner is the caret's own column there.
-  const goal = found.x !== undefined && state.mode === "visual_block" && col !== Infinity ? caret - row_start(where.text, caret) : col;
-  const want = goal === undefined ? undefined : { col: goal, caret, ...(found.x !== undefined && { x: found.x }), ...(found.to_end && { to_end: true }), ...(anchor && { anchor }) };
+  const want = col === undefined ? undefined : { col, caret, ...(found.x !== undefined && { x: found.x, row_col: found.row_col }), ...(found.to_end && { to_end: true }), ...(anchor && { anchor }) };
   return { caret, anchor: state.mode === "normal" ? caret : where.anchor, want, last_find: remembered };
 }
 

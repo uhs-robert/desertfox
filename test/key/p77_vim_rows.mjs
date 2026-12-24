@@ -136,6 +136,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await walk([[["g", "g"], 0], [["j"], 11]]);
   });
 
+  await run_case("a word that fills a row of fractional width wraps in the mirror as in the box", async () => {
+    await vim_with("vr_full", "textarea", ["abcdefghijkl mnopqrstuvwx yz"]);
+    await walk([[["j"], 13], [["j"], 26]]);
+  });
+
+  await run_case("a last line aligned to the right is measured where it is drawn", async () => {
+    await vim_with("vr_align", "textarea", ["abcdefghijkl", "ab"]);
+    await in_active_tab(`document.getElementById("box").style.textAlignLast = "right"; 0`);
+    await walk([[["l"], 1], [["j"], 13]]);
+  });
+
   await run_case("a textarea scrolled past its first rows still moves by row", async () => {
     const lines = Array.from({ length: 20 }, (_, row) => `row ${row} has words that wrap`);
     await vim_with("vr_scroll", "textarea", lines);
