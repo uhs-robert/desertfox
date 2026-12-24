@@ -13,7 +13,8 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 
 - `types.ts`: the state, the view the adapter reads, the result, the register and the edit.
 - `grammar.ts`: the key parser. Counts, registers, `g` and find keys, operators, text objects, the single-key commands and `.`.
-- `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
+- `motion.ts`: where each motion takes the caret over logical lines (and the fallback of the row motions), `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
+- `screen_rows.ts`: `gj` `gk` `g0` `g^` `g$` over the rows a box wraps to, from the box of each character, which the host gives in `VimView.row_boxes_`.
 - `operator.ts`: `d`, `c` and `y` over a span, the span a motion gives, and the whole-row rule of `d`.
 - `edits.ts`: `r`, `~`, `J`, `o` and `O`, `case_of` with the keys that change case (`~`, `u`, `U`), and `net_edit`.
 - `replace.ts`: Replace mode (`R`). Open it for its keys, its run state and the text that `.` types; the behavior is in `docs/design/keys.md`.

@@ -3,6 +3,10 @@
 const MOVES: Record<string, readonly [forward: string, back?: string]> = {
   char: ["l", "h"],
   line: ["j", "k"],
+  row: ["gj", "gk"],
+  row_start: ["g0"],
+  row_first: ["g^"],
+  row_end: ["g$"],
   word: ["w", "b"],
   word_end: ["e", "ge"],
   line_start: ["0"],

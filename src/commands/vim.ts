@@ -58,18 +58,22 @@ define("vim.enter_insert", {
 
 define("vim.move", {
   label: "Move the cursor",
-  intent: "Move the cursor in the text box, as in vim. Lines are the lines of the text, not the wrapped rows.",
+  intent: "Move the cursor in the text box, as in vim. A line is a line of the text, and a row is one of the rows it wraps to. In a text area or an editable box, moving by line without a count goes by rows unless vim_wrapped_rows is off.",
   params: [
     {
       name: "unit",
       type: "enum",
-      values: ["char", "word", "word_end", "line", "line_start", "line_first", "line_end", "start", "end", "find_repeat", "pair", "paragraph"],
-      value_labels: { char: "by character", word: "by word", word_end: "to word end", line: "by line", line_start: "to line start", line_first: "to first non-blank", line_end: "to line end", start: "to text start", end: "to text end", find_repeat: "repeat the character find", pair: "to the matching bracket", paragraph: "by paragraph" },
+      values: ["char", "word", "word_end", "line", "row", "row_start", "row_first", "row_end", "line_start", "line_first", "line_end", "start", "end", "find_repeat", "pair", "paragraph"],
+      value_labels: { char: "by character", word: "by word", word_end: "to word end", line: "by line", row: "by wrapped row", row_start: "to row start", row_first: "to first non-blank of the row", row_end: "to row end", line_start: "to line start", line_first: "to first non-blank", line_end: "to line end", start: "to text start", end: "to text end", find_repeat: "repeat the character find", pair: "to the matching bracket", paragraph: "by paragraph" },
       description: {
         char: "Move by character.",
         word: "Move by word.",
         word_end: "Move to the end of the word.",
         line: "Move by line.",
+        row: "Move by wrapped row.",
+        row_start: "Move to the start of the wrapped row.",
+        row_first: "Move to the first non-blank of the wrapped row.",
+        row_end: "Move to the end of the wrapped row.",
         line_start: "Move to the start of the line.",
         line_first: "Move to the first character that is not blank.",
         line_end: "Move to the end of the line.",

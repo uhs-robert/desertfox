@@ -5,7 +5,7 @@ import { BLOCK_OPS } from "../../shared/vim_edit/block.ts";
 import { draw_block } from "../../shared/vim_edit/block_draw.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 import { create_block_overlay } from "./overlay.ts";
-import type { RangeSource } from "./overlay.ts";
+import type { RangeSource } from "../lib/text_boxes.ts";
 
 type BlockWindow = { desertfox_host?: PageHostApi; desertfox_block?: BlockOps };
 const page = window as unknown as BlockWindow;

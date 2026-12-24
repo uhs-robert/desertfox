@@ -18,6 +18,7 @@ Code that more than one bundle, or `content.js` and a bundle, needs. The import 
 - `headings.ts`: the page's headings for the `heading` command and the `page.heading` jumps, and for `]]`.
 - `hover.ts`: the one hovered element, moved like a real pointer. It outlives the hint session.
 - `page_box.ts`: the box of an element on the top page, through its frames, for a screenshot pick.
+- `text_boxes.ts`: the textarea mirror and the box of each character of a box. `vim` reads screen rows from it, `vim_block` draws with the mirror.
 - `follow.ts`: repositions an overlay on the next animation frame after a scroll or resize. The `hints` labels and the `item` box read it.
 - `leave_watch.ts`: the jump list's watch of the page being left, armed once per document by the `page`, `hints` or `next_page` bundle.
 - `chapters.ts`: the YouTube chapter reader and the seek of `chapter`, for `site_actions`.

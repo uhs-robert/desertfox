@@ -35,6 +35,7 @@ export const DEFAULT_TIMEOUT: Settings["timeout"] = true;
 export const DEFAULT_TIMEOUTLEN: Settings["timeoutlen"] = 1000;
 export const DEFAULT_SHIFTWIDTH: Settings["shiftwidth"] = 4;
 export const DEFAULT_EXPANDTAB: Settings["expandtab"] = true;
+export const DEFAULT_VIM_WRAPPED_ROWS: Settings["vim_wrapped_rows"] = true;
 export const DEFAULT_MODE_INDICATOR: Settings["mode_indicator"] = "always";
 export const DEFAULT_UI_STYLE: Settings["ui_style"] = "reticle";
 export const DEFAULT_THEME: Settings["theme"] = "oasis_moonlight";
@@ -121,6 +122,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeoutlen: DEFAULT_TIMEOUTLEN,
   shiftwidth: DEFAULT_SHIFTWIDTH,
   expandtab: DEFAULT_EXPANDTAB,
+  vim_wrapped_rows: DEFAULT_VIM_WRAPPED_ROWS,
   mode_indicator: DEFAULT_MODE_INDICATOR,
   ui_style: DEFAULT_UI_STYLE,
   theme: DEFAULT_THEME,

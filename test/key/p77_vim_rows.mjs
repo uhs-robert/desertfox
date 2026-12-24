@@ -1,0 +1,159 @@
+// Vim mode over wrapped rows: j, k, gj, gk, g0, g^ and g$ in a narrow textarea and a narrow contenteditable box, and the setting that turns them off. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the caret on a wrapped row.
+import { ALT } from "./harness.mjs";
+
+export const areas = ["keys", "bundles", "vim"];
+
+// 12 characters to a row, so these wrap into `alpha beta `, `gamma delta ` and `epsilon`, then an empty line, then `zeta eta`.
+const LINES = ["alpha beta gamma delta epsilon", "", "zeta eta"];
+const STYLE = "display:block;font:16px monospace;width:12ch;padding:0;white-space:pre-wrap;overflow-wrap:break-word";
+
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, expect, sleep, run_case, run_line, take_shot, in_background }) {
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  const shot_dir = process.env.DESERTFOX_SHOT_DIR;
+  // The caret or selection as indexes into the text, a line break between paragraphs counted in the rich box.
+  const selection_of = () =>
+    in_active_tab(`(() => {
+      const box = document.getElementById("box");
+      if (box.localName === "textarea") return box.selectionStart + "-" + box.selectionEnd;
+      const index = (node, offset) => {
+        let total = 0;
+        for (const paragraph of box.children) {
+          if (paragraph === node || paragraph.contains(node)) {
+            const range = document.createRange();
+            range.selectNodeContents(paragraph);
+            range.setEnd(node, offset);
+            return total + range.toString().length;
+          }
+          total += paragraph.textContent.length + 1;
+        }
+        return -1;
+      };
+      const range = getSelection().getRangeAt(0);
+      return index(range.startContainer, range.startOffset) + "-" + index(range.endContainer, range.endOffset);
+    })()`);
+  const text_of = () => in_active_tab(`((box) => box.localName === "textarea" ? box.value : [...box.children].map((p) => p.textContent).join("\\n"))(document.getElementById("box"))`);
+  const wait_selection = (expected) => poll_until(`the selection ${expected}`, async () => (await selection_of()) === expected);
+  const wait_caret = (at) => wait_selection(`${at}-${at}`);
+  // Each step is keys and where the caret then stands.
+  const walk = async (steps) => {
+    for (const [keys, at] of steps) {
+      await press_keys(...keys);
+      await wait_caret(at);
+    }
+  };
+  const unmoved = async (keys, at) => {
+    await press_keys(...keys);
+    await sleep(250);
+    expect((await selection_of()) === `${at}-${at}`, `${keys.join("")} moved the caret to ${await selection_of()}`);
+  };
+
+  // The command line closes before the page has the new value, so the keys wait for the stored one and then for its change event.
+  const set_wrapped_rows = async (on) => {
+    await run_line(`:set -t vim_wrapped_rows ${on}`);
+    await poll_until(`vim_wrapped_rows ${on}`, async () => (await in_background(`browser.storage.local.get("desertfox_config_status").then((stored) => stored.desertfox_config_status.settings.vim_wrapped_rows)`)) === on);
+    await sleep(200);
+  };
+
+  const vim_with = async (id, kind, lines = LINES) => {
+    await open_page("field", id, { new_tab: true });
+    await wait_label(id, "INSERT");
+    await wait_takes_keys(id);
+    const html =
+      kind === "textarea"
+        ? `<textarea id="box" rows="10" style="${STYLE}">${lines.join("\n")}</textarea>`
+        : `<div id="box" contenteditable="true" style="${STYLE}">${lines.map((line) => `<p style="margin:0">${line || "<br>"}</p>`).join("")}</div>`;
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(html)}); document.getElementById("box").focus(); 0`);
+    await wait_label(id, "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label(id, "VIM [N]");
+    await press_keys("g", "g");
+    await wait_caret(0);
+  };
+
+  for (const kind of ["textarea", "rich box"]) {
+    const id = `vr_${kind === "textarea" ? "ta" : "ce"}`;
+
+    await run_case(`${kind}: j and k move by wrapped row, keep the column over an empty line and stop at the ends`, async () => {
+      await vim_with(`${id}_jk`, kind);
+      await unmoved(["k"], 0);
+      await walk([[["l"], 1], [["l"], 2], [["j"], 13]]);
+      if (shot_dir) {
+        await sleep(500);
+        await take_shot(`${shot_dir}/${id}_second_row.png`);
+      }
+      await walk([[["j"], 25], [["j"], 31], [["j"], 34]]);
+      await unmoved(["j"], 34);
+      await walk([[["k"], 31], [["k"], 25], [["k"], 13], [["-k", "Down"], 25], [["-k", "Up"], 13]]);
+    });
+
+    await run_case(`${kind}: g0 g^ g$ go to the row's ends and 0 $ to the line's, and counts go by lines`, async () => {
+      await vim_with(`${id}_ends`, kind);
+      await walk([[["j"], 11], [["g", "$"], 22], [["j"], 29], [["k"], 22], [["g", "0"], 11], [["g", "^"], 11], [["$"], 29], [["0"], 0]]);
+      await walk([[["2", "j"], 32], [["2", "k"], 0], [["2", "g", "j"], 23]]);
+    });
+
+    await run_case(`${kind}: v moves by rows, V by lines, dj takes lines and dgj takes text up to the row below`, async () => {
+      await vim_with(`${id}_ops`, kind);
+      await press_keys("v", "j");
+      await wait_selection("0-12");
+      await press_keys("-k", "Escape");
+      await press_keys("g", "g", "V", "j");
+      await wait_selection("0-31");
+      await press_keys("-k", "Escape");
+      await press_keys("g", "g", "d", "g", "j");
+      await poll_until("dgj to take the first row", async () => (await text_of()) === "gamma delta epsilon\n\nzeta eta");
+      await press_keys(".");
+      await poll_until(". to take the next row", async () => (await text_of()) === "epsilon\n\nzeta eta");
+      await press_keys("d", "j");
+      await poll_until("dj to take two lines", async () => (await text_of()) === "zeta eta");
+    });
+  }
+
+  await run_case("a macro measures the rows again as it replays", async () => {
+    await vim_with("vr_macro", "textarea");
+    await press_keys("q", "a", "j", "x", "q");
+    await poll_until("the recorded x", async () => (await text_of()).startsWith("alpha beta amma"));
+    await press_keys("g", "g");
+    await wait_caret(0);
+    await press_keys("@", "a");
+    await poll_until("the replayed x on the second row", async () => (await text_of()).startsWith("alpha beta mma"));
+  });
+
+  await run_case("with vim_wrapped_rows off j goes by lines and gj by rows, and on again j goes by rows", async () => {
+    await vim_with("vr_off", "textarea");
+    await press_keys("-k", "Escape");
+    await set_wrapped_rows(false);
+    await in_active_tab(`document.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label("vr_off", "VIM [N]");
+    await walk([[["g", "g"], 0], [["j"], 31], [["k"], 0], [["g", "j"], 11]]);
+    await press_keys("-k", "Escape");
+    await set_wrapped_rows(true);
+    await in_active_tab(`document.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label("vr_off", "VIM [N]");
+    await walk([[["g", "g"], 0], [["j"], 11]]);
+  });
+
+  await run_case("a textarea scrolled past its first rows still moves by row", async () => {
+    const lines = Array.from({ length: 20 }, (_, row) => `row ${row} has words that wrap`);
+    await vim_with("vr_scroll", "textarea", lines);
+    await in_active_tab(`document.getElementById("box").rows = 3; 0`);
+    await press_keys("G");
+    await poll_until("the box to scroll", async () => (await in_active_tab(`document.getElementById("box").scrollTop`)) > 100);
+    const last_line = lines.join("\n").lastIndexOf("\n") + 1;
+    await wait_caret(last_line);
+    await press_keys("k");
+    await poll_until("the caret one row up", async () => {
+      const at = Number((await selection_of()).split("-")[0]);
+      return at < last_line && at > last_line - 14;
+    });
+    if (shot_dir) {
+        await sleep(500);
+        await take_shot(`${shot_dir}/vr_scrolled.png`);
+      }
+    await press_keys("j");
+    await wait_caret(last_line);
+  });
+}

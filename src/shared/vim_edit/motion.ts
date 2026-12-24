@@ -1,17 +1,20 @@
 // Where a motion takes the caret, over the field's logical lines (a line is the text between two line breaks, however the page wraps it).
+// The motions over screen rows are in `screen_rows.ts`.
 // Word, word end, character and find steps come from text_motion.ts. This file adds what a field needs on top: the count, the column that `j` and `k` keep, `$`, `gg` and `G`, and the way a motion behaves under an operator.
 
 import { after_base, char_class, base_start, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
 import { advance_in_row, after_char, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
 import { slashes_before, starts_paragraph } from "./pair_object.ts";
+import { screen_row_reach } from "./screen_rows.ts";
+import type { BoxOf, RowKey } from "./screen_rows.ts";
 import type { LastSearch, VimState, Operator } from "./types.ts";
 
 export type MotionKind = "exclusive" | "inclusive" | "linewise";
 export type MotionSpec = { key: string } | { find: CharFind; again: boolean };
-export type MotionContext = { text: string; caret: number; count: number | undefined; operator: Operator | undefined; want: VimState["want"]; last_search?: LastSearch | undefined };
+export type MotionContext = { text: string; caret: number; count: number | undefined; operator: Operator | undefined; want: VimState["want"]; last_search?: LastSearch | undefined; row_boxes_?: (() => BoxOf | undefined) | undefined };
 // `whole` marks a range that already follows an operator's special case, so the exclusive-to-linewise rule skips it. `search` is the search that the motion set.
-export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean; search?: LastSearch; refused?: boolean };
+export type Reach = { target: number; kind: MotionKind; want_col?: number; x?: number; to_end?: boolean; whole?: boolean; search?: LastSearch; refused?: boolean };
 
 export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg", "%", "{", "}", "*", "#", "n", "N"]);
 
@@ -115,7 +118,7 @@ function vertical(c: MotionContext, delta: number): Reach | undefined {
   const row = row_of(c.text, c.caret);
   const next_row = Math.max(0, Math.min(row_count(c.text) - 1, row + delta));
   if (next_row === row) return undefined;
-  const col = c.want && c.want.caret === c.caret ? c.want.col : c.caret - row_start(c.text, c.caret);
+  const col = c.want && c.want.caret === c.caret ? (c.want.to_end ? Infinity : c.want.col) : c.caret - row_start(c.text, c.caret);
   const start = start_of_row(c.text, next_row);
   const length = row_end(c.text, start) - start;
   return { target: length === 0 ? start : start + Math.min(col, length - 1), kind: "linewise", want_col: col };
@@ -278,6 +281,17 @@ function search_reach(c: MotionContext, search: LastSearch, from: number, forwar
   return { target: starts[((index % total) + total) % total]!, kind: "exclusive", search };
 }
 
+// A row motion in a box with no rows to read moves as its motion over the lines of the text.
+const LINE_KEYS: Record<RowKey, string> = { gj: "j", gk: "k", g0: "0", "g^": "^", "g$": "$" };
+
+function by_rows(key: RowKey, c: MotionContext): Reach | undefined {
+  const box_of = c.row_boxes_?.();
+  const found = box_of && screen_row_reach(key, c, box_of);
+  if (found) return found === "edge" ? undefined : found;
+  const line = reach({ key: LINE_KEYS[key] }, c);
+  return line && line.kind === "linewise" ? { ...line, kind: "exclusive" } : line;
+}
+
 // Undefined when the motion has nowhere to go.
 export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if ("find" in spec) return find_on_row(c, spec.find, spec.again);
@@ -295,6 +309,12 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
       const target = walk_chars(text, caret, count, true);
       return target === caret ? undefined : { target, kind: "exclusive" };
     }
+    case "gj":
+    case "gk":
+    case "g0":
+    case "g^":
+    case "g$":
+      return by_rows(spec.key, c);
     case "j":
       return vertical(c, count);
     case "k":

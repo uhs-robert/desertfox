@@ -4,11 +4,12 @@ import type { PageHostApi } from "../bundle_host.ts";
 import { editor_root_of } from "../editor_roots.ts";
 import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
+import { row_boxes_of } from "../lib/text_boxes.ts";
 import { real_exec } from "../../shared/vim_session/direct_adapter.ts";
 import type { Exec, TextBox } from "../../shared/vim_session/direct_adapter.ts";
 import type { Args } from "../../shared/vim_session/command_keys.ts";
 import { COMMAND_KEYS } from "../../shared/vim_session/key_loop.ts";
-import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../../shared/default_settings.ts";
+import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH, DEFAULT_VIM_WRAPPED_ROWS } from "../../shared/default_settings.ts";
 import { CONFIG_STATUS_STORAGE_KEY, watch_stored } from "../../shared/storage_watch.ts";
 import type { BlockOps, Indent } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
@@ -47,9 +48,11 @@ const hook_of = (field: Element): BoxHook | undefined => {
 
 // The settings now in force, kept as they change so a key reads them with no wait.
 let indent: Indent = { width: DEFAULT_SHIFTWIDTH, expand: DEFAULT_EXPANDTAB };
-const follow_indent = (): void =>
-  watch_stored<{ settings?: { shiftwidth?: number; expandtab?: boolean } }>(CONFIG_STATUS_STORAGE_KEY, (status) => {
+let wrapped_rows: boolean = DEFAULT_VIM_WRAPPED_ROWS;
+const follow_settings = (): void =>
+  watch_stored<{ settings?: { shiftwidth?: number; expandtab?: boolean; vim_wrapped_rows?: boolean } }>(CONFIG_STATUS_STORAGE_KEY, (status) => {
     indent = { width: status?.settings?.shiftwidth ?? DEFAULT_SHIFTWIDTH, expand: status?.settings?.expandtab ?? DEFAULT_EXPANDTAB };
+    wrapped_rows = status?.settings?.vim_wrapped_rows ?? DEFAULT_VIM_WRAPPED_ROWS;
   });
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
@@ -112,6 +115,8 @@ function commands(host: PageHostApi): void {
     set_part_: host.vim_part_,
     block: () => page.desertfox_block,
     indent: () => indent,
+    row_boxes_: row_boxes_of,
+    wrapped_rows_: () => wrapped_rows,
     load_block_: () => (page.desertfox_block ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
     hold_keys_: (until) => host.hold_keys_until_(until.then(() => []), true),
     drop_held_: host.drop_held_,
@@ -197,6 +202,6 @@ const host = page.desertfox_host;
 if (!page.desertfox_vim_ready && host) {
   page.desertfox_vim_ready = true;
   block_typed_text(host);
-  follow_indent();
+  follow_settings();
   commands(host);
 }
