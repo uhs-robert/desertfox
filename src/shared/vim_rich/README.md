@@ -23,3 +23,4 @@ For a host with a box of its own in place of `create_rich_box`:
 - It also writes `sure_steps_`, the browser's undo steps that surely take back the joins it made. The session reads it at each step, so hand it the live value.
 - It writes `landed_cuts_` too, the cuts of the last command. The session's undo reads it (see the design, "Vim mode").
 - Set `writable_: writable_text` on the box, and on each box that shares its registers, such as a subject line.
+- Set `rich_: true` on the box too, but not on a plain box that shares its registers.

@@ -300,6 +300,25 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_text("ABNE TW");
   });
 
+  await run_case("a page that fills the field during the undo of a macro gets the text from before it, and Ctrl+R the text after it", async () => {
+    await store_macro("a", [vim("x x")]);
+    // The page writes a text of its own at the first undo and at the first redo, which clears the history both times.
+    await vim_on("vu_filled", TEXTAREA, "abcdef", `{ const field = document.getElementById("f"); let fills = 1; field.addEventListener("input", (event) => { if (fills > 0 && event.inputType.startsWith("history")) { fills--; field.value = "0"; } }); addEventListener("fill-again", () => (fills = 1)); }`);
+    await press_keys("@", "a");
+    await wait_text("cdef");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("abcdef");
+    await press_keys("u");
+    await wait_toast("Nothing to undo");
+    await wait_text("abcdef");
+    await in_active_tab(`dispatchEvent(new Event("fill-again")); 0`);
+    await redo();
+    await wait_text("cdef");
+    await press_keys("u");
+    await wait_text("abcdef");
+  });
+
   await run_case("a password field takes the macro back in one u, and an edit after it ends that", async () => {
     await store_macro("a", [vim("x x x")]);
     await vim_on("vu_secret", '<input id="f" type="password">', "abcdefgh");

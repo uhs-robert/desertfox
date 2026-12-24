@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { land_edit, walk_history } from "../../src/shared/vim_session/direct_adapter.ts";
+import { edit_between, land_edit, walk_history } from "../../src/shared/vim_session/direct_adapter.ts";
 import type { Exec, TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
 import { create_session } from "../../src/shared/vim_session/session.ts";
 import type { SessionDeps } from "../../src/shared/vim_session/session.ts";
@@ -12,7 +12,8 @@ import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts
 type Snapshot = { value: string; start: number; end: number };
 
 // What the page does to an edit, set per test.
-type Page = { cancel_input?: boolean; no_redo?: boolean; on_input?: (box: FakeBox) => void };
+// `on_history` runs after an undo or a redo, `on_input` after any other edit.
+type Page = { cancel_input?: boolean; no_redo?: boolean; on_input?: (box: FakeBox) => void; on_history?: (box: FakeBox) => void };
 
 class FakeBox implements TextBox {
   localName = "textarea";
@@ -83,6 +84,7 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
       box.inside_exec = true;
       box.restore(target);
       box.inside_exec = false;
+      box.page.on_history?.(box);
       return true;
     }
     if (box.page.cancel_input) return command === "insertText";
@@ -1285,19 +1287,175 @@ test("a walk to a text needs its cap", () => {
   assert.ok(true);
 });
 
-test("a page whose redo fails after the walk went too far leaves the box where the walk stopped and says so", async () => {
+// A page's own write of the value, which clears the undo and the redo of the field.
+const page_writes = (box: FakeBox, text: string): void => {
+  box.undo_stack.length = box.redo_stack.length = 0;
+  (box as unknown as { text: string }).text = text;
+  box.setSelectionRange(text.length, text.length);
+};
+const press = async (s: Setup, key: string) => (await s.session.run([key], undefined, undefined)) as { ok: boolean; message?: string };
+// The field after `first` was typed and `second` added with `A`, which Firefox joins into one undo step. So the walk to `first` passes it and meets the empty field.
+async function appended(first: string, second: string, page: Page, options: { secret?: boolean } = {}): Promise<Setup> {
+  const s = setup("", 0, { page, ...options });
+  paste(s, first);
+  await type(s, "A");
+  typed_step(s, second);
+  escape_insert(s);
+  merge_last_two(s);
+  s.log.length = 0;
+  return s;
+}
+const typed_in = (s: Setup) => s.log.filter((entry) => /^(insertText|delete)/.test(entry));
+const fills_empty: Page = { on_history: (box) => box.value === "" && page_writes(box, "0") };
+
+test("a page whose redo fails after the walk went too far: u types the earlier text in, and u and redo stop there", async () => {
   const s = setup("abcd", 0, { page: { no_redo: true } });
   paste(s, "1");
   paste(s, "2");
   await type(s, "x");
   merge_last_two(s);
-  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean; message: string };
-  assert.equal(outcome.ok, false);
-  assert.match(outcome.message, /could not return/);
-  assert.equal(s.box.value, "abcd");
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "12abcd");
+  assert.equal(s.box.selectionStart, 0);
+  assert.equal((await press(s, "u")).message, "Nothing to undo");
+  assert.equal((await press(s, "<C-r>")).message, "Nothing to redo");
+  assert.equal(s.box.value, "12abcd");
+  assert.equal(s.box.outside_writes, 0);
+});
+
+test("a page that fills the empty field during the undo does not lose the text, also after new edits and a new start of the mode", async () => {
+  const s = await appended("12", "34", fills_empty);
+  assert.equal(s.box.value, "1234");
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "12");
+  assert.equal((await press(s, "u")).message, "Nothing to undo");
+  await type(s, "x");
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "12", "the new edit is one u");
+  assert.equal((await press(s, "u")).message, "Nothing to undo");
+  assert.equal((await press(s, "<C-r>")).ok, true);
+  assert.notEqual(s.box.value, "12", "the new edit comes back");
+  await press(s, "u");
+  s.session.focus_left_();
+  s.session.exit("normal");
+  s.session.start();
+  assert.equal((await press(s, "u")).message, "Nothing to undo", "the groups are gone, and the text stays");
+  assert.equal(s.box.value, "12");
+});
+
+test("a count of u stops at the text it typed in", async () => {
+  const s = await appended("12", "34", fills_empty);
+  await s.session.run(["u"], undefined, 5);
+  assert.equal(s.box.value, "12");
+});
+
+test("a field that loses the focus or is replaced at the last step of the walk gets no text, and neither does the one after it", async () => {
+  for (const replaced of [false, true]) {
+    const other = box_with("other", 0);
+    const s: Setup = await appended("12", "34", {
+      on_history: (box) => {
+        page_writes(box, "0");
+        box.isConnected = !replaced;
+        s.focus.element = other;
+      },
+    });
+    const outcome = await press(s, "u");
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.message!, /focus left/);
+    assert.deepEqual(typed_in(s), []);
+    assert.equal(other.value, "other");
+  }
+});
+
+// The redo that fails moves the focus, so the walk makes no later step that could see the move.
+test("the focus is looked at once more after the walk, before any text is typed", async () => {
+  const s = await appended("12", "34", {});
+  const other = box_with("other", 0);
+  const session = create_session({
+    ...s.deps,
+    exec: (command, text) => {
+      if (command !== "redo") return s.deps.exec!(command, text);
+      s.focus.element = other;
+      return false;
+    },
+  });
+  session.start();
+  await session.run(["x"], undefined, undefined);
+  merge_last_two(s);
   s.log.length = 0;
-  await s.session.run(["u"], undefined, undefined);
-  assert.deepEqual(s.log.map((entry) => entry.split(" ")[0]), ["undo"], "the groups are gone, so the next u is one page step");
+  const outcome = (await session.run(["u"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.match(outcome.message, /focus left/);
+  assert.deepEqual(typed_in(s), []);
+  assert.equal(other.value, "other");
+});
+
+test("a page that formats the text again keeps its own form, with one try and a toast, and the next u does not lose it", async () => {
+  const format = (box: FakeBox): void => {
+    const text = box.value.replace(/\D/g, "").replace(/\B(?=(\d{3})+$)/g, ",");
+    if (text !== box.value) page_writes(box, text);
+  };
+  const s = setup("1234", 0, { page: { on_input: format, on_history: format } });
+  await type(s, "x");
+  assert.equal(s.box.value, "234");
+  s.log.length = 0;
+  assert.match((await press(s, "u")).message!, /could not return/);
+  assert.equal(s.box.value, "1,234");
+  assert.equal(typed_in(s).length, 1);
+  assert.equal((await press(s, "u")).message, "Nothing to undo");
+  assert.equal(s.box.value, "1,234");
+});
+
+test("a page that fills the field again while the text is typed in gets no second try", async () => {
+  const s = await appended("12", "34", fills_empty);
+  s.box.page = { ...fills_empty, on_input: (box) => page_writes(box, "0") };
+  const outcome = await press(s, "u");
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message!, /could not return/);
+  assert.equal(typed_in(s).length, 1);
+  assert.equal(s.box.value, "0");
+});
+
+test("a page that cancels the text typed in is told of by the toast", async () => {
+  const s: Setup = await appended("12", "34", { on_history: (box) => (page_writes(box, "0"), (box.page = { cancel_input: true })) });
+  assert.match((await press(s, "u")).message!, /could not return/);
+  assert.equal(s.box.value, "0");
+});
+
+test("a password and a rich box get no text typed in", async () => {
+  const secret = await appended("12", "34", fills_empty, { secret: true });
+  await press(secret, "u");
+  assert.deepEqual(typed_in(secret), []);
+  assert.equal(secret.box.value, "0");
+  const rich = await appended("12", "34", fills_empty);
+  Object.assign(rich.box, { rich_: true });
+  assert.match((await press(rich, "u")).message!, /could not return/);
+  assert.deepEqual(typed_in(rich), []);
+  // A text field whose page turned it into a password after the edit.
+  const turned = await appended("12", "34", fills_empty);
+  turned.deps.is_secret_ = () => true;
+  assert.equal((await press(turned, "u")).ok, false);
+  assert.deepEqual(typed_in(turned), []);
+});
+
+test("the text typed in holds no half of an emoji", async () => {
+  // Both share their first half, 0xd83d.
+  const s = await appended("a\u{1f600}", "b", { on_history: (box) => box.value === "" && page_writes(box, "a\u{1f601}") });
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "a\u{1f600}");
+  assert.deepEqual(typed_in(s), ['insertText "\u{1f600}" @1-3']);
+});
+
+test("the edit between two texts covers what differs and keeps an emoji whole at both ends", () => {
+  for (const [now, text, edit] of [
+    ["0", "12", { start: 0, end: 1, insert: "12" }],
+    ["one two", "one new two", { start: 4, end: 4, insert: "new " }],
+    ["aa", "a", { start: 1, end: 2, insert: "" }],
+    // The same first half, then the same second half.
+    ["x\u{1f600}y", "x\u{1f601}y", { start: 1, end: 3, insert: "\u{1f601}" }],
+    ["x\u{1f600}y", "x\u{1fa00}y", { start: 1, end: 3, insert: "\u{1fa00}" }],
+  ] as const) {
+    assert.deepEqual(edit_between(now, text), edit);
+  }
 });
 
 test("a page script that rewrote the box during the insert: u never undoes past the group", async () => {
