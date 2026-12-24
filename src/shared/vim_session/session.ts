@@ -513,7 +513,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
     deps.key_read_?.(token, before_key, result, secret);
-    return result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload);
+    const outcome = result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload);
+    // The focus is asked last, because asking for a box with a virtual caret ends the undo entry of its typing.
+    if (target.reveal_ && !result.status && !result.leave && focused_box() === target) target.reveal_(state.mode.startsWith("visual") ? ends.caret : caret_of(target));
+    return outcome;
   }
 
   function feed_all(tokens: readonly string[]): Outcome {

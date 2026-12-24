@@ -43,10 +43,12 @@ function text_editor(text: string, redraws = false, white_space = "pre-wrap") {
     },
     getSelection: () => selection,
     getComputedStyle: (element: unknown) => (element === host && reads++, { display: "block", whiteSpace: white_space }),
+    // The host stands for the whole page, so the scroll to the caret has nothing to move.
     document: {
+      documentElement: host,
       createRange: () => {
         let [start, end] = [0, 0];
-        return { setStart: (_node: unknown, offset: number) => (start = offset), setEnd: (_node: unknown, offset: number) => (end = offset), toString: () => node.data.slice(start, end) };
+        return { getClientRects: () => [{ left: 0, right: 0, top: 0, bottom: 0, width: 1 }], setStart: (_node: unknown, offset: number) => (start = offset), setEnd: (_node: unknown, offset: number) => (end = offset), toString: () => node.data.slice(start, end) };
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         assert.equal(selection.anchorNode, node, "the selection is in a node that is gone");
@@ -106,10 +108,11 @@ function block_editor(rows: [tag: string, text: string, chip?: "chip"][], on_com
     getSelection: () => selection,
     getComputedStyle: (element: unknown) => (element === host && reads++, { display: "block", whiteSpace: "pre-wrap" }),
     document: {
+      documentElement: host,
       createRange: () => {
         let [row, at] = [0, 0];
         const row_at = (node: unknown): number => held.findIndex((candidate) => holds(candidate, node));
-        return { setStart: (node: unknown, offset: number) => ([row, at] = [row_at(node), offset]), comparePoint: (node: unknown, offset: number) => row_at(node) - row || offset - at };
+        return { getClientRects: () => [{ left: 0, right: 0, top: 0, bottom: 0, width: 1 }], setStart: (node: unknown, offset: number) => ([row, at] = [row_at(node), offset]), comparePoint: (node: unknown, offset: number) => row_at(node) - row || offset - at };
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         const [first, last] = [selection.anchorNode, selection.focusNode].map((node) => held.findIndex((row) => holds(row, node))) as [number, number];
@@ -295,10 +298,11 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
     getSelection: () => selection,
     getComputedStyle: (element: { localName: string }) => ((element as unknown) === host && reads++, { display: element.localName === "div" ? "block" : "inline", whiteSpace: "pre-wrap" }),
     document: {
+      documentElement: host,
       createRange: () => {
         let [from, start, to, end] = [first, 0, first, 0];
         const text = () => (from === to ? from.data.slice(start, end) : kept.slice(kept.indexOf(from), kept.indexOf(to) + 1).map((leaf) => (leaf === from ? leaf.data.slice(start) : leaf === to ? leaf.data.slice(0, end) : leaf.data)).join(""));
-        return { setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text };
+        return { getClientRects: () => [{ left: 0, right: 0, top: 0, bottom: 0, width: 1 }], setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text };
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         records = [{}];
@@ -502,7 +506,8 @@ test("a delete of the empty row below a split quote takes that row's own break a
       getSelection: () => selection,
       getComputedStyle: (element: Item) => ({ display: element.localName === "br" ? "inline" : "block", whiteSpace: "pre-wrap" }),
       document: {
-        createRange: () => ({ setStart() {}, comparePoint: () => 1 }),
+        documentElement: host,
+        createRange: () => ({ getClientRects: () => [{ left: 0, right: 0, top: 0, bottom: 0, width: 1 }], setStart() {}, setEnd() {}, comparePoint: () => 1 }),
         execCommand: (command: string) => {
           const { anchorNode: from, anchorOffset, focusNode: to, focusOffset } = selection;
           if (command !== "delete") return false;
