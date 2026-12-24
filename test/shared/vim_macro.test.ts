@@ -64,32 +64,66 @@ test("an operator that the mode's end drops is not recorded, and neither is it p
   assert.deepEqual(recorded, ["x"]);
 });
 
-test("a secret field records no key that carries a typed character, with an operator and in visual mode too", () => {
+const GAP_MESSAGE = "Macro stopped: a character from a secret field was not recorded";
+
+test("a secret field records a gap, and never the character, for each command that takes a typed one", () => {
   const { session, macro, recorded } = setup("abcabcabc", { secret: true });
   for (const key of ["f", "t"]) session.run([key, "c"], undefined, undefined);
-  session.run(["d"], undefined, undefined);
+  session.run(["d"], "a", 2);
   for (const key of ["f", "c"]) macro.on_token_(key);
   session.run(["r", "Z"], undefined, undefined);
   session.run(["R"], undefined, undefined);
   for (const key of ["s", "e", "<Backspace>", "<Escape>"]) macro.on_token_(key);
-  assert.deepEqual(recorded, []);
+  assert.deepEqual(recorded, ["<Secret>", "<Secret>", "<Secret>", "<Secret>", "<Secret>"], "one gap for a whole Replace run, so its length stays out");
+  recorded.length = 0;
   session.run(["v"], undefined, undefined);
   for (const key of ["F", "a", "r", "Q"]) macro.on_token_(key);
   session.run(["x"], undefined, undefined);
-  assert.deepEqual(recorded, ["v", "<Escape>", "x"], "the replace ended visual mode, so x deletes one character");
+  assert.deepEqual(recorded, ["v", "<Secret>", "<Secret>", "x"]);
 });
 
-test("a command that is left out still records the insert it entered, so the keys after it run in the same mode", () => {
+test("a command that is cancelled before its character leaves no gap", () => {
+  const { session, macro, recorded } = setup("abcabc", { secret: true });
+  session.run(["d"], undefined, undefined);
+  for (const key of ["f", "<Escape>"]) macro.on_token_(key);
+  session.run(["x"], undefined, undefined);
+  assert.deepEqual(recorded, ["x"]);
+});
+
+test("a replay stops at a gap, out of visual mode and with a message, and runs nothing after it", async () => {
+  const cases: [keys: string, replayed: string][] = [
+    ["v f - d", "abc-def"],
+    ["v t - d", "abc-def"],
+    ["$ v F - d", "abc-def"],
+    ["d f - x", "abc-def"],
+    ["r Z $ x", "abc-def"],
+    ["R Z Z <Escape> x", "abc-def"],
+    ["f - d ; x", "abc-def"],
+    ["x f - l .", "bc-def"],
+    ["d f - u", "abc-def"],
+    ["c f - <Escape> x", "abc-def"],
+  ];
+  for (const [keys, replayed] of cases) {
+    const live = setup("abc-def", { secret: true });
+    for (const key of keys.split(" ")) live.session.run([key], undefined, undefined);
+    const again = setup("abc-def", { secret: true });
+    assert.deepEqual(await again.macro.replay_(live.recorded.join(" ")), { ok: false, message: GAP_MESSAGE }, keys);
+    assert.deepEqual([again.box.value, again.session.peek_().mode], [replayed, "normal"], keys);
+  }
+});
+
+test("a macro with no gap replays as before, in a secret field too", async () => {
+  const { box, macro } = setup("abc-def", { secret: true });
+  assert.deepEqual(await macro.replay_("v d"), { ok: true });
+  assert.equal(box.value, "bc-def");
+});
+
+test("a command that is left out on a mouse selection still records the insert it entered", () => {
   const mouse = setup("one two three");
   mouse.box.setSelectionRange(4, 7);
   mouse.session.mouse_up_();
   mouse.session.run(["c"], undefined, undefined);
   assert.deepEqual([mouse.page.mode, mouse.recorded], ["insert", ["i"]]);
-
-  const secret = setup("abcabc", { secret: true });
-  secret.session.run(["c"], undefined, undefined);
-  for (const key of ["t", "c"]) secret.macro.on_token_(key);
-  assert.deepEqual([secret.page.mode, secret.recorded], ["insert", ["i"]]);
 });
 
 test("commands on a mouse selection stay out, and a visual mode that was recorded is closed", () => {

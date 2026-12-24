@@ -270,8 +270,8 @@ export async function run_cases(context) {
       await wait_mode("VIM [N]");
       await wait_text("bcdZ9ef", "typing");
     });
-    // The `f e` and the typed text are left out whole.
-    expect(JSON.stringify(macro.map(({ id, args }) => ({ id, args: args ?? {} }))) === JSON.stringify([vim("x i"), ESCAPE]), `the macro holds ${JSON.stringify(macro)}`);
+    // The typed text is left out, and `<Secret>` stands for the `f e`.
+    expect(JSON.stringify(macro.map(({ id, args }) => ({ id, args: args ?? {} }))) === JSON.stringify([vim("x <Secret> i"), ESCAPE]), `the macro holds ${JSON.stringify(macro)}`);
     await close_selected_tab();
   });
 
