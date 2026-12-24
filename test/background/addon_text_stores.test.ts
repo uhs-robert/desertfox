@@ -111,7 +111,7 @@ const make_handlers = (cmdline_panel: unknown) => {
 let repeat: ReturnType<typeof make_repeat_handler>;
 let play_step: (id: string, text: string, from_addon?: boolean) => Promise<unknown>;
 const CTX = { tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" as const };
-const macros = make_macro_handlers({ recorder: browser_macro_recorder, store: browser_register_store, is_private: async () => false, toast: async () => undefined, replay: () => undefined });
+const macros = make_macro_handlers({ recorder: browser_macro_recorder, store: browser_register_store, is_private: async () => false, toast: async () => undefined, reload_keymap: async () => undefined, replay: () => undefined });
 // What the pages send while a macro records: typed text (a content step) and a background command.
 const type_text = (text: string, sender: Sender, extra = {}) => handlers.record_step.run({ type: "record_step", invocations: [{ id: "text.insert", args: { text } }], outcome: { ok: true }, ...extra } as never, sender as never);
 const search = (query: string, sender: Sender, extra = {}) => handlers.run.run({ type: "run", mode: "normal", invocations: [{ id: "open.search", args: { query } }], ...extra } as never, sender as never);

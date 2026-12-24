@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_CHORDS, create_key_flow } from "../../src/content/key_flow.ts";
+import { create_bundle_host } from "../../src/content/bundle_host.ts";
+import { create_leaf_release } from "../../src/content/run_leaf.ts";
+import { KEYMAP_WAIT_MS, make_macro_handlers } from "../../src/commands/macro.ts";
 import { create_mode_state } from "../../src/content/mode_state.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { parse_sequence } from "../../src/shared/keys/notation.ts";
@@ -12,6 +15,7 @@ import type { CompiledKeymap, TreeBranch, TreeLeaf } from "../../src/shared/pref
 const leaf = (id: string, extra = {}): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id }, runs_in: "content", count_rule: "ignore", ...extra }] });
 
 function make(with_keymap = true) {
+  const host = create_bundle_host();
   const ran: string[] = [];
   const state = create_mode_state();
   const flags = { loading: false };
@@ -23,7 +27,7 @@ function make(with_keymap = true) {
     take_pass_next_: state.take_pass_next_, take_once_: state.take_once_,
     in_editable_field_: () => false,
     escape_to_page_: () => false,
-    is_loading_: () => flags.loading,
+    is_loading_: () => flags.loading || host.is_loading_(),
     loading_sink_bundles_: () => [],
     sink_of_: () => undefined,
     on_prefix_: () => {},
@@ -34,7 +38,8 @@ function make(with_keymap = true) {
   const browser_chords: TreeBranch = { kind: "branch", children: { "<C-t>": leaf("tab.new") } };
   const read_keymap = () => flow.set_matcher_(create_matcher(keymap), browser_chords);
   if (with_keymap) read_keymap();
-  return { flow, ran, flags, read_keymap, state };
+  host.connect({ on_idle_: flow.release, hold_first_: flow.hold_first_ } as never);
+  return { flow, ran, flags, read_keymap, state, host };
 }
 
 test("a held key replays with its repeat flag, so a queued auto-repeat of a jump key is a repeat", () => {
@@ -87,4 +92,37 @@ test("a browser chord typed during a load in a mode where browser chords do not 
   flags.loading = false;
   flow.release();
   assert.deepEqual(ran, []);
+});
+
+const turns = () => new Promise((resolve) => setImmediate(resolve));
+
+// The keys typed behind a record key, held as `main.ts` holds them.
+function held_behind_record(ran_leaf: Promise<unknown>) {
+  const held = make();
+  const leaf_release = create_leaf_release();
+  held.host.api.hold_keys_until_(leaf_release.after_(ran_leaf), true);
+  assert.deepEqual([held.flow.handle_token_("<C-o>"), held.flow.handle_token_("G")], ["cancel", "cancel"]);
+  return { ...held, leaf_release };
+}
+
+test("keys held behind a record key run when the new keymap is installed, ahead of the command's reply", async () => {
+  const { ran, leaf_release } = held_behind_record(new Promise(() => {}));
+  await turns();
+  assert.deepEqual(ran, []);
+  leaf_release.recording_changed_();
+  await turns();
+  assert.deepEqual(ran, ["page.jump", "scroll.to"]);
+});
+
+test("with a frame that never answers, keys held behind a record key run in order once the wait gives up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const handlers = make_macro_handlers({ recorder: { start: async () => undefined } as never, store: {} as never, is_private: async () => false, toast: async () => undefined, reload_keymap: () => new Promise(() => {}), replay: () => undefined });
+  const { ran } = held_behind_record(handlers.record({ tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" }, { reg: "a" }));
+  await turns();
+  t.mock.timers.tick(KEYMAP_WAIT_MS - 1);
+  await turns();
+  assert.deepEqual(ran, []);
+  t.mock.timers.tick(1);
+  await turns();
+  assert.deepEqual(ran, ["page.jump", "scroll.to"]);
 });

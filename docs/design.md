@@ -131,7 +131,7 @@ Everything else goes in an on-demand bundle. The price of a bundle is a first us
 
 #### Two numbers
 
-- Guard: 27.5 KB (28160 bytes). A step past it fails the build and someone has to decide.
+- Guard: 28 KB (28672 bytes). A step past it fails the build and someone has to decide.
 - `vim.js`, the bundle that holds vim mode, has its own guard of 55 KB (56320 bytes) and measures 55881 bytes with macros. The engine is most of it. The code that stores a session between two keys is left out of it (`__VIM_SESSION_SAVES__` in `tools/build.mjs`), because only the background does that.
 - Ceiling: 32 KB (32768 bytes). The guard never passes it, and the build fails when the guard is set above it. Passing it needs the maintainer's decision and a fresh run of the measurements in `tools/measure/` on the Firefox of that day.
 

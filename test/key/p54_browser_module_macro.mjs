@@ -227,6 +227,23 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
 
+  // The background reaches a locked page through the browser module, where its messages can arrive in another order than on a web page.
+  await run_case("a q typed in one burst with the start of a recording stops it on a blob: page", async () => {
+    await home("bmm_vim_burst");
+    await open_field("textarea", "abcdefgh");
+    for (let round = 0; round < 4; round++) {
+      await focus_field("abcdefgh");
+      await wait_mode("VIM [N]");
+      await in_background(`browser.storage.local.remove("desertfox_register_a")`);
+      await press_keys("qa0xq");
+      await poll_until("the macro in register a", async () => Array.isArray(await macro_a()));
+      expect(JSON.stringify((await macro_a()).map(({ id, args }) => ({ id, args }))) === JSON.stringify([vim("0 x")]), `the macro holds ${JSON.stringify(await macro_a())}`);
+      expect((await recorded()) === null, "the recording is still on");
+      await wait_text("bcdefgh", "qa0xq");
+    }
+    await close_selected_tab();
+  });
+
   await run_case("keys typed on a blob: page while a macro plays wait, type after it and are the user's own undo", async () => {
     await home("bmm_vim_held");
     await open_field("textarea", "abcdefgh");

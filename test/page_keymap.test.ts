@@ -353,6 +353,36 @@ test("a tree_updated ask that overtakes one in flight wins, and the stale reply 
   assert.deepEqual(installed, ["new"]);
 });
 
+test("an ask that a newer one overtook ends only once the newer answer is installed", async () => {
+  const pending: ((tree: string) => void)[] = [];
+  const installed: string[] = [];
+  const run = create_keymap_asks(() => new Promise<string>((resolve) => pending.push(resolve)), (reply) => installed.push(String(reply)), 0);
+  let installed_at_end: string[] | undefined;
+  const first = run().then(() => (installed_at_end = [...installed]));
+  const second = run();
+  pending[0]!("stale");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed_at_end, undefined);
+  pending[1]!("new");
+  await Promise.all([first, second]);
+  assert.deepEqual(installed_at_end, ["new"]);
+});
+
+test("a wait asks for nothing and ends once the newest ask has installed", async () => {
+  const pending: ((tree: string) => void)[] = [];
+  const installed: string[] = [];
+  const run = create_keymap_asks(() => new Promise<string>((resolve) => pending.push(resolve)), (reply) => installed.push(String(reply)), 0);
+  void run();
+  let installed_at_end: string[] | undefined;
+  const wait = run(false).then(() => (installed_at_end = [...installed]));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed_at_end, undefined);
+  pending[0]!("new");
+  await wait;
+  assert.deepEqual(installed_at_end, ["new"]);
+  assert.equal(pending.length, 1);
+});
+
 test("an ask that a newer one overtook stops retrying", async () => {
   const sends: string[] = [];
   let fail = true;

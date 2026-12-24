@@ -64,6 +64,8 @@ export type FocusedFrameMode = {
 // The compiled keymap in `storage.local` changed: read it again.
 export type TreeUpdated = {
   type: "tree_updated";
+  // Asks for nothing and answers once the frame has installed what the `tree_updated` before it asked for.
+  await_install?: true;
 };
 
 // Asks for the page selection. The `page` bundle answers with a string, and content.js does not answer.
