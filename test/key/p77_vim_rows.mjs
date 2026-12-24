@@ -151,7 +151,6 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
       await zoom(scale);
       await poll_until(`a pixel ratio of ${scale}`, async () => Math.abs((await in_active_tab("devicePixelRatio")) - scale) < 0.03);
       await in_active_tab(`document.getElementById("box").style.border = "${border}px solid"; 0`);
-      console.log("widths", scale, await in_active_tab(`((box) => [box.offsetWidth, box.clientWidth, getComputedStyle(box).borderLeftWidth].join())(document.getElementById("box"))`));
       await walk([[["j"], 13], [["j"], 26]]);
       await zoom(1);
     });
