@@ -124,6 +124,8 @@ export const SETTINGS_TABLE = {
   // vim's `shiftwidth` and `expandtab`, for `<` and `>` in the visual modes of vim mode. Off, the indent is built from tabs of 8 columns and then spaces.
   shiftwidth: { kind: "number", whole: true, min: 1, max: 16, unit: "columns", default: 4 },
   expandtab: { kind: "boolean", default: true },
+  // `j` and `k` of vim mode go by the rows a text area or an editable box wraps to. Off, they go by the lines of the text, as in vim.
+  vim_wrapped_rows: { kind: "boolean", default: true },
   mode_indicator: { kind: "enum", values: ["always", "not_normal", "off"], default: "always" },
   ui_style: { kind: "enum", values: UI_STYLE_NAMES, default: DEFAULT_UI_STYLE },
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.

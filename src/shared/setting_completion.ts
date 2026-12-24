@@ -317,6 +317,13 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "values": TOGGLE_VALUES
   },
   {
+    "name": "vim_wrapped_rows",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
+  },
+  {
     "name": "mode_indicator",
     "settable": true,
     "is_toggle": false,

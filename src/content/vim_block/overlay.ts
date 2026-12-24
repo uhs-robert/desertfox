@@ -3,6 +3,8 @@
 // In a contenteditable box the text is the page's own DOM, so each part is a DOM range and its client rectangles are the drawn ones, clipped to the editing host. No mirror, and a mark or a soft wrap needs no handling.
 
 import { LAYER_ATTRIBUTE, LAYERS } from "../../shared/layers.ts";
+import { fit_mirror, MIRROR_PROPERTIES } from "../lib/text_boxes.ts";
+import type { RangeSource } from "../lib/text_boxes.ts";
 import { show_on_top } from "../top_layer.ts";
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
@@ -13,18 +15,12 @@ export function clip_rect(rect: Rect, clip: Rect): Rect | undefined {
   return clipped.right > clipped.left && clipped.bottom > clipped.top ? clipped : undefined;
 }
 
-// Every property that moves a glyph or a line break. A property missing here makes the mirror wrap or measure differently.
-const MIRROR_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "font-feature-settings", "font-variation-settings", "letter-spacing", "word-spacing", "text-transform", "text-indent", "line-height", "tab-size", "white-space", "overflow-wrap", "word-break", "hyphens", "direction", "text-align", "padding-top", "padding-right", "padding-bottom", "padding-left"];
-
 // A computed transform that only moves the box (`translateZ(0)`, a translate) keeps the glyphs where the mirror puts them. One that scales, turns or skews does not.
 const MOVES_ONLY = /^(none|matrix\(1, 0, 0, 1,|matrix3d\(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,)/;
 
 // The box is not scaled or turned when it has no such transform and its drawn size is its layout size, in both directions.
 const unscaled = (field: HTMLTextAreaElement, rect: DOMRect, style: CSSStyleDeclaration): boolean =>
   MOVES_ONLY.test(style.transform) && [style.rotate, style.scale].every((value) => !value || value === "none") && Math.abs(rect.width - field.offsetWidth) < 1.5 && Math.abs(rect.height - field.offsetHeight) < 1.5;
-
-// What the overlay needs of a contenteditable box.
-export type RangeSource = { host_: HTMLElement; edge_at_: (index: number) => { node: Node; offset: number } | undefined };
 
 export function create_block_overlay() {
   const host = document.createElement("div");
@@ -101,14 +97,8 @@ export function create_block_overlay() {
     if (signature === drawn && host.matches(":popover-open")) return true;
     if (signature === failed) return false;
     if (!open()) return false;
-    const border_left = Number.parseFloat(style.borderLeftWidth) || 0;
-    const border_top = Number.parseFloat(style.borderTopWidth) || 0;
-    mirror.style.cssText = `position: fixed; visibility: hidden; overflow: hidden; box-sizing: border-box; border: 0; margin: 0; left: ${rect.left + border_left}px; top: ${rect.top + border_top}px; width: ${field.clientWidth}px; height: ${field.clientHeight}px; ${MIRROR_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
-    mirror.textContent = field.value;
-    mirror.scrollTop = field.scrollTop;
-    mirror.scrollLeft = field.scrollLeft;
     // Another height means another wrap, and the rectangles would land on the wrong text.
-    if (Math.abs(mirror.scrollHeight - field.scrollHeight) > 1) return (failed = signature), false;
+    if (!fit_mirror(mirror, field, style, rect)) return (failed = signature), false;
     const clip = mirror.getBoundingClientRect();
     const text = mirror.firstChild;
     const range = document.createRange();

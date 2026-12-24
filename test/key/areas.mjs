@@ -129,6 +129,8 @@ export const area_rules = [
   { globs: ["src/content/vim_virtual/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_block` bundle: block visual mode (Ctrl-V) of vim mode.
   { globs: ["src/content/vim_block/**"], areas: ["keys", "bundles", "vim"] },
+  // Where `vim` and `vim_block` read the rows and the mirror of a box.
+  { globs: ["src/content/lib/text_boxes.ts"], areas: ["keys", "bundles", "vim"] },
   // The `vim_rich` bundle: vim mode in a contenteditable box.
   { globs: ["src/content/vim_rich/**", "src/shared/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_editor` bundle: vim mode in a code editor.

@@ -1,10 +1,10 @@
 import { clamp_caret } from "../../src/shared/vim_edit/index.ts";
 import { vim_key, initial_state } from "../../src/shared/vim_edit/index.ts";
 import { BLOCK_OPS } from "../../src/shared/vim_edit/block.ts";
-import type { BlockOps, Indent, VimResult, VimState } from "../../src/shared/vim_edit/index.ts";
+import type { BlockOps, Indent, VimResult, VimState, VimView } from "../../src/shared/vim_edit/index.ts";
 
 // A field under test. `start` marks the caret with `|` before the character it rests on. Keys are single characters or `<Name>` tokens.
-export type Field = { text: string; caret: number; anchor: number; state: VimState; results: VimResult[]; inserting: boolean; leave: boolean; view?: { block: BlockOps; indent: Indent } };
+export type Field = { text: string; caret: number; anchor: number; state: VimState; results: VimResult[]; inserting: boolean; leave: boolean; view?: Partial<VimView> };
 
 export function tokens(keys: string): string[] {
   return keys.match(/<(?:C-.|[A-Z][A-Za-z0-9]*)>|./gsu) ?? [];

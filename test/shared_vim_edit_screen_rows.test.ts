@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { field, press, shown, SHIFT_VIEW } from "./support/vim_edit_run.ts";
+import type { BoxOf } from "../src/shared/vim_edit/index.ts";
+
+// Every line wraps after `width` characters, each 10 wide on rows 20 apart. A character in `hidden` is not drawn, as a collapsed blank is not.
+function boxes(text: string, width: number, hidden = ""): BoxOf {
+  const drawn: ({ left: number; top: number; bottom: number } | undefined)[] = [];
+  let row = 0;
+  let col = 0;
+  for (const char of text) {
+    if (char === "\n") {
+      drawn.push(undefined);
+      row++;
+      col = 0;
+      continue;
+    }
+    if (col === width) (row++, (col = 0));
+    if (hidden.includes(char)) drawn.push(undefined);
+    else drawn.push({ left: col++ * 10, top: row * 20, bottom: row * 20 + 16 });
+  }
+  return (from) => drawn[from];
+}
+
+type Setup = { width?: number; wrapped?: boolean; hidden?: string };
+function wrapped(start: string, { width = 4, wrapped: on = true, hidden }: Setup = {}) {
+  const f = field(start);
+  f.view = { ...SHIFT_VIEW, wrapped_rows_: on, row_boxes_: () => boxes(f.text, width, hidden) };
+  return f;
+}
+const run = (start: string, keys: string, setup?: Setup): string => shown(press(wrapped(start, setup), keys));
+
+// Rows of four: `abcd` `efgh` `ij` | `` | `klmnop` as `klmn` `op`.
+test("j and k move one wrapped row and keep their column, over line breaks too", () => {
+  assert.equal(run("a|bcdefghij\n\nklmnop", "j"), "abcde|fghij\n\nklmnop");
+  assert.equal(run("a|bcdefghij\n\nklmnop", "jj"), "abcdefghi|j\n\nklmnop");
+  assert.equal(run("a|bcdefghij\n\nklmnop", "jjj"), "abcdefghij\n|\nklmnop");
+  assert.equal(run("abc|defghij\n\nklmnop", "jjjj"), "abcdefghij\n\nklm|nop");
+  assert.equal(run("abc|defghij\n\nklmnop", "jjjjk"), "abcdefghij\n|\nklmnop");
+  assert.equal(run("abc|defghij\n\nklmnop", "jjjjkk"), "abcdefghi|j\n\nklmnop");
+  assert.equal(run("abc|defghij\n\nklmnop", "jjjjkkk"), "abcdefg|hij\n\nklmnop");
+});
+
+test("the first and the last row refuse the move", () => {
+  const top = press(wrapped("a|bcdefgh"), "k");
+  assert.equal(shown(top), "a|bcdefgh");
+  assert.equal(top.results.at(-1)!.refused, true);
+  const bottom = press(wrapped("abcde|fgh"), "j");
+  assert.equal(shown(bottom), "abcde|fgh");
+  assert.equal(bottom.results.at(-1)!.refused, true);
+  assert.equal(run("|abcdefgh", "9gj"), "abcd|efgh");
+});
+
+test("after $ the caret aims for the end of each row", () => {
+  assert.equal(run("|abcdefghij\nkl", "$j"), "abcdefghij\nk|l");
+  assert.equal(run("abcdefgh|ij\nklmnopq", "$jj"), "abcdefghij\nklmnop|q");
+  assert.equal(run("|ab\ncdefghij", "$j"), "ab\ncde|fghij");
+  // Visual mode takes the line break only where the row's end is the line's.
+  const mid = press(wrapped("|ab\ncdefghij"), "v$j");
+  assert.equal(mid.caret, 6);
+  assert.equal(shown(press(mid, "d")), "|ghij");
+  assert.equal(shown(press(wrapped("|ab\ncd\nef"), "v$jd")), "|ef");
+});
+
+test("a typed count, an operator and a doubled operator go by lines of the text", () => {
+  assert.equal(run("a|bcdefgh\nij\nklmnop", "2j"), "abcdefgh\nij\nk|lmnop");
+  assert.equal(run("a|bcdefgh\nij\nklmnop", "1j"), "abcdefgh\ni|j\nklmnop");
+  assert.equal(run("a|bcdefgh\nij\nkl", "dj"), "|kl");
+  assert.equal(run("a|bcdefgh\nij\nkl", "2dd"), "|kl");
+  assert.equal(run("abcdefgh\ni|j\nklmnop", "dk"), "|klmnop");
+});
+
+test("gj and gk take a count and an operator, and dgj is characterwise", () => {
+  assert.equal(run("a|bcdefghij", "gj"), "abcde|fghij");
+  assert.equal(run("a|bcdefghij", "2gj"), "abcdefghi|j");
+  assert.equal(run("abcdefghi|j", "2gk"), "a|bcdefghij");
+  assert.equal(run("a|bcdefghij", "dgj"), "a|fghij");
+  assert.equal(run("abcde|fghij", "dgk"), "a|fghij");
+  assert.equal(run("a|bcdefghij", "cgjX<Escape>"), "a|Xfghij");
+});
+
+test("g0 g^ and g$ go to the ends of the row, and 0 ^ $ stay on the line", () => {
+  assert.equal(run("abcde f|ghij", "g0"), "abcd|e fghij");
+  assert.equal(run("abcd  g|hij", "g^"), "abcd  |ghij");
+  assert.equal(run("abcde|fghij", "g$"), "abcdefg|hij");
+  assert.equal(run("a|bcdefghij", "2g$"), "abcdefg|hij");
+  assert.equal(run("abcde|fghij", "0"), "|abcdefghij");
+  assert.equal(run("abcde|fghij", "$"), "abcdefghi|j");
+  assert.equal(run("abcde|fghij", "dg$"), "abcde|ij");
+  assert.equal(run("abcde|fghij", "dg0"), "abcd|fghij");
+  assert.equal(run("a|bcdefghij", "g$j"), "abcdefg|hij");
+  // `g$` then stays at the row ends without ever taking a line break.
+  assert.equal(shown(press(wrapped("|abcdefgh\nij"), "vg$jd")), "|\nij");
+});
+
+test("v moves by rows, V and Ctrl-V keep lines of the text", () => {
+  const chars = press(wrapped("a|bcdefgh\nijkl"), "vj");
+  assert.deepEqual([chars.anchor, chars.caret], [1, 5]);
+  const lines = press(wrapped("a|bcdefgh\nijkl"), "Vj");
+  assert.equal(lines.caret, 10);
+  const block = press(wrapped("a|bcdefgh\nijkl"), "<C-v>j");
+  assert.equal(block.caret, 10);
+  assert.equal(press(wrapped("a|bcdefgh\nijkl"), "Vgj").caret, 5);
+  // A block's corner after `gj` keeps the column the caret has on its line.
+  const corner = press(wrapped("a|bcdefgh\nijklmn"), "<C-v>gjj");
+  assert.equal(corner.caret, 14);
+});
+
+test("with the setting off j and k go by lines and gj still goes by rows", () => {
+  assert.equal(run("a|bcdefgh\nijkl", "j", { wrapped: false }), "abcdefgh\ni|jkl");
+  assert.equal(run("a|bcdefgh\nijkl", "gj", { wrapped: false }), "abcde|fgh\nijkl");
+});
+
+test("a box with no rows to read moves every row motion by lines", () => {
+  const plain = (start: string, keys: string) => {
+    const f = field(start);
+    f.view = { wrapped_rows_: true };
+    return shown(press(f, keys));
+  };
+  assert.equal(plain("a|bcdefgh\nijkl", "j"), "abcdefgh\ni|jkl");
+  assert.equal(plain("a|bcdefgh\nijkl", "gj"), "abcdefgh\ni|jkl");
+  assert.equal(plain("abcd|efgh", "g0"), "|abcdefgh");
+  assert.equal(plain("ab|cd\nefgh\nij", "dgj"), "ab|gh\nij");
+  // A provider that draws nothing, as for a textarea whose mirror wraps another way.
+  assert.equal(run("a|bcdefgh\nijkl", "j", { hidden: "abcdefghijkl" }), "abcdefgh\ni|jkl");
+});
+
+test("a character with no box takes no column and does not stop a move", () => {
+  // Rows of four drawn characters: `abcd` then `efgh`, with a blank that collapses between them.
+  assert.equal(run("a|bcd efgh", "j", { hidden: " " }), "abcd e|fgh");
+  assert.equal(run("abcd e|fgh", "k", { hidden: " " }), "a|bcd efgh");
+});
+
+test("dot repeats a change over rows from the new caret", () => {
+  assert.equal(run("a|bcdefghijklmn", "dgj."), "a|jklmn");
+});

@@ -35,7 +35,7 @@ const MOTIONS: Record<string, { id: string; args: Record<string, unknown>; label
   ",": { id: "caret.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
 };
 
-// The first keys of vim mode. `0` and `$` are line ends, `^` the first non-blank, `gg` and `G` the ends of the text, `%` the matching bracket, `{` and `}` the empty lines, `*` `#` `n` `N` the word search. A count and `"x` go before any of them.
+// The first keys of vim mode. `0` and `$` are line ends, `^` the first non-blank, `gg` and `G` the ends of the text, `gj` `gk` `g0` `g^` `g$` move over wrapped rows, `%` the matching bracket, `{` and `}` the empty lines, `*` `#` `n` `N` the word search. A count and `"x` go before any of them.
 const VIM_MOVES: ModeBindings = {
   h: { id: "vim.move", args: { unit: "char", direction: "back" } },
   l: { id: "vim.move", args: { unit: "char" } },
@@ -53,6 +53,11 @@ const VIM_MOVES: ModeBindings = {
   E: { id: "vim.move", args: { unit: "word_end", big: true }, label: "Move to WORD end", intent: "Move the cursor to the end of the current WORD, a run of characters between spaces." },
   ge: { id: "vim.move", args: { unit: "word_end", direction: "back" }, label: "Move to previous word end", intent: "Move the cursor to the end of the previous word." },
   gE: { id: "vim.move", args: { unit: "word_end", direction: "back", big: true }, label: "Move to previous WORD end", intent: "Move the cursor to the end of the previous WORD, a run of characters between spaces." },
+  gj: { id: "vim.move", args: { unit: "row" }, label: "Move down a wrapped row" },
+  gk: { id: "vim.move", args: { unit: "row", direction: "back" }, label: "Move up a wrapped row" },
+  g0: { id: "vim.move", args: { unit: "row_start" }, label: "Move to the row start" },
+  "g^": { id: "vim.move", args: { unit: "row_first" }, label: "Move to the first non-blank of the row" },
+  g$: { id: "vim.move", args: { unit: "row_end" }, label: "Move to the row end" },
   "0": { id: "vim.move", args: { unit: "line_start" } },
   "^": { id: "vim.move", args: { unit: "line_first" } },
   $: { id: "vim.move", args: { unit: "line_end" } },

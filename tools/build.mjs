@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
-  "vim.js": 55 * 1024,
+  "vim.js": 59 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
   // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.
@@ -65,7 +65,7 @@ const MAX_BYTES = {
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
   "cmdline_list.js": 9.5 * 1024,
   // Vim mode of the command line page: the editing engine, the shared session and key loop, and the glue to the line. Loads with the line when Escape enters vim mode, else on the first `vim.enter`.
-  "cmdline_vim.js": 50.25 * 1024,
+  "cmdline_vim.js": 52.5 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.
@@ -73,7 +73,7 @@ const MAX_BYTES = {
   // The devtools page.
   "devtools.js": 2 * 1024,
   // The extension API stand-in that the browser module runs before content.js on a locked page. It loads once per locked page, not in every frame. About 7 KB is the site resolver that the shim runs on the keymap snapshot, and the snapshot's gzip decode adds a few hundred bytes.
-  "locked_shim.js": 19 * 1024,
+  "locked_shim.js": 19.25 * 1024,
 };
 
 // The content.js guard (its MAX_BYTES entry) may rise in steps, never past this. See AGENTS.md, "Content script size".
