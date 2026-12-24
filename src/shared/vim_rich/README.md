@@ -3,13 +3,13 @@
 The contenteditable box of vim mode, shared so a host other than a web page can run it. Behavior is in `docs/design/keys.md`, section "Vim mode".
 The measured Firefox behavior is in `docs/firefox-behavior.md`, "Edits and undo in contenteditable boxes".
 
-- `box.ts`: the box the `vim` bundle edits through: flat text, selection and edit commands (`execCommand`, a Ctrl+Z or Ctrl+Y `keydown` for undo). `cuts_of` picks what an edit replaces.
+- `box.ts`: the box the `vim` bundle edits through: flat text, selection, caret scroll and edit commands (`execCommand`, Ctrl+Z or Ctrl+Y `keydown` for undo). `cuts_of` picks what an edit replaces.
 - `text.ts`: the flat text of one editing host, the map between a flat boundary and a DOM point, and `writable_text`. The caret bundle's `text_model.ts` is another model: it drops editable text.
 
 Rules across files:
 
 - Read no page global. Every function takes the host document's `window` as its first argument, because the caller may run in a window other than the global one.
-- Never write the DOM. Each edit is the page's own editing command, so a framework that owns the DOM stays in step.
+- Never write the DOM (a scroll position is no part of it). Each edit is the page's own editing command, so a framework that owns the DOM stays in step.
 - Never build or write HTML, which could bring inert text of the page to life. DesertBird runs this code on mail with browser privileges.
 - Never write the placeholder of an image or a chip (U+FFFC). The text model holds it, so a register can hold it too.
 

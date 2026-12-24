@@ -17,6 +17,8 @@ export type RichBox = {
   readonly host_: HTMLElement;
   // The DOM point of a flat index, for drawing a part of the text. Undefined when it has none.
   edge_at_: (index: number) => DomPoint | undefined;
+  // Scrolls the caret at a flat index into view (see `TextBox`).
+  reveal_?: (index: number) => void;
   // `writable_text`, which keeps the placeholder of an image or a chip out of every text the session writes (see `TextBox`).
   writable_: (text: string, in_block?: boolean) => string;
   readonly rich_: true;
@@ -84,6 +86,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     },
     host_: host,
     edge_at_: (index) => current().edge_at_(index),
+    reveal_: (index) => reveal(win, host, current(), index),
     writable_: writable_text,
     rich_: true,
     setSelectionRange: (start, end, direction) => {
@@ -96,6 +99,39 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
       else select(win, first!, last!);
     },
   };
+}
+
+// How far to scroll so that [start, end) shows between `low` and `high`: nothing when it does already, and never past its start.
+const overshoot = (start: number, end: number, low: number, high: number): number => (start < low ? start - low : end > high ? Math.min(end - high, start - low) : 0);
+
+// Firefox does not scroll to a selection that a script set, as it does in a textarea. So the boxes that scroll around the caret, and then the page, move here as far as the caret needs.
+function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText, index: number): void {
+  const from = edge_at_(index);
+  if (!from) return;
+  const to = text[index] === "\n" ? undefined : edge_at_(index + 1);
+  const range = win.document.createRange();
+  range.setStart(from.node, from.offset);
+  if (to) range.setEnd(to.node, to.offset);
+  const pieces = Array.from(range.getClientRects());
+  // An empty line gives its range no rectangle, and its `<br>` has one.
+  const rect = pieces.find((piece) => piece.width > 0) ?? pieces[0] ?? ((from.node.childNodes[from.offset] ?? from.node.parentElement) as Element).getBoundingClientRect();
+  let { left, right, top, bottom } = rect;
+  const root = win.document.documentElement;
+  for (let box: Element | undefined = host; box && box !== root; box = box.parentElement ?? (box.getRootNode() as Partial<ShadowRoot>).host) {
+    const { overflowX, overflowY } = win.getComputedStyle(box);
+    const edge = box.getBoundingClientRect();
+    const [x, y] = [edge.left + box.clientLeft, edge.top + box.clientTop];
+    const move_x = /auto|scroll/.test(overflowX) ? overshoot(left, right, x, x + box.clientWidth) : 0;
+    const move_y = /auto|scroll/.test(overflowY) ? overshoot(top, bottom, y, y + box.clientHeight) : 0;
+    if (!move_x && !move_y) continue;
+    const { scrollLeft, scrollTop } = box;
+    // Not smooth, or the boxes further out would measure a caret that still moves.
+    box.scrollBy({ left: move_x, top: move_y, behavior: "instant" });
+    const [moved_x, moved_y] = [box.scrollLeft - scrollLeft, box.scrollTop - scrollTop];
+    [left, right, top, bottom] = [left - moved_x, right - moved_x, top - moved_y, bottom - moved_y];
+  }
+  const [page_x, page_y] = [overshoot(left, right, 0, root.clientWidth), overshoot(top, bottom, 0, root.clientHeight)];
+  if (page_x || page_y) win.scrollBy({ left: page_x, top: page_y, behavior: "instant" });
 }
 
 // The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.

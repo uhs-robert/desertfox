@@ -147,6 +147,54 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await walk([[["l"], 1], [["j"], 13]]);
   });
 
+  await run_case("a rich box scrolls to the caret, and the page only for a caret outside it", async () => {
+    await open_page("field", "vr_reveal", { new_tab: true });
+    await wait_label("vr_reveal", "INSERT");
+    await wait_takes_keys("vr_reveal");
+    const rows = Array.from({ length: 12 }, (_, row) => `<p style="margin:0">${row === 6 ? "<br>" : `row ${row}`}</p>`).join("");
+    const html = `<div id="box" contenteditable="true" style="${STYLE};line-height:20px;height:60px;overflow:auto">${rows}</div><div id="long" contenteditable="true" style="line-height:20px;margin-top:20px">${'<p style="margin:0">line</p>'.repeat(80)}</div><div style="height:3000px"></div>`;
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(html)}); document.getElementById("box").focus(); 0`);
+    await wait_label("vr_reveal", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("vr_reveal", "VIM [N]");
+    // The row the caret is in, whether it shows in the box and on the page, and both scroll positions.
+    const seen = (id) =>
+      in_active_tab(`((box) => {
+        const range = getSelection().getRangeAt(0);
+        const node = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
+        const at = node.getBoundingClientRect();
+        const edge = box.getBoundingClientRect();
+        return { row: [...box.children].indexOf(node), shows: at.top >= Math.max(0, edge.top) - 1 && at.bottom <= Math.min(innerHeight, edge.bottom) + 1, box: box.scrollTop, page: scrollY };
+      })(document.getElementById(${JSON.stringify(id)}))`);
+    const wait_seen = async (keys, id, row) => {
+      await press_keys(...keys);
+      await poll_until(`row ${row} of ${id} in view after ${keys.join("")}`, async () => {
+        const now = await seen(id);
+        return now.row === row && now.shows;
+      });
+      return seen(id);
+    };
+    await wait_seen(["g", "g"], "box", 0);
+    for (let row = 1; row < 12; row++) await wait_seen(["j"], "box", row);
+    expect((await seen("box")).page === 0, `the page moved: ${(await seen("box")).page}`);
+    const bottom = (await seen("box")).box;
+    expect((await wait_seen(["k"], "box", 10)).box === bottom, "the box moved for a caret that already showed");
+    await wait_seen(["g", "g"], "box", 0);
+    await wait_seen(["G"], "box", 11);
+    await wait_seen(["5", "k"], "box", 6);
+    // A selection that runs upward starts at the caret, so its start is the row to show.
+    await wait_seen(["v", "g", "g"], "box", 0);
+    await press_keys("-k", "Escape");
+    await wait_label("vr_reveal", "VIM [N]");
+    await press_keys("-k", "Escape");
+    await in_active_tab(`document.getElementById("long").focus({ preventScroll: true }); scrollTo(0, 0); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label("vr_reveal", "VIM [N]");
+    await wait_seen(["g", "g"], "long", 0);
+    expect((await wait_seen(["G"], "long", 79)).page > 0, "the page did not move to a caret below it");
+    await wait_seen(["g", "g"], "long", 0);
+  });
+
   await run_case("a textarea scrolled past its first rows still moves by row", async () => {
     const lines = Array.from({ length: 20 }, (_, row) => `row ${row} has words that wrap`);
     await vim_with("vr_scroll", "textarea", lines);
