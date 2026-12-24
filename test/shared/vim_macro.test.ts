@@ -7,7 +7,7 @@ import { create_insert_press } from "../../src/shared/vim_session/vim_insert_rep
 import type { Register } from "../../src/shared/vim_edit/index.ts";
 import { plain_box } from "../support/plain_box.ts";
 
-function setup(text: string, { caret = 0, secret = false, registers = {} as Record<string, Register>, on_input = () => {} } = {}) {
+function setup(text: string, { caret = 0, secret = false, registers = {} as Record<string, Register>, on_input = () => {}, is_secret = () => secret } = {}) {
   const { box, exec } = plain_box(text, caret, () => on_input());
   const page = { field: box as typeof box | undefined, mode: "vim" };
   const recorded: string[] = [];
@@ -26,7 +26,7 @@ function setup(text: string, { caret = 0, secret = false, registers = {} as Reco
     mouse_took_: macro.mouse_took_,
     focused_: () => page.field ?? null,
     as_box_: (field) => (field as typeof box | null) ?? undefined,
-    is_secret_: () => secret,
+    is_secret_: is_secret,
     show_toast_: (message) => void toasts.push(message),
     set_mode_: (mode) => void (page.mode = mode),
     set_part_: () => {},
@@ -80,6 +80,25 @@ test("a secret field records a gap, and never the character, for each command th
   for (const key of ["F", "a", "r", "Q"]) macro.on_token_(key);
   session.run(["x"], undefined, undefined);
   assert.deepEqual(recorded, ["v", "<Secret>", "<Secret>", "x"]);
+});
+
+test("a Replace run whose field turns secret gets one gap, at its first left-out key", () => {
+  for (const typed of [["a", "b", "c", "<Escape>"], ["a", "<Escape>"]]) {
+    let secret = false;
+    const { session, macro, recorded } = setup("abcdefgh", { is_secret: () => secret });
+    session.run(["R"], undefined, undefined);
+    for (const key of typed) {
+      macro.on_token_(key);
+      secret = true;
+    }
+    session.run(["x"], undefined, undefined);
+    assert.deepEqual(recorded, ["R", "a", "<Secret>", "x"]);
+    // The next run in the field gets its own.
+    recorded.length = 0;
+    session.run(["R"], undefined, undefined);
+    for (const key of ["z", "<Escape>"]) macro.on_token_(key);
+    assert.deepEqual(recorded, ["<Secret>"]);
+  }
 });
 
 test("a command that is cancelled before its character leaves no gap", () => {

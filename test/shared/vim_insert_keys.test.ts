@@ -131,6 +131,23 @@ test("a change inside a character and its marks replays to the same text", () =>
   for (const [was, now] of changes) assert.equal(pressed(was!, keys(was!, now!)), now, JSON.stringify([was, now]));
 });
 
+test("a typed mark is recorded as itself, and so is a letter typed before a lone mark", () => {
+  for (const [letter, mark] of [["\u0915", "\u093f"], ["\u0e01", "\u0e34"], ["\u0628", "\u064e"], ["\u05d1", "\u05b7"], ["\u2764", "\ufe0f"], ["e", "\u0301"]]) {
+    assert.equal(keys(`${letter}|`, `${letter}${mark}|`), mark);
+    assert.equal(keys(`x|${letter}`, `x${mark}|${letter}`), mark);
+  }
+  assert.equal(keys("|\u0301", "e|\u0301"), "e");
+  assert.equal(pressed("|\u0301", "e"), "e|\u0301");
+});
+
+test("a replacement that ends in a mark takes only what it replaced", () => {
+  assert.equal(keys("a'|", "a\u0301|"), "<Backspace> \u0301", "a dead key");
+  assert.equal(keys("a|b|", "a\u0301|"), "\u0301", "typed over a selection");
+  // The old mark cannot go alone, so its letter goes with it.
+  assert.equal(keys("x\u0915\u093f|", "x\u0915\u0941|"), "<Backspace> \u0915\u0941");
+  for (const [was, now] of [["a'|", "a\u0301|"], ["x\u0915\u093f|", "x\u0915\u0941|"]]) assert.equal(pressed(was!, keys(was!, now!)), now);
+});
+
 test("deletes take the selection, or the character or the word beside the caret", () => {
   assert.equal(pressed("one two|", "<C-Backspace>"), "one |");
   assert.equal(pressed("|one two", "<C-Delete>"), "| two");
