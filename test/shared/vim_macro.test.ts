@@ -131,6 +131,12 @@ test("a replay stops at a gap, out of visual mode and with a message, and runs n
   }
 });
 
+test("a replay that stops at a gap inside a Replace run leaves Replace mode", async () => {
+  const { box, macro, session } = setup("abc-def", { secret: true });
+  assert.deepEqual(await macro.replay_("R z <Secret> x"), { ok: false, message: GAP_MESSAGE });
+  assert.deepEqual([box.value, session.peek_().mode], ["zbc-def", "normal"]);
+});
+
 test("a macro with no gap replays as before, in a secret field too", async () => {
   const { box, macro } = setup("abc-def", { secret: true });
   assert.deepEqual(await macro.replay_("v d"), { ok: true });

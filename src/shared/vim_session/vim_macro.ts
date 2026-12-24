@@ -108,7 +108,7 @@ export function create_vim_macro(deps: VimMacroDeps) {
             outcome = await (deps.press_insert_key_(key) ? outcome : { ok: false, message: `Macro stopped at ${key}` });
           } else if (in_insert || !field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
           else if (key === SECRET_GAP) {
-            if (session.peek_().mode.startsWith("visual")) await session.feed_key_("<Escape>", undefined, false);
+            if (/^(visual|replace)/.test(session.peek_().mode)) await session.feed_key_("<Escape>", undefined, false);
             outcome = { ok: false, message: "Macro stopped: a character from a secret field was not recorded" };
           } else {
             // The store holds the registers, so the one this key reads is fetched first: the name after `"`, or the register of a put or of a repeated put.
