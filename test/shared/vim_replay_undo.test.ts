@@ -250,12 +250,86 @@ test("a field that lost its history with the focus gets the text back", async ()
   assert.equal(box.value, "34");
 });
 
+// A page that fills the field at the next undo, which clears its history. So the walk finds neither text.
+function filling(extra: Partial<TextBox> = {}, on_fill = (): void => {}) {
+  const page = { fills: false };
+  const s = setup(["12 \u{1f600}", "other"], {
+    wrap: (field) => (Object.assign(field.box, extra), field),
+    on_input: (box) => {
+      if (!page.fills) return;
+      page.fills = false;
+      box.value = "0";
+      on_fill();
+    },
+  });
+  return { ...s, page_state: page };
+}
+
+test("a page that fills the field during the undo of a replay: u types the earlier text in, and redo the later one", async () => {
+  const { box, replay, key, page_state, session } = filling();
+  key("x");
+  await replay("x", "i", "insert:z", "Escape");
+  const made = box.value;
+  page_state.fills = true;
+  assert.equal(key("u").ok, true);
+  assert.equal(box.value, "2 \u{1f600}");
+  assert.equal(key("u").message, "Nothing to undo");
+  page_state.fills = true;
+  assert.equal(key("<C-r>").ok, true);
+  assert.equal(box.value, made);
+  key("u");
+  key("x");
+  key("u");
+  assert.equal(key("u").message, "Nothing to undo");
+  assert.equal(box.value, "2 \u{1f600}", "a new edit is a group of its own");
+  session.exit("normal");
+  session.start();
+  assert.equal(key("u").message, "Nothing to undo");
+  assert.equal(box.value, "2 \u{1f600}");
+});
+
+test("the undo of a replay types nothing into a rich or a password field, or into the field the focus moved to", async () => {
+  const rich = filling({ rich_: true });
+  await rich.replay("x", "x");
+  rich.page_state.fills = true;
+  assert.match(rich.key("u").message!, /could not return/);
+  assert.equal(rich.box.value, "0");
+
+  const secret = filling();
+  await secret.replay("x", "x");
+  secret.fields[0]!.secret = true;
+  secret.page_state.fills = true;
+  secret.key("u");
+  assert.equal(secret.box.value, "0");
+
+  const moved: ReturnType<typeof filling> = filling({}, () => (moved.page.field = moved.fields[1]!));
+  await moved.replay("x", "x");
+  moved.page_state.fills = true;
+  assert.match(moved.key("u").message!, /focus left/);
+  assert.deepEqual(moved.fields.map(({ box }) => box.value), ["0", "other"]);
+});
+
+test("a page that formats the earlier text of a replay again keeps its own form", async () => {
+  const { box, replay, key } = setup(["1234"], {
+    on_input: (target) => {
+      const text = target.value.replace(/\D/g, "").replace(/\B(?=(\d{3})+$)/g, ",");
+      if (text !== target.value) target.value = text;
+    },
+  });
+  await replay("x");
+  assert.equal(box.value, "234");
+  assert.match(key("u").message!, /could not return/);
+  assert.equal(box.value, "1,234");
+  assert.equal(key("u").message, "Nothing to undo");
+  assert.equal(box.value, "1,234");
+});
+
 // An editor that keeps each run of edits as one entry, as ProseMirror does with edits less than 500 ms apart. `cut` starts a new entry.
 function merging(rich = false) {
   const state = { entries: [] as string[], redo: [] as string[], open: false };
   const wrap = (field: Field): Field => {
     const { box, exec } = field;
-    if (rich) Object.assign(box, { writable_: (text: string) => text });
+    if (rich) Object.assign(box, { writable_: (text: string) => text, rich_: true });
     return {
       ...field,
       exec: (command, text) => {
@@ -296,9 +370,11 @@ test("an editor that merges the edits of the replay does not lose the user's old
 });
 
 test("a rich editor that merged the replay into the edit before it takes one step, and any other gets the text back", async () => {
-  for (const [rich, expected] of [[true, "abcdef"], [false, "bcdef"]] as const) {
-    const { wrap } = merging(rich);
+  for (const [kind, expected] of [["rich", "abcdef"], ["plain", "bcdef"], ["filtered", "bcdef"]] as const) {
+    const { wrap } = merging(kind === "rich");
     const { box, replay, key } = setup(["abcdef"], { wrap });
+    // A plain box that shares registers with a rich one filters its text and has no formats to lose.
+    if (kind === "filtered") Object.assign(box, { writable_: (text: string) => text });
     key("x");
     await replay("x x");
     key("u");

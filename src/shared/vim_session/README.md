@@ -20,7 +20,8 @@ Options for a host whose editor is not a plain field. The behavior is in `docs/d
 - `accept_changed_: true` in `SessionDeps`: an edit that lands with more or fewer blanks or line breaks between words stands, and the command goes on from the box. Any other is undone and refused.
 - `payloads_: payload_port({ capture, put })` in `SessionDeps`: a register carries a payload beside its text.
 - `writable_(text, in_block)` on a `TextBox`: the part of a text that can be typed into the box. What stays out is told through `show_toast_`, and the register keeps it.
-- A box that has it is a rich one, so a refused edit there is undone also without `accept_changed_`.
+- A refused edit in a box that has it is undone also without `accept_changed_`.
+- `rich_: true` on a `TextBox`: its text has formats. An undo that finds no way back types the text into any other box, and would lose the formats here. A plain box with `writable_` leaves it out.
 - `refusal_` on a `TextBox`: the reason for an edit the box did not take, for the toast. `run_command` of `vim_rich` sets it.
 
 Rule: never write the value with `.value =` or `setRangeText`. Both clear the page's undo stack.

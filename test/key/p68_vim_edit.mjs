@@ -3,7 +3,7 @@ import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles"];
 
-export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, which_key_delay_ms, events, expect, sleep, run_case }) {
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, which_key_delay_ms, events, expect, sleep, run_case, in_background }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -317,6 +317,84 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_event(mark, (event) => event.type === "toast" && event.page_id === "ve_reset", "the toast of the reset edit");
     await sleep(200);
     expect(label_of("ve_reset") === "VIM [N]", `the refusal left the session: ${label_of("ve_reset")}`);
+  });
+
+  // Firefox joins "12" and the "34" of `A` into one undo step, so the walk of `u` meets the empty field, and the page's write clears the history.
+  const fill_empty = `document.getElementById("ta").addEventListener("input", (event) => { if (event.target.value === "") event.target.value = "0"; }); 0`;
+  const append = async (page_id, typed, after) => {
+    await press_keys("A");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys(...typed);
+    await wait_value("ta", after);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+  };
+  // The toast text sits in a closed shadow root, which the extension's own world can read.
+  const wait_toast_text = (text) => poll_until(`the toast ${text}`, () => in_active_tab(`[...document.documentElement.children].some((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent.includes(${JSON.stringify(text)}))`));
+
+  await run_case("a page that fills an empty field does not lose the text at u, and u and ctrl-r stop there, also after a new edit", async () => {
+    await vim_with("ve_fill", "12");
+    await in_active_tab(fill_empty);
+    await append("ve_fill", "34", "1234");
+    await press_keys("u");
+    await wait_value("ta", "12");
+    await press_keys("u");
+    await wait_toast_text("Nothing to undo");
+    await press_keys(...CTRL("r"));
+    await wait_toast_text("Nothing to redo");
+    expect((await value_of("ta")) === "12", `u or ctrl-r went on: ${await value_of("ta")}`);
+    await press_keys("0", "x");
+    await wait_value("ta", "2");
+    await press_keys("u");
+    await wait_value("ta", "12");
+    await press_keys("u");
+    await sleep(200);
+    expect((await value_of("ta")) === "12", `u after the new edit went on: ${await value_of("ta")}`);
+    await in_active_tab(`document.getElementById("ta").blur(); 0`);
+    await focus_on("ta");
+    await wait_label("ve_fill", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_fill", "VIM [N]");
+    await press_keys("u");
+    await sleep(200);
+    expect((await value_of("ta")) === "12", `u after a new entry went on: ${await value_of("ta")}`);
+  });
+
+  await run_case("two appends in a row on such a page: u takes back the last one only", async () => {
+    await vim_with("ve_fill_twice", "12");
+    await in_active_tab(fill_empty);
+    await append("ve_fill_twice", "34", "1234");
+    await append("ve_fill_twice", "56", "123456");
+    await press_keys("u");
+    await wait_value("ta", "1234");
+    await sleep(200);
+    expect((await value_of("ta")) === "1234", `the text went: ${await value_of("ta")}`);
+  });
+
+  await run_case("a page that replaces an emptied field during u gets no text in the new one", async () => {
+    await vim_with("ve_fill_replace", "12");
+    await in_active_tab(`document.getElementById("ta").addEventListener("input", (event) => { if (event.target.value !== "") return; const next = event.target.cloneNode(); next.value = "new"; event.target.replaceWith(next); next.focus(); }); 0`);
+    await append("ve_fill_replace", "34", "1234");
+    await press_keys("u");
+    await wait_value("ta", "new");
+    await sleep(200);
+    expect((await value_of("ta")) === "new", `the new field got text: ${await value_of("ta")}`);
+  });
+
+  await run_case("a page that formats the earlier text keeps its form at u, alone and after a macro, and the next u does not lose it", async () => {
+    await in_background(`browser.storage.local.set({ desertfox_register_a: [{ id: "vim.keys", args: { mode: "vim", keys: "x" } }] })`);
+    for (const [page_id, keys] of [["ve_format", ["x"]], ["ve_format_macro", ["@", "a"]]]) {
+      await vim_with(page_id, "1");
+      await in_active_tab(`{ const field = document.getElementById("ta"); field.value = "1234"; field.addEventListener("input", () => { const text = field.value.replace(/\\D/g, "").replace(/\\B(?=(\\d{3})+$)/g, ","); if (text !== field.value) field.value = text; }); } 0`);
+      await press_keys("0", ...keys);
+      await wait_value("ta", "234");
+      await sleep(300);
+      await press_keys("u");
+      await wait_value("ta", "1,234");
+      await press_keys("u");
+      await sleep(200);
+      expect((await value_of("ta")) === "1,234", `${page_id}: the text went: ${await value_of("ta")}`);
+    }
   });
 
   await run_case("a maxlength box refuses text that does not fit and stays in the mode, and a read-only box takes motions only", async () => {
