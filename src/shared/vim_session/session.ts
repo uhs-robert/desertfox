@@ -133,8 +133,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The texts each box showed after an undo or a redo typed them in, because the page's history had no way to them. The step below such a text is that edit, and undoing it would lose the text again. So `u` stops there when no group is left.
   const typed_in_at = new WeakMap<TextBox, Set<string>>();
   const type_in = (target: TextBox, edit: Edit): Landing => {
+    const before = target.value;
     const landing = land(target, edit);
-    typed_in_at.set(target, new Set(typed_in_at.get(target)).add(target.value));
+    // Without a change no edit lies below the text, so `u` may go on from it.
+    if (target.value !== before) typed_in_at.set(target, new Set(typed_in_at.get(target)).add(target.value));
     place_caret(target, edit.start);
     return landing;
   };
@@ -263,7 +265,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
 
   // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back as many steps as it took and takes one step of the page's history instead, so it never leaves older text undone past that step.
   // That step can take an older group's edit with it, so the groups no longer fit the page's history and are dropped.
-  // Answers the group the walk took, the text it could not get back to, 0 for a step that changed no text, or undefined when the page took no step.
+  // Answers the group the walk took, 1 for a text it typed in, the text it could not get back to, 0 for a step that changed no text, or undefined when the page took no step.
   function walk_group(target: TextBox, kind: "undo" | "redo", group: Group, from: Group[]): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
     if (group.walk_) return group.walk_(target, kind, exec, type_in, from);
@@ -283,7 +285,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (target.value === start) return steps ? 0 : undefined;
     // An editor that takes the key at the end of its history (Quill) counts a step there, so the walk back stops at its text, not after all the steps.
     walk_history(target, kind === "undo" ? "redo" : "undo", start, exec, steps, false);
-    if (target.value !== start) return start;
+    if (target.value !== start) {
+      // A page that writes the value during the walk clears its history, so the text the walk was after is typed in. The last step can move the focus or make a password of the field, and no step after it sees that.
+      if (strayed || focused_box() !== target || deps.is_secret_(target) || target.rich_ || !type_in(target, edit_between(target.value, goal)).ok) return start;
+      lose_history();
+      return 1;
+    }
     lose_history();
     return walk_history(target, kind, 1, exec) || undefined;
   }
@@ -291,28 +298,21 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   function walk(target: TextBox, result: VimResult, secret: boolean): Outcome {
     const { kind, count } = result.request!;
     check_history(target, target.value);
-    const is_undo = kind === "undo";
-    const [from, to] = is_undo ? [groups, redo_groups] : [redo_groups, groups];
+    const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
     let walked = false;
     let took: Group | string | undefined;
     strayed = false;
     for (let left = count; left > 0; left--) {
       const was = target.value;
-      if (!from.length && (is_undo ? typed_in_at.get(target)?.has(was) : refused_at.get(target) === was)) break;
+      if (!from.length && (kind === "undo" ? typed_in_at.get(target)?.has(was) : refused_at.get(target) === was)) break;
       const wanted = from.at(-1) ?? 1;
       walking = target;
       took = walk_group(target, kind, wanted, from);
       walking = undefined;
       if (strayed || typeof took === "string") {
         lose_history();
-        // The last step can move the focus too, and no step after it sees that.
+        // A macro's group can stop at a focus that its last step moved.
         strayed ||= focused_box() !== target;
-        // A page that writes the value during the walk clears its history, so the text the walk was after is typed in. A macro's group has done so itself.
-        const goal = (wanted as Exclude<StepGroup, number>)[is_undo ? "before" : "after"];
-        if (!(strayed || secret || target.rich_ || goal === undefined) && type_in(target, edit_between(target.value, goal)).ok) {
-          walked = true;
-          break;
-        }
         return { ok: false, message: strayed ? `The focus left the field during the ${kind}` : `The ${kind} went past the change and could not return` };
       }
       // With no group, a step that changed no text is the key an editor takes at the end of its history (Quill): nothing was walked, and the count ends.
