@@ -61,10 +61,10 @@ export function create_replay_undo<Field extends object>(deps: ReplayUndoDeps<Fi
           }
         }
         if (is_off()) {
-          const has_returned = target.value === start;
-          if (deps.focused_() !== field || (!has_returned && (target.rich_ || deps.is_secret_(field)))) return start!;
-          // Text put into a rich box would lose the formats around it.
-          if (target.rich_) {
+          // Text put into a rich box would lose the formats around it. The page can make a password of the field during the walk.
+          const takes_no_text = target.rich_ || deps.is_secret_(field);
+          if (deps.focused_() !== field || (takes_no_text && target.value !== start)) return start!;
+          if (takes_no_text) {
             from.length = 0;
             return walk_history(target, kind, 1, exec) || undefined;
           }
