@@ -1437,6 +1437,30 @@ test("a password and a rich box get no text typed in", async () => {
   assert.deepEqual(typed_in(turned), []);
 });
 
+test("a field that the page turns into a password during the walk gets no text typed in", async () => {
+  let is_password = false;
+  const s = await appended("12", "34", { on_history: (box) => box.value === "" && ((is_password = true), page_writes(box, "0")) });
+  s.deps.is_secret_ = () => is_password;
+  assert.match((await press(s, "u")).message!, /could not return/);
+  assert.equal(is_password, true);
+  assert.deepEqual(typed_in(s), []);
+  assert.equal(s.box.value, "0");
+});
+
+test("a text the page did not take in leaves no stop, so a later u goes on from the same text", async () => {
+  const s = await appended("12", "34", fills_empty);
+  s.box.page = { ...fills_empty, on_input: (box) => page_writes(box, "0") };
+  assert.equal((await press(s, "u")).ok, false);
+  assert.equal(s.box.value, "0");
+  // The page puts another text there, and the user types the refused one over it.
+  s.box.page = {};
+  page_writes(s.box, "7");
+  s.box.setSelectionRange(0, 1);
+  s.deps.exec!("insertText", "0");
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "7");
+});
+
 test("the text typed in holds no half of an emoji", async () => {
   // Both share their first half, 0xd83d.
   const s = await appended("a\u{1f600}", "b", { on_history: (box) => box.value === "" && page_writes(box, "a\u{1f601}") });
