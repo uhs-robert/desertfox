@@ -56,10 +56,10 @@ test("the recorded keys of any change make that change again", () => {
   // A fixed seed, so a failure repeats.
   let seed = 7;
   const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
-  const text = () => Array.from({ length: random(7) }, () => ["a", "b", " ", "\n", "<", "\u{1f600}"][random(6)]).join("");
+  const text = () => Array.from({ length: random(7) }, () => ["a", "b", " ", "\n", "<", "\u{1f600}", "e\u0301"][random(7)]).join("");
   const place = (value: string) => {
     const at = random(value.length + 1);
-    return /[\udc00-\udfff]/.test(value[at] ?? "") ? at - 1 : at;
+    return /[\udc00-\udfff\u0301]/.test(value[at] ?? "") ? at - 1 : at;
   };
   for (let round = 0; round < 3000; round++) {
     const before = text();
@@ -113,6 +113,22 @@ test("a word key stops past the whole last character of the word", () => {
     assert.equal(pressed(`|${word} x`, "<C-Delete>"), "| x");
     assert.equal(pressed(`|${word} x`, "<CS-ArrowRight> Z"), "Z| x");
   }
+});
+
+test("a change inside a character and its marks replays to the same text", () => {
+  const changes = [
+    ["xe\u0301|", "xe|"],
+    ["xe\u0301|", "x|"],
+    ["x|e\u0301", "x|"],
+    ["xe\u0301\u0323|", "xe\u0301|"],
+    ["cafe\u0301|", "cafe|"],
+    ["cafe\u0301|", "caf\u00e9|"],
+    ["x\u0915\u093f|", "x\u0915|"],
+    ["e|x", "e\u0301|x"],
+    ["ae\u0301|", "ao\u0301|"],
+    ["e\u0301e\u0301|", "e\u0301|"],
+  ];
+  for (const [was, now] of changes) assert.equal(pressed(was!, keys(was!, now!)), now, JSON.stringify([was, now]));
 });
 
 test("deletes take the selection, or the character or the word beside the caret", () => {
@@ -204,6 +220,13 @@ test("typing, a Backspace, a word delete and a caret key are recorded in order, 
   show("|");
   send("keyup");
   assert.deepEqual(recorded, ["a", "b", "<Backspace>", "<C-Backspace>", "<ArrowUp>"]);
+});
+
+test("a Backspace that takes only an accent is kept as what it did, and one that takes a character as the key", () => {
+  const { native, recorded } = record_in("xe\u0301|");
+  native("Backspace", "xe|");
+  native("Backspace", "x|");
+  assert.deepEqual(recorded, ["<Backspace> e", "<Backspace>"]);
 });
 
 test("two keys that overlap, and a key still down at the Escape, are recorded in order", () => {

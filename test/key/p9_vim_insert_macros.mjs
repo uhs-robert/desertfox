@@ -97,13 +97,15 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     }
   });
 
-  await run_case("word keys on an accent or an emoji replay as Firefox ran them", async () => {
+  await run_case("word keys and a Backspace on an accent or an emoji replay as Firefox ran them", async () => {
     await vim_on("vi_marks", TEXTAREA);
     for (const [name, start, keys] of [
       ["accent_right", "xe\u0301 y", ["i", ...with_ctrl("Right"), "Z"]],
       ["emoji_right", "\u{1f600} y", ["i", ...with_ctrl("Right"), "Z"]],
       ["accent_delete", "xe\u0301 y", ["i", ...with_ctrl("Delete")]],
       ["emoji_select", "\u{1f600} y", ["i", "-M", "ctrl", ...shifted("Right"), "-m", "ctrl", "Z"]],
+      // Firefox takes the accent alone here, and a replayed Backspace takes the letter too.
+      ["accent_back", "xe\u0301", ["A", ...key("BackSpace")]],
     ]) {
       await reset(start);
       await press_keys("0");
