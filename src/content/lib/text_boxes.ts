@@ -16,7 +16,8 @@ export function fit_mirror(mirror: HTMLElement, field: HTMLTextAreaElement, styl
   // `clientWidth` is a whole number, and a fraction of a pixel less can wrap a word that just fits. The computed width keeps the fraction, and no scale of the box is in it.
   const outside = style.boxSizing === "border-box" ? 0 : ["padding-left", "padding-right", "border-left-width", "border-right-width"].reduce((sum, name) => sum + Number.parseFloat(style.getPropertyValue(name)), 0);
   const scrollbar = field.offsetWidth - field.clientWidth - Math.round(border_left + Number.parseFloat(style.borderRightWidth));
-  const width = Number.parseFloat(style.width) + outside - border_left - (Number.parseFloat(style.borderRightWidth) || 0) - Math.max(0, scrollbar);
+  // The three whole numbers are rounded apart, so at a fractional display scale they can differ by 1 with no scrollbar.
+  const width = Number.parseFloat(style.width) + outside - border_left - (Number.parseFloat(style.borderRightWidth) || 0) - (scrollbar > 1 ? scrollbar : 0);
   mirror.style.cssText = `position: fixed; visibility: hidden; overflow: hidden; box-sizing: border-box; border: 0; margin: 0; left: ${rect.left + border_left}px; top: ${rect.top + border_top}px; width: ${width}px; height: ${field.clientHeight}px; ${MIRROR_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
   // A textarea draws a row after a last line break, and a block of text only once something stands on it.
   mirror.textContent = field.value.endsWith("\n") ? `${field.value}\u200b` : field.value;

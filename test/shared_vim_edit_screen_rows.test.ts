@@ -159,3 +159,8 @@ test("a counted move after a move by rows takes the column of the line", () => {
 test("from a blank with no box a move by rows keeps the column it hangs after", () => {
   assert.equal(run("abcd| efgh", "j", { hidden: " " }), "abcd efg|h");
 });
+
+test("after a counted move that did not clamp, j keeps the column the caret stands in", () => {
+  // The two blanks are not drawn, so column 4 of the middle line stands in the third column of its row.
+  assert.equal(run("abcd|efg\n  xyzwvu\nabcdefgh", "1jj", { width: 20, hidden: " " }), "abcdefg\n  xyzwvu\nab|cdefgh");
+});

@@ -7,7 +7,7 @@ export const areas = ["keys", "bundles", "vim"];
 const LINES = ["alpha beta gamma delta epsilon", "", "zeta eta"];
 const STYLE = "display:block;font:16px monospace;width:12ch;padding:0;white-space:pre-wrap;overflow-wrap:break-word";
 
-export async function run_cases({ open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, expect, sleep, run_case, run_line, take_shot, in_background }) {
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, expect, sleep, run_case, run_line, take_shot, in_background, on_teardown }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
@@ -140,6 +140,22 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await vim_with("vr_full", "textarea", ["abcdefghijkl mnopqrstuvwx yz"]);
     await walk([[["j"], 13], [["j"], 26]]);
   });
+
+  // A tab zoom changes the pixel ratio as a display scale does, to a near value (1.579 for 1.6). The textarea's whole-number widths then differ by 1 with no scrollbar.
+  for (const [scale, border] of [[1.25, 2], [1.5, 1], [1.6, 1]]) {
+    await run_case(`at scale ${scale} a word that fills a row wraps in the mirror as in the box`, async () => {
+      const zoom = (factor) => in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.tabs.setZoom(tab.id, ${factor}))`);
+      const id = `vr_scale_${scale * 100}`;
+      await vim_with(id, "textarea", ["abcdefghijkl mnopqrstuvwx yz"]);
+      on_teardown(() => zoom(1));
+      await zoom(scale);
+      await poll_until(`a pixel ratio of ${scale}`, async () => Math.abs((await in_active_tab("devicePixelRatio")) - scale) < 0.03);
+      await in_active_tab(`document.getElementById("box").style.border = "${border}px solid"; 0`);
+      console.log("widths", scale, await in_active_tab(`((box) => [box.offsetWidth, box.clientWidth, getComputedStyle(box).borderLeftWidth].join())(document.getElementById("box"))`));
+      await walk([[["j"], 13], [["j"], 26]]);
+      await zoom(1);
+    });
+  }
 
   await run_case("a last line aligned to the right is measured where it is drawn", async () => {
     await vim_with("vr_align", "textarea", ["abcdefghijkl", "ab"]);
