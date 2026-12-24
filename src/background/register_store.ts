@@ -251,7 +251,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
 
   return {
     read: after_migration(read),
-    read_macro: after_migration(read_macro),
+    // In the queue, so a play pressed right after the stop of a recording reads the macro that stop is still writing.
+    read_macro: after_migration((name: string, is_private: boolean) => in_turn(() => read_macro(name, is_private))),
     macro_items: after_migration(macro_items),
     write: after_migration((name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin))),
     yank: after_migration((name: string, text: RegisterText, origin: TextOrigin, writes_clipboard?: boolean) => in_turn(() => yank_now(name, text, origin, writes_clipboard === true))),

@@ -27,7 +27,7 @@ import { create_part_reports, page_mode, shown_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
 import { run_content_steps, run_in_order } from "./run_content.ts";
-import { create_leaf_release, holds_keys_after, run_leaf } from "./run_leaf.ts";
+import { create_leaf_order, create_leaf_release, holds_keys_after, run_leaf } from "./run_leaf.ts";
 import { leaf_for_page } from "./leaf_for_page.ts";
 import { answer_park, focus_page_content, start_content_once } from "./handlers/focus.ts";
 import { read_field_text } from "./lib/field_text.ts";
@@ -104,13 +104,12 @@ const follow_prefix = (prefix: PendingPrefix | undefined, at_once?: boolean) => 
   follow_which_key(bundles, prefix?.typed_.length ? prefix : undefined, at_once, which_key_delay_ms, which_key_skip, bar_on);
 };
 
-// While a macro records, a leaf starts after the one before it has ended and sent its step, so a stop key cannot overtake a step still running. A hint pick waits on the user and sends its step when it begins, so the next leaf, which may be the Escape that ends the pick, never waits for it. A replay can wait on a pick too, and its own hold keeps a later stop key behind it. A record or stop key is not waited for either (`create_leaf_release`).
-let last_leaf: Promise<unknown> = Promise.resolve();
 // The leaf that ran last, hint leaves included. A bundle that holds keys behind its own pick waits for its end through `leaf_end_`.
 let leaf_ran: Promise<unknown> = Promise.resolve();
 
 let escape_to_page = false;
 const leaf_release = create_leaf_release();
+const run_in_leaf_order = create_leaf_order();
 
 const key_flow = create_key_flow({
   on_prefix_: follow_prefix,
@@ -126,8 +125,7 @@ const key_flow = create_key_flow({
     // A register paste joins the open insert session, so it must not end it.
     if (leaf.steps[0]?.invocation.id !== "register.paste") flush_typed_text();
     const run = () => run_leaf(leaf, count, repeat, send_to_background, page_mode.get_mode_, run_content_steps, show_toast);
-    const ran = (leaf_ran = recording ? last_leaf.then(run) : run());
-    if (!leaf.steps.some((step) => /^(hint\.run$|macro\.)/.test(step.invocation.id))) last_leaf = ran;
+    const ran = (leaf_ran = run_in_leaf_order(leaf, !!recording, run));
     if (holds_keys_after(leaf, page_mode.get_mode_() !== "vim" && is_editable_element(document.activeElement))) bundles.api.hold_keys_until_(leaf_release.after_(ran), true);
   },
   leave_insert_: () => {
