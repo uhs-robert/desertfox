@@ -278,20 +278,23 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_label("vm_burst", "VIM [N]");
   });
 
-  // The page has the new keymap before the command replies, and a key held into an insert loses its caret move or delete. The reply is made late from here, so every key falls between the two.
+  // The page has the new keymap before the command replies, and a key held into an insert loses its caret move or delete. The reply is kept shut from here until the keys have arrived, which has to be inside the 1 s after which the command answers anyway.
   await run_case("insert keys typed right after the recording badge keep their caret moves and deletes", async () => {
     await vim_on("vm_late", "word");
-    await in_background(`(() => { const send = browser.tabs.sendMessage; globalThis.send_unpatched = send; browser.tabs.sendMessage = async (tab_id, message, ...rest) => { const answer = await send.call(browser.tabs, tab_id, message, ...rest); if (message.await_install) await new Promise((resolve) => setTimeout(resolve, 500)); return answer; }; return 0; })()`);
+    await in_background(`(() => { const send = browser.tabs.sendMessage; const gate = { send }; gate.shut = new Promise((resolve) => (gate.open = resolve)); globalThis.reply_gate = gate; browser.tabs.sendMessage = async (tab_id, message, ...rest) => { if (message.await_install) gate.asked_at ??= Date.now(); const answer = await send.call(browser.tabs, tab_id, message, ...rest); if (message.await_install) await gate.shut; return answer; }; return 0; })()`);
     try {
       await press_keys("q", "m");
       await wait_label("vm_late", "VIM [N] recording @m");
       await press_keys("A", "x", "-k", "Left", "y", "z", "-k", "BackSpace", "-k", "Escape");
       await wait_value("ta", "wordyx");
+      const waited_ms = await in_background(`Date.now() - globalThis.reply_gate.asked_at`);
+      expect(waited_ms < 1000, `the keys arrived ${waited_ms} ms after the command began its wait, so it may have replied first`);
+      await in_background(`(() => { globalThis.reply_gate.open(); return 0; })()`);
       await wait_label("vm_late", "VIM [N] recording @m");
       await press_keys("q");
       await wait_label("vm_late", "VIM [N]");
     } finally {
-      await in_background(`(() => { browser.tabs.sendMessage = globalThis.send_unpatched; return 0; })()`);
+      await in_background(`(() => { globalThis.reply_gate.open(); browser.tabs.sendMessage = globalThis.reply_gate.send; return 0; })()`);
     }
   });
 }

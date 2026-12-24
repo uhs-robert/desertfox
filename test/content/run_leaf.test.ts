@@ -118,3 +118,18 @@ test("while a macro records, a stop key waits for the step before it, also after
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(started, ["tab.next", "macro.record", "macro.stop"]);
 });
+
+test("a binding that records or stops and runs another command is waited for, so a stop keeps that command in the macro", async () => {
+  for (const [id, recording] of [["macro.record", false], ["macro.stop", true]] as const) {
+    const run_in_order = create_leaf_order();
+    const started: string[] = [];
+    let end_binding = () => {};
+    void run_in_order(leaf_of(step(id, "background"), step("scroll.lines", "content")), recording, () => new Promise<void>((resolve) => (end_binding = resolve)));
+    void run_in_order(leaf_of(step("macro.stop", "background")), true, async () => void started.push("stop"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(started, [], id);
+    end_binding();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(started, ["stop"], id);
+  }
+});
