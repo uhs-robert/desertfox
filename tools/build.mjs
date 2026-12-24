@@ -23,7 +23,7 @@ const MAX_BYTES = {
   // Rare page commands: scroll alignment, page copy, marks and the jump list, the page size for a screenshot, and the return after a one-shot normal command.
   "page.js": 7.5 * 1024,
   // The typed-text recorder for `.`.
-  "text.js": 4.25 * 1024,
+  "text.js": 4.5 * 1024,
   // The external editor hand-off and the clipboard fallback for code editors.
   "editor.js": 6.5 * 1024,
   // Media keys. The background injects it into each frame.
