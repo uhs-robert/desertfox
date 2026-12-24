@@ -309,6 +309,38 @@ test("the undo of a replay types nothing into a rich or a password field, or int
   assert.deepEqual(moved.fields.map(({ box }) => box.value), ["0", "other"]);
 });
 
+test("a field that turns into a password during the undo of a replay gets no text typed in, and u is one page step there", async () => {
+  // The page clears the history with its own write, or an editor merged the replay into the edit before it. Both times the walk comes back to the text it started from.
+  for (const [history, expected] of [["cleared", { value: "cdef", message: "Nothing to undo" }], ["merged", { value: "abcdef", message: undefined }]] as const) {
+    const turned = { on: false };
+    const typed: string[] = [];
+    const wrap = (field: Field): Field => {
+      const inner = history === "merged" ? merging().wrap(field) : field;
+      const watched: Field = {
+        ...inner,
+        exec: (command, text) => {
+          if (turned.on && command === "undo") watched.secret = true;
+          if (turned.on && (command === "insertText" || command === "delete")) typed.push(command);
+          return inner.exec(command, text);
+        },
+      };
+      return watched;
+    };
+    const { box, fields, replay, key } = setup(["abcdef"], { wrap });
+    key("x");
+    await replay("x");
+    if (history === "cleared") {
+      box.value = "";
+      box.value = "cdef";
+    }
+    turned.on = true;
+    assert.equal(key("u").message, expected.message, history);
+    assert.equal(fields[0]!.secret, true);
+    assert.deepEqual(typed, [], history);
+    assert.equal(box.value, expected.value, history);
+  }
+});
+
 test("a page that formats the earlier text of a replay again keeps its own form", async () => {
   const { box, replay, key } = setup(["1234"], {
     on_input: (target) => {
