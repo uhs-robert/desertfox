@@ -13,6 +13,7 @@
 //   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
 //   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
 //   pm:       (stand-in) the empty line is `<p><br class="ProseMirror-trailingBreak"></p>`, and on each `selectionchange` the stand-in reads the DOM selection and writes it back the way ProseMirror does: both ends as text positions (a text node and an offset), with the focus end last.
+//   keycode:  (stand-in) the history reads the key by its legacy key code and takes redo from Ctrl+Shift+Z alone, as Quill 1 does.
 //   shadow:   (bare host) the host is built inside an open shadow root of `#shadow_host`, so `document.activeElement` is that element while the focus sits in the box.
 //   scroll:   the host is short and scrolls, over twelve rows.
 //   nl:       (bare host) the rows are one paragraph's text joined by line feeds, in a host with `white-space: break-spaces`, the value ProseMirror's own style sheet gives its host. Such a host shows each line feed as a line break.
@@ -31,6 +32,7 @@ export function rich_page(id) {
     const box = (SHADOW ? document.getElementById("shadow_host").shadowRoot : document).getElementById("box");
     const SPLIT = ${words.includes("split")};
     const PM = ${words.includes("pm")};
+    const KEYCODE = ${words.includes("keycode")};
     const NL = ${words.includes("nl")};
     document.body.dataset.undoKeys = "0";
     document.body.dataset.nativeUndo = "0";
@@ -116,10 +118,11 @@ const STAND_IN = `
     publish();
   });
   box.addEventListener("keydown", (event) => {
-    if (!event.ctrlKey || (event.key !== "z" && event.key !== "y")) return;
+    const is_z = KEYCODE ? (event.which || event.keyCode) === 90 : event.key === "z";
+    if (!event.ctrlKey || (!is_z && (KEYCODE || event.key !== "y"))) return;
     count("undoKeys");
     // A framework takes the key only when it has a step to walk, as ProseMirror's undo command does.
-    const [from, to] = event.key === "z" ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
+    const [from, to] = is_z && !(KEYCODE && event.shiftKey) ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
     if (from.length === 0) return;
     event.preventDefault();
     restore(from, to);

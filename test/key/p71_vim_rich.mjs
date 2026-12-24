@@ -624,6 +624,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(counts[0] === "2" && counts[1] === "0", `the page saw ${counts[0]} undo keys and ${counts[1]} native undos`);
   });
 
+  await run_case("model: u and Ctrl+R reach a history that reads the legacy key code", async () => {
+    await enter("rich_model_keycode");
+    await press_keys("0", "x");
+    await wait_lines(["ne two", "three four", "five"]);
+    await press_keys("u");
+    await wait_lines(START);
+    await press_keys(...CTRL("r"));
+    await wait_lines(["ne two", "three four", "five"]);
+    expect((await in_active_tab(`document.body.dataset.nativeUndo`)) === "0", "the browser's undo ran");
+  });
+
   // The split stand-in merges an edit into the entry of the typing before it in the same paragraph, as ProseMirror merges an adjacent edit within 500 ms. No entry then ends at the text before the `x`, so the walk goes back to where it began and takes one entry, and the older row 3 text stays.
   await run_case("model: an x merged into the typing before it leaves older text when u walks back", async () => {
     const page_id = "rich_model_split_merged";
