@@ -80,7 +80,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   await run_case("a password field keeps the characters of f, r and R out of the macro, and a text box records them", async () => {
     const enter = { id: "vim.enter", args: {} };
     const leave = { id: "mode.escape", args: {} };
-    for (const [field, reg, expected] of [["pw", "c", [enter, vim_keys("x"), leave]], ["ta", "d", [enter, vim_keys("f Z r Q x R W <Escape>"), leave]]]) {
+    for (const [field, reg, expected] of [["pw", "c", [enter, vim_keys("<Secret> <Secret> x <Secret>"), leave]], ["ta", "d", [enter, vim_keys("f Z r Q x R W <Escape>"), leave]]]) {
       const page = `vm_secret_${field}`;
       await page_with_fields(page);
       await in_active_tab(`document.getElementById("${field}").value = "abZdef"; 0`);
@@ -103,6 +103,14 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       await wait_label(page, "NORMAL");
       await wait_steps(reg, expected);
     }
+    // The macro of the password field stops at its first left-out key, and the x after it never runs.
+    await vim_on("vm_secret_play", "abZdef", "pw");
+    // Without the recorded `vim.enter`, which refuses in a field that is in vim mode already.
+    await store_macro("s", (await register("c")).slice(1));
+    await press_keys("@", "s");
+    await poll_until("the refusal", async () => (await toast_text()).includes("a character from a secret field was not recorded"));
+    await sleep(300);
+    expect((await value_of("pw")) === "abZdef", `the replay changed the field: ${await value_of("pw")}`);
   });
 
   await run_case("q is an argument after f and r and text in insert mode, also while a macro records", async () => {
@@ -146,7 +154,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_label("vm_visual", "VIM [N]");
   });
 
-  await run_case("a macro whose left-out command enters insert mode keeps the modes in step", async () => {
+  await run_case("a macro stops where a command was left out of a secret field", async () => {
     // A secret field that is no password box: Firefox opens a popup of its own while the user types in one, and that takes the first Escape.
     await vim_on("vm_left_out", "abcabc", "code");
     await press_keys("q", "p");
@@ -157,11 +165,12 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_label("vm_left_out", "VIM [N] recording @p");
     await press_keys("x", "q");
     await wait_label("vm_left_out", "VIM [N]");
-    await wait_steps("p", [vim_keys("i"), { id: "mode.escape", args: {} }, vim_keys("x")]);
+    await wait_steps("p", [vim_keys("<Secret>"), { id: "mode.escape", args: {} }, vim_keys("x")]);
     await reset("code", "abcabc");
     await press_keys("@", "p");
-    await wait_value("code", "bcabc");
-    await wait_label("vm_left_out", "VIM [N]");
+    await poll_until("the refusal", async () => (await toast_text()).includes("a character from a secret field was not recorded"));
+    await sleep(300);
+    expect((await value_of("code")) === "abcabc" && label_of("vm_left_out") === "VIM [N]", `value ${await value_of("code")}, label ${label_of("vm_left_out")}`);
   });
 
   await run_case("a motion that fails ends every pass and the macro around it, with no toast then or in live typing", async () => {

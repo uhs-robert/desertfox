@@ -97,6 +97,26 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     }
   });
 
+  await run_case("word keys on an accent or an emoji replay as Firefox ran them", async () => {
+    await vim_on("vi_marks", TEXTAREA);
+    for (const [name, start, keys] of [
+      ["accent_right", "xe\u0301 y", ["i", ...with_ctrl("Right"), "Z"]],
+      ["emoji_right", "\u{1f600} y", ["i", ...with_ctrl("Right"), "Z"]],
+      ["accent_delete", "xe\u0301 y", ["i", ...with_ctrl("Delete")]],
+      ["emoji_select", "\u{1f600} y", ["i", "-M", "ctrl", ...shifted("Right"), "-m", "ctrl", "Z"]],
+    ]) {
+      await reset(start);
+      await press_keys("0");
+      await record("vi_marks", "a", ...keys);
+      const [text, place] = [await text_of(), await caret()];
+      await reset(start);
+      await press_keys("0", "@", "a");
+      await wait_text(text).catch(async (error) => { throw new Error(`${name}: ${error.message}, steps ${JSON.stringify(await register("a"))}`); });
+      await wait_label("vi_marks", "VIM [N]");
+      expect((await caret()) === place, `${name}: the caret is at ${await caret()}, not ${place}`);
+    }
+  });
+
   await run_case("the steps hold the keys as pressed, once, and no text.insert, also when they come with no pause", async () => {
     await vim_on("vi_steps", TEXTAREA, "one two");
     await press_keys("q", "a");

@@ -106,6 +106,15 @@ test("caret keys move as in the browser", () => {
   assert.equal(pressed("ab|cd", "<C-a> x"), "x|");
 });
 
+test("a word key stops past the whole last character of the word", () => {
+  // An emoji is a word of its own, and an accented letter is part of the word before it.
+  for (const word of ["\u{1f600}", "ae\u0301", "e\u0301"]) {
+    assert.equal(pressed(`|${word} x`, "<C-ArrowRight> Z"), `${word}Z| x`);
+    assert.equal(pressed(`|${word} x`, "<C-Delete>"), "| x");
+    assert.equal(pressed(`|${word} x`, "<CS-ArrowRight> Z"), "Z| x");
+  }
+});
+
 test("deletes take the selection, or the character or the word beside the caret", () => {
   assert.equal(pressed("one two|", "<C-Backspace>"), "one |");
   assert.equal(pressed("|one two", "<C-Delete>"), "| two");

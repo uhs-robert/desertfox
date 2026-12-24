@@ -15,6 +15,9 @@ import type { create_session, SessionDeps } from "./session.ts";
 
 const VIM_KEYS_COMMAND = "vim.keys";
 
+// Stands where a command was left out because its character came from a secret field. A replay stops there, since the keys after it would act on other text.
+const SECRET_GAP = "<Secret>";
+
 // A recording holds a limited number of steps, and this limits each step.
 export const MAX_VIM_KEYS_CHARS = 2000;
 
@@ -57,8 +60,10 @@ export function create_vim_macro(deps: VimMacroDeps) {
       if (mode === "normal") by_mouse = false;
       if (result.status) return;
       // `f`, `t`, `r` and Replace mode take a typed character. In a secret field such a command is left out whole.
-      const takes_text = /replace/.test(mode + result.state.mode) || /^[ftr]$/i.test(parse.wait!);
-      if (!by_mouse && !(secret && takes_text)) report(...parse.typed, key);
+      const left_out = secret && (/replace/.test(mode + result.state.mode) || /^[ftr]$/i.test(parse.wait!));
+      if (!by_mouse && !left_out) report(...parse.typed, key);
+      // Only a character leaves a gap, not an Escape that drops the command. A Replace run has one, at the key that starts it, so the gaps do not count what was typed.
+      else if (!by_mouse && mode !== "replace" && /^(.|<Space>|<Enter>)$/u.test(key)) report(SECRET_GAP);
       // The mode it ended in is kept, or the steps after it would run in another one.
       else if (result.insert) report("i");
       else if (!by_mouse && /^v/.test(mode) && result.state.mode === "normal") report("<Escape>");
@@ -95,7 +100,10 @@ export function create_vim_macro(deps: VimMacroDeps) {
             // Awaited, because a framework reads the page's edit in a microtask, which has to come before the next key.
             outcome = await (deps.press_insert_key_(key) ? outcome : { ok: false, message: `Macro stopped at ${key}` });
           } else if (in_insert || !field || deps.vim_field_() !== field) outcome = { ok: false, message: "Macro needs vim mode in a field" };
-          else {
+          else if (key === SECRET_GAP) {
+            if (session.peek_().mode.startsWith("visual")) await session.feed_key_("<Escape>", undefined, false);
+            outcome = { ok: false, message: "Macro stopped: a character from a secret field was not recorded" };
+          } else {
             // The store holds the registers, so the one this key reads is fetched first: the name after `"`, or the register of a put or of a repeated put.
             const { parse, last_change } = session.peek_();
             const change = key === "." ? last_change : undefined;
