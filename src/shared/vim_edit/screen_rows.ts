@@ -107,5 +107,7 @@ export function screen_row_reach(key: RowKey, c: MotionContext, box_of: BoxOf): 
   const at_line_end = after_char(text, target) >= row_end(text, target);
   // `want_col` counts from the start of the line, as `j` over lines reads it.
   const col = to_end && at_line_end ? Infinity : row.first - row_start(text, row.first) + row_col;
-  return { target, kind: to_end || plain_row_end ? "inclusive" : "exclusive", want_col: col, x, row_col, ...(to_end && { to_end }) };
+  // Too few rows for the count cancel an operator, and the caret still moves, as in Vim.
+  const refused = !!c.operator && moved < steps;
+  return { target, kind: to_end || plain_row_end ? "inclusive" : "exclusive", want_col: col, x, row_col, refused, ...(to_end && { to_end }) };
 }

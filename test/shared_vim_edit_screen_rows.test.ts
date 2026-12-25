@@ -110,6 +110,25 @@ test("after $ an operator with gj or gk takes the last character of the row it r
   assert.equal(run("|ab\ncd\nefgh\nij", "$d2gj"), "|a\nij");
 });
 
+test("a count with too few rows cancels an operator, moves the caret and leaves the register", () => {
+  for (const [start, keys, moved] of [
+    ["a|bcdefghij", "d9gj", "abcdefghi|j"],
+    ["a|bcdefghij", "9ygj", "abcdefghi|j"],
+    ["a|bcdefghij", "d9g$", "abcdefghi|j"],
+    ["abcde|fghij", "d9gk", "a|bcdefghij"],
+    ["abcdefgh|ij", "d2g$", "abcdefghi|j"],
+    ["abcdefgh|ij", "dgj", "abcdefgh|ij"],
+  ] as const) {
+    const f = press(wrapped(start), keys);
+    assert.equal(shown(f), moved, keys);
+    assert.equal(f.results.at(-1)!.refused, true, keys);
+    assert.equal(f.state.registers['"'], undefined, keys);
+  }
+  // The canceled `c` starts no insert, so the next key is a command.
+  assert.equal(run("a|bcdefghij", "c9gjx"), "abcdefgh|i");
+  assert.equal(run("a|bcdefghij", "d2gj"), "a|j");
+});
+
 test("v moves by rows, V and Ctrl-V keep lines of the text", () => {
   const chars = press(wrapped("a|bcdefgh\nijkl"), "vj");
   assert.deepEqual([chars.anchor, chars.caret], [1, 5]);
