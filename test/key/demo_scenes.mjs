@@ -3,6 +3,7 @@
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ALT, CTRL } from "./harness.mjs";
 import { evaluate_in_chrome } from "./rdp.mjs";
 import { OUTPUT } from "./session.mjs";
 
@@ -22,10 +23,13 @@ const DARK_MODE_PREF = "layout.css.prefers-color-scheme.content-override";
 // A lesson can be taller than the window, so a target outside the view is scrolled in before its hint keys.
 const PRACTICE_VIEW = `(browser.extension.getViews({ type: "tab" }).find((each) => each.location.pathname === "/home.html" && each.location.hash.includes("practice")) ?? null)`;
 
-const KEY_NAMES = { Escape: "Esc", Return: "Enter", Tab: "Tab", space: "Space" };
+const KEY_NAMES = { Escape: "Esc", Return: "Enter", Tab: "Tab", space: "Space", minus: "-" };
+// Without a name here a chord would read as the letters of its raw arguments.
+const CHORD_LABELS = new Map([[WHICH_KEY.join(" "), "Alt+?"], [ALT("n").join(" "), "Alt+N"], [CTRL("v").join(" "), "Ctrl+V"]]);
 // The overlay text of one wtype-style argument list: "-k Name" is a named key, any other argument is typed text.
 function overlay_labels(wtype_args) {
-  if (wtype_args.join(" ") === WHICH_KEY.join(" ")) return ["Alt+?"];
+  const chord = CHORD_LABELS.get(wtype_args.join(" "));
+  if (chord) return [chord];
   const labels = [];
   for (let index = 0; index < wtype_args.length; index++) {
     if (wtype_args[index] === "-k") labels.push(KEY_NAMES[wtype_args[++index]] ?? wtype_args[index]);
@@ -34,7 +38,7 @@ function overlay_labels(wtype_args) {
   return labels;
 }
 
-export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, press_keys, poll_until, in_background, in_active_tab, wait_cmdline, type_in_line, config_copy, load_config_dir, open_page, wait_view_takes_keys, extension_view, rdp, extension_id, expect }) {
+export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, press_keys, poll_until, in_background, in_active_tab, wait_cmdline, type_in_line, config_copy, load_config_dir, open_page, wait_takes_keys, wait_view_takes_keys, events, extension_view, rdp, extension_id, expect }) {
   const wait_for_exit = (child) => new Promise((resolve) => child.once("exit", resolve));
   const run_client = async (argv) => { const child = spawn_client(argv, "demo.log"); await wait_for_exit(child); };
 
@@ -312,6 +316,80 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await press_keys("-k", "Return");
   await wait_ui_style("reticle");
 
+  // The Vim editing film plays on the key test's bare contenteditable page. It is styled as a chat message from here, so the page files that the key tests share stay as they are.
+  async function record_vim_film() {
+    console.log("vim scene: edit a chat message");
+    const page_id = "rich_plain_demo";
+    const mode_label = () => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+    const wait_mode_label = (label) => poll_until(`${label} on the chat message`, async () => mode_label() === label);
+    await open_page("rich", page_id, { new_tab: false });
+    await wait_mode_label("INSERT");
+    await wait_takes_keys(page_id);
+    // "demo" is bold to show that the box is rich text and keeps its format.
+    await in_active_tab(`(() => {
+      document.title = "Team chat";
+      const style = document.createElement("style");
+      style.textContent = "h1 { display: none; } body { margin: 0; padding: 150px 90px; background: #1e1e2e; color: #e6e6f0; font: 38px sans-serif; } #box { width: 820px !important; border: 0 !important; border-radius: 18px; padding: 28px 40px; background: #313244; line-height: 1.5; caret-color: #f5e0dc; outline: none; } #box p { margin: 6px 0; }";
+      document.head.append(style);
+      const box = document.getElementById("box");
+      box.innerHTML = "<p>Hi team, the <b>demo</b> is on Monday.</p><p>bring slides</p><p>bring snacks</p><p>bring questions</p>";
+      box.focus();
+      getSelection().collapse(box.firstElementChild.firstChild, 0);
+    })()`);
+    await sleep(800);
+    // The toast of the style restore follows onto this page. LAYERS.toast in src/shared/layers.ts.
+    await poll_until("the toast to clear", async () => await in_active_tab(`![...document.documentElement.children].some((child) => child.style.zIndex === "2147483645")`), { timeout_ms: 30000 });
+    key_presses = [];
+    const film_path = join(stage_dir, "vim.mkv");
+    const film = start_film(film_path);
+    const row_pause = () => sleep(700);
+    const normal_again = async () => {
+      await press("-k", "Escape");
+      await wait_mode_label("VIM [N]");
+    };
+    const type_into_insert = async (keys) => {
+      await type(keys);
+      await wait_mode_label("VIM [I]");
+    };
+    await sleep(1000);
+    await press(...ALT("n"));
+    await wait_mode_label("VIM [N]");
+    await row_pause();
+    await type("$b");
+    await type_into_insert("ciw");
+    await type("Friday");
+    await normal_again();
+    await row_pause();
+    await type("j0");
+    await type_into_insert("cw");
+    await type("pack");
+    await normal_again();
+    await row_pause();
+    for (let line = 0; line < 2; line++) {
+      await type("j0.");
+      await row_pause();
+    }
+    await press("0");
+    await press(...CTRL("v"));
+    await sleep(400);
+    await type("kk", 300);
+    await sleep(400);
+    await type_into_insert("I");
+    // The keyboard reads a lone "-" argument as stdin, and the overlay would show a typed space as nothing.
+    await press("-k", "minus");
+    await sleep(120);
+    await press("-k", "space");
+    await sleep(300);
+    await normal_again();
+    const wanted = JSON.stringify(["Hi team, the demo is on Friday.", "- pack slides", "- pack snacks", "- pack questions"]);
+    await poll_until(`the edited message ${wanted}`, async () => (await in_active_tab(`document.body.dataset.doc`)) === wanted);
+    const marks = await in_active_tab(`document.body.dataset.marks`);
+    expect(marks === JSON.stringify([["demo"], 0]), `the bold word did not survive the edits: ${marks}`);
+    await sleep(2000);
+    return { name: "vim", film_seconds: await stop_film(film, film_path), key_presses };
+  }
+  const vim_film = await record_vim_film();
+
   // The item mode films play on live sites, so each has its own recorder. A page that shows a consent wall, a captcha or no tiles fails the piece instead of filming it.
   const item_films = [];
   async function item_scene(name, url, { walk, tiles_up }) {
@@ -365,7 +443,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
       await press("-k", "Escape");
     },
   });
-  writeFileSync(join(stage_dir, "film.json"), JSON.stringify({ film_seconds, key_presses: main_presses, board_scene, item_films }));
+  writeFileSync(join(stage_dir, "film.json"), JSON.stringify({ film_seconds, key_presses: main_presses, board_scene, item_films, vim_film }));
   // The Commands tab stays open from the start, and the first tab is the one the harness keeps.
   await in_background(`browser.tabs.query({ currentWindow: true }).then((tabs) => browser.tabs.remove(tabs.filter((tab) => tab.url.endsWith("#/commands")).map((tab) => tab.id)))`);
   // The harness cleans up through a key probe that only its own pages answer, and it keeps only the tab the piece started on.
