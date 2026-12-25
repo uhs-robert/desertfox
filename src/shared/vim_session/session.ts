@@ -71,7 +71,7 @@ const SURE_MARGIN = 9;
 // `sure` is the steps of the walk after the first that surely belong to the group, so a walk reads no text for them.
 // `idle` marks the put of a payload, where a step in the middle can leave the text as it is, so the walk goes on over such a step. One that put the same text back, such as a link over its plain word, is a count of one step.
 type TextGroup = { before: string; after: string; cap: number; sure?: number; idle?: boolean; walk_?: undefined; run?: undefined };
-// A Replace run. `run` is the steps its keys took, as far as the box can tell, and the exact number once an undo has walked it. The run can pass its own first text again (Backspace), so the text alone does not say where it began: `starts` counts the keys pressed at that text. `native` says that the steps are of the browser's own history. The stored sidebar session checks `cap` on every group.
+// A Replace run. `run` is the steps its keys took, as far as the box can tell, and the exact number once an undo has walked it. The run can pass its own first text again (Backspace), so the text alone does not say where it began: `starts` counts the keys pressed at that text. `native` says that the box counts the steps of its edits, as a contenteditable box with the browser's own history does. A textarea or an input counts none, and neither does an editor with its own history. The stored sidebar session checks `cap` on every group.
 type ReplaceRun = Omit<TextGroup, "run" | "idle"> & { run: number; starts: number; native: boolean; idle?: undefined };
 type StepGroup = number | TextGroup | ReplaceRun;
 // The group of a macro replay walks by itself, with the answer of `walk_group`. A password has no `before` and `after`. `from` is the list it is the last of. Only a page has one, so no stored session holds it.
@@ -269,9 +269,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     return { ok: false, message: landing.message };
   }
 
-  // The undo or redo of a Replace run: true when it came to `goal`, undefined when the page took no step. An editor can make one step of several keys (two Enters in a contenteditable box, a whole run in ProseMirror), so the count can lead past the run, and the walk then goes back to the last place that showed the text.
+  // The undo or redo of a Replace run: true when it came to `goal`, 0 for a first step that changed no text, or undefined when the page took no step. An editor can make one step of several keys (two Enters in a contenteditable box, a whole run in ProseMirror), so the count can lead past the run, and the walk then goes back to the last place that showed the text.
   // Without the goal it is back at the text it began with, unless the page left no way there.
-  function walk_run(target: TextBox, kind: "undo" | "redo", run: ReplaceRun, goal: string): boolean | undefined {
+  function walk_run(target: TextBox, kind: "undo" | "redo", run: ReplaceRun, goal: string): boolean | 0 | undefined {
     let now = target.value;
     let steps = 0;
     let steps_to_goal = 0;
@@ -279,8 +279,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     while (steps < run.run && walk_history(target, kind, 1, exec)) {
       const was = now;
       now = target.value;
-      // The browser's own history answers false at its end, and a step in its middle can change no text (a blank typed again). An editor's own history shows its end by a key that changes nothing.
-      if (!run.native && now === was) break;
+      // In a contenteditable box a step in the middle of a run can change no text (a blank typed again). Anywhere else such a step is no part of the run: it is another entry, such as a bold, or an editor's key at the end of its history.
+      if (!run.native && now === was) {
+        if (!steps) return 0;
+        break;
+      }
       steps++;
       if (now !== goal) continue;
       steps_to_goal = steps;
@@ -332,17 +335,21 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     return is_back ? walk_history(target, kind, 1, exec) || undefined : 1;
   }
 
-  // The page wrote the wanted text in its own form, such as `1,234` for `1234`. A field with no letter or digit in it shows no form of a text.
+  // The page wrote the wanted text in its own form, such as `1,234` for `1234`: every character of it in order, with nothing but blanks, punctuation and symbols between them. A blank text has no form.
   function shows_own_form(target: TextBox, group: Group | 1, kind: "undo" | "redo"): boolean {
-    const letters_of = (text = ""): string => text.replace(/[\s\p{P}\p{S}]/gu, "");
-    const shown = letters_of(target.value);
-    return shown !== "" && typeof group === "object" && shown === letters_of(kind === "undo" ? group.before : group.after);
+    const wanted = [...((typeof group === "object" && (kind === "undo" ? group.before : group.after)) || "")];
+    let held = 0;
+    return [...target.value].every((char) => (char === wanted[held] ? ++held : /[\s\p{P}\p{S}]/u.test(char))) && held === wanted.length && wanted.some((char) => char.trim());
   }
 
   // Only the part that differs is typed, so the formats around it stay. It goes in through `type_in`, so the next `u` stops at this text and does not take it out again.
+  // An image or a chip cannot be typed. Its placeholder stays in the edit for each one the page still shows there, so the box edits around it, and the ones past that number are left out.
   function put_back(target: TextBox, text: string): void {
     const edit = edit_between(target.value, text);
-    type_in(target, { ...edit, insert: writable(target)(edit.insert) });
+    let items_shown = target.value.slice(edit.start, edit.end).split("\ufffc").length - 1;
+    type_in(target, { ...edit, insert: edit.insert.replace(/\ufffc/g, (item) => (items_shown-- > 0 ? item : writable(target)(item))) });
+    // ProseMirror takes a redo with nothing to redo for an undo, which would take the text out again.
+    if (target.value === text) bar_redo(target);
   }
 
   function walk(target: TextBox, result: VimResult, secret: boolean): Outcome {
@@ -434,7 +441,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // A password's count has none of these parts, and its next key starts another group.
     const { before: first = before, run = 0, starts = 0, native = true } = ((run_open && groups.pop()) || {}) as Partial<ReplaceRun>;
     const steps = run + Math.max(1, cuts);
-    groups.push(first === undefined || before === undefined ? steps : { before: first, after, cap: steps, run: steps, starts: starts + Number(before === first), native: native && cuts > 0 });
+    groups = [...groups.slice(-19), first === undefined || before === undefined ? steps : { before: first, after, cap: steps, run: steps, starts: starts + Number(before === first), native: native && cuts > 0 }];
     run_open = true;
   }
 

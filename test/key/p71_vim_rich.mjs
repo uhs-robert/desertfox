@@ -714,6 +714,31 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     }
   });
 
+  // The page answers the undo with rows of its own above and below the chip, so the text that goes back differs on both sides of it.
+  await run_case("plain: a text put back around a chip that the page still shows keeps the chip, after an x and after a Replace run, and also where the page dropped another chip", async () => {
+    const chip = '<span contenteditable="false" data-chip>X</span>';
+    for (const [name, first_row, keys, rows_after] of [
+      ["x", "one", ["x"], ["ne", "three Xfour", "five"]],
+      ["run", "one", ["R", "a", "b"], ["abe", "three Xfour", "five"]],
+      // Two chips stood in the text and the page shows one, which takes the first place.
+      ["dropped", `one${chip}`, ["x"], ["neX", "three four", "five"]],
+    ]) {
+      const page_id = `rich_plain_marks_put_back_${name}`;
+      await enter(page_id);
+      const rows = (first, last) => `<p>${first}</p><p>three ${chip}four</p><p>${last}</p>`;
+      await in_active_tab(`{ const box = document.getElementById("box"); box.innerHTML = ${JSON.stringify(rows(first_row, "five"))}; getSelection().collapse(box.firstChild.firstChild, 0); box.addEventListener("input", (event) => { if (event.inputType === "historyUndo") box.innerHTML = ${JSON.stringify(rows("page", "rows"))}; }); } 0`);
+      for (const key of keys) await press_keys(key);
+      await wait_lines(name === "dropped" ? ["neX", "three Xfour", "five"] : rows_after);
+      if (name === "run") await escape();
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      await wait_lines(rows_after);
+      await sleep(200);
+      const [, chips] = JSON.parse(await in_active_tab(`document.body.dataset.marks`));
+      expect(chips === 1 && (await lines_of()) === JSON.stringify(rows_after), `${name}: ${chips} chips, rows ${await lines_of()}`);
+    }
+  });
+
   await run_case("model: u with nothing to undo runs no browser undo, which would rewrite the page's history", async () => {
     await enter("rich_model_empty_history");
     await press_keys("u");
