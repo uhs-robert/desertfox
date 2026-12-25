@@ -661,6 +661,59 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await wait_lines(["ne two?", "three four", "five!"]);
   });
 
+  // Two Enters in a row are one step of the browser's undo. The stand-in keeps a run in one step, and takes the redo key with Shift for an undo where nothing is left to redo, as ProseMirror does.
+  for (const [page_id, name, keys, run_lines] of [
+    ["rich_plain_run_enters", "plain: u of a Replace run with two Enters", ["a", "-k", "Return", "-k", "Return", "b"], ["ne two", "a", "", "bree four", "five"]],
+    ["rich_model_split_run", "model: u of a Replace run that the editor keeps in one step", ["a", "b", "c"], ["ne two", "abcee four", "five"]],
+  ])
+    await run_case(`${name} stops at the text from before the run, Ctrl+R brings it back, and a count takes the x before it too`, async () => {
+      await enter(page_id);
+      const before_run = ["ne two", "three four", "five"];
+      await press_keys("0", "x");
+      await wait_lines(before_run);
+      await press_keys("j", "0", "R");
+      await wait_label(page_id, "VIM [R]");
+      for (let at = 0; at < keys.length; at++) await press_keys(...(keys[at] === "-k" ? [keys[at], keys[++at]] : [keys[at]]));
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(run_lines);
+      for (const _ of [1, 2]) {
+        await press_keys("u");
+        await wait_lines(before_run);
+        await sleep(150);
+        expect((await lines_of()) === JSON.stringify(before_run), `u left ${await lines_of()}`);
+        await press_keys(...CTRL("r"));
+        await wait_lines(run_lines);
+        await sleep(150);
+        expect((await lines_of()) === JSON.stringify(run_lines), `Ctrl+R left ${await lines_of()}`);
+      }
+      await press_keys("2", "u");
+      await wait_lines(START);
+      await press_keys("2", ...CTRL("r"));
+      await wait_lines(run_lines);
+    });
+
+  await run_case("plain: u in a box that fills itself when empty puts the typed text back, after an insert and after a Replace run, and the next u leaves it", async () => {
+    const toast_text = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
+    for (const key of ["i", "R"]) {
+      const page_id = `rich_plain_refill_${key}`;
+      await enter(page_id);
+      await in_active_tab(`{ const box = document.getElementById("box"); box.innerHTML = "<p><br></p>"; getSelection().collapse(box.firstChild, 0); box.addEventListener("input", () => { if (!box.textContent.trim()) box.innerHTML = "<p>0</p>"; }); } 0`);
+      await press_keys(key);
+      await wait_label(page_id, key === "i" ? "VIM [I]" : "VIM [R]");
+      await press_keys("O", "r", "d", "e", "r");
+      await wait_lines(["Order"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      await poll_until("the toast of the undo", async () => (await toast_text()).endsWith("could not return"));
+      await wait_lines(["Order"]);
+      await press_keys("u");
+      await poll_until("the toast of the next undo", async () => (await toast_text()).includes("Nothing to undo"));
+      expect((await lines_of()) === JSON.stringify(["Order"]), `the text went: ${await lines_of()}`);
+    }
+  });
+
   await run_case("model: u with nothing to undo runs no browser undo, which would rewrite the page's history", async () => {
     await enter("rich_model_empty_history");
     await press_keys("u");
