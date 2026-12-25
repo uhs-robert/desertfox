@@ -124,6 +124,9 @@ test("a count with too few rows cancels an operator, moves the caret and leaves 
     assert.equal(f.results.at(-1)!.refused, true, keys);
     assert.equal(f.state.registers['"'], undefined, keys);
   }
+  // The next row motion still aims for the column that the canceled one aimed for, past the short row that clamped the caret.
+  assert.equal(run("abc|defghi\nab", "d9gjgk", { width: 5 }), "abcdefgh|i\nab");
+  assert.equal(run("ab\ncd\n|efghij", "$d3g$gk", { width: 5 }), "ab\ncd\nefgh|ij");
   // The canceled `c` starts no insert, so the next key is a command.
   assert.equal(run("a|bcdefghij", "c9gjx"), "abcdefgh|i");
   assert.equal(run("a|bcdefghij", "d2gj"), "a|j");
