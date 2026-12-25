@@ -93,6 +93,12 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
       await walk([[["2", "j"], 32], [["2", "k"], 0], [["2", "g", "j"], 23]]);
     });
 
+    await run_case(`${kind}: an operator with more rows than there are only moves the caret`, async () => {
+      await vim_with(`${id}_past_end`, kind);
+      await walk([[["d", "9", "g", "j"], 32]]);
+      expect((await text_of()) === LINES.join("\n"), `the text is ${await text_of()}`);
+    });
+
     await run_case(`${kind}: v moves by rows, V by lines, dj takes lines and dgj takes text up to the row below`, async () => {
       await vim_with(`${id}_ops`, kind);
       await press_keys("v", "j");
