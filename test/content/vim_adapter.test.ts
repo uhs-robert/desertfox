@@ -1490,6 +1490,49 @@ test("a rich box that shows the wanted text, or the page's form of it, after a f
   }
 });
 
+test("a page that dropped a character of the wanted text shows no form of it, so the text from before the key goes back", async () => {
+  for (const [wanted, shown] of [["-1.5", "15"], ["a, b\n\n- c", "abc"], ["ok \u{1f600}\u{1f601}", "ok"], ["12", "1 2 and more"], ["\n", "\n0"]] as const) {
+    const s = await appended(wanted, "xyz", { on_history: (box) => box.value === "" && page_writes(box, shown) });
+    Object.assign(s.box, { rich_: true });
+    assert.match((await press(s, "u")).message!, /could not return$/);
+    assert.equal(s.box.value, `${wanted}xyz`);
+  }
+});
+
+test("Ctrl+R after a put-back leaves the text in an editor that takes a redo with nothing to redo for an undo", async () => {
+  for (const keys of [["i"], ["R", "O", "r"]]) {
+    const s = setup("", 0, { page: refills });
+    Object.assign(s.box, { rich_: true });
+    const exec = s.deps.exec!;
+    const session = create_session({ ...s.deps, exec: (command, text) => exec(command === "redo" && !s.box.redo_stack.length ? "undo" : command, text) });
+    session.start();
+    await session.run([keys[0]!], undefined, undefined);
+    if (keys.length === 1) (typed_step(s, "Or"), session.start(true));
+    else for (const key of [...keys.slice(1), "<Escape>"]) session.on_token(key);
+    await session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "Or");
+    assert.equal(((await session.run(["<C-r>"], undefined, undefined)) as { message?: string }).message, "Nothing to redo");
+    assert.equal(s.box.value, "Or");
+  }
+});
+
+test("a bold made after a Replace run takes one u, which answers ok, and the next u takes the run", async () => {
+  const s = setup("hello", 0);
+  await type(s, "R", "a", "b", "<Escape>");
+  // The page's own entry that changes only the markup.
+  s.box.undo_stack.push(s.box.snapshot());
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "abllo");
+  assert.equal((await press(s, "u")).ok, true);
+  assert.equal(s.box.value, "hello");
+});
+
+test("the session keeps the last 20 Replace runs, as it does with other commands", async () => {
+  const s = setup("a".repeat(60), 0);
+  for (let run = 0; run < 25; run++) await type(s, "R", "b", "<Escape>", "l");
+  assert.equal(s.session.save().groups.length, 20);
+});
+
 test("u of a Replace run types nothing into a password, or where the focus left the field during the walk", async () => {
   const secret = setup("", 0, { page: refills, secret: true });
   await type(secret, "R", "a", "b", "<Escape>");
