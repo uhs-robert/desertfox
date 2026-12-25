@@ -291,7 +291,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       if (!run.native && !--starts_left) break;
     }
     if (!steps) return undefined;
-    // The way back takes these steps and no more. ProseMirror takes a redo key with nothing to redo for an undo.
+    // The way back takes these steps and no more. An editor can take a redo key with nothing to redo for an undo.
     run.run = steps_to_goal || steps;
     walk_history(target, kind === "undo" ? "redo" : "undo", steps - steps_to_goal, exec);
     return !!steps_to_goal && target.value === goal;
@@ -348,7 +348,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const edit = edit_between(target.value, text);
     let items_shown = target.value.slice(edit.start, edit.end).split("\ufffc").length - 1;
     type_in(target, { ...edit, insert: edit.insert.replace(/\ufffc/g, (item) => (items_shown-- > 0 ? item : writable(target)(item))) });
-    // ProseMirror takes a redo with nothing to redo for an undo, which would take the text out again.
+    // Typing it left the page nothing to redo, and an editor that takes such a redo for an undo would take the text out again.
     if (target.value === text) bar_redo(target);
   }
 

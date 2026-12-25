@@ -118,14 +118,18 @@ const STAND_IN = `
     publish();
   });
   box.addEventListener("keydown", (event) => {
-    const is_z = KEYCODE ? (event.which || event.keyCode) === 90 : event.key === "z";
+    const is_z = KEYCODE ? (event.which || event.keyCode) === 90 : event.key.toLowerCase() === "z";
     if (!event.ctrlKey || (!is_z && (KEYCODE || event.key !== "y"))) return;
     count("undoKeys");
+    // ProseMirror looks a key with Shift up again without the Shift when its first command had nothing to do, so a lowercase z that finds no redo is an undo. A keyboard sends an uppercase Z there.
+    const undo = [undo_stack, redo_stack];
+    const redo = [redo_stack, undo_stack];
+    const commands = is_z && !event.shiftKey ? [undo] : KEYCODE || event.key !== "z" ? [redo] : [redo, undo];
     // A framework takes the key only when it has a step to walk, as ProseMirror's undo command does.
-    const [from, to] = is_z && !(KEYCODE && event.shiftKey) ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
-    if (from.length === 0) return;
+    const walk = commands.find(([from]) => from.length > 0);
+    if (!walk) return;
     event.preventDefault();
-    restore(from, to);
+    restore(...walk);
   });
   // ProseMirror reads the DOM selection into its state and writes the state back as text positions.
   const point_of = (node, offset) => {

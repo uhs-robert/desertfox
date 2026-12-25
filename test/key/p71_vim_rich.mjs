@@ -624,6 +624,24 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(counts[0] === "2" && counts[1] === "0", `the page saw ${counts[0]} undo keys and ${counts[1]} native undos`);
   });
 
+  await run_case("model: Ctrl+R with nothing to redo keeps the text, before any undo and after a redo", async () => {
+    await enter("rich_model_spare_redo");
+    const toast_text = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
+    const deleted = ["two", "three four", "five"];
+    await press_keys("0", "d", "w");
+    await wait_lines(deleted);
+    await press_keys(...CTRL("r"));
+    await poll_until("the toast of a redo with nothing to redo", async () => (await toast_text()).includes("Nothing to redo"));
+    expect((await lines_of()) === JSON.stringify(deleted), `Ctrl+R left ${await lines_of()}`);
+    await press_keys("u");
+    await wait_lines(START);
+    await press_keys(...CTRL("r"));
+    await wait_lines(deleted);
+    await press_keys(...CTRL("r"));
+    await sleep(300);
+    expect((await lines_of()) === JSON.stringify(deleted), `the second Ctrl+R left ${await lines_of()}`);
+  });
+
   await run_case("model: u and Ctrl+R reach a history that reads the legacy key code", async () => {
     await enter("rich_model_keycode");
     await press_keys("0", "x");
@@ -661,7 +679,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await wait_lines(["ne two?", "three four", "five!"]);
   });
 
-  // Two Enters in a row are one step of the browser's undo. The stand-in keeps a run in one step, and takes the redo key with Shift for an undo where nothing is left to redo, as ProseMirror does.
+  // Two Enters in a row are one step of the browser's undo. The stand-in keeps a run in one step.
   for (const [page_id, name, keys, run_lines] of [
     ["rich_plain_run_enters", "plain: u of a Replace run with two Enters", ["a", "-k", "Return", "-k", "Return", "b"], ["ne two", "a", "", "bree four", "five"]],
     ["rich_model_split_run", "model: u of a Replace run that the editor keeps in one step", ["a", "b", "c"], ["ne two", "abcee four", "five"]],
