@@ -1057,6 +1057,19 @@ test("a refused key inside a Replace run keeps the run one undo group", async ()
 // Native typing in the insert of a session, with its own step on the page's undo stack, as Firefox merges typing into one step.
 const typed_step = paste;
 
+test("Escape at the end of an insert sets the caret and scrolls to it, also where the caret stays at the start of a row", async () => {
+  for (const [typed, caret] of [["", 4], ["ab", 5]] as const) {
+    const s = setup("one", 0);
+    const seen: string[] = [];
+    await type(s, "o");
+    if (typed) typed_step(s, typed);
+    const set_selection = s.box.setSelectionRange.bind(s.box);
+    Object.assign(s.box, { setSelectionRange: (start: number, end: number) => (seen.push(`caret ${start}`), set_selection(start, end)), reveal_: (index: number) => void seen.push(`reveal ${index}`) });
+    escape_insert(s);
+    assert.deepEqual(seen, [`caret ${caret}`, `reveal ${caret}`]);
+  }
+});
+
 test("cw foo<Esc> is one u, and <C-r> puts it back in one step", async () => {
   const s = setup("one two", 0);
   await type(s, "c", "w");

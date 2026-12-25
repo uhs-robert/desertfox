@@ -654,6 +654,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         const began = insert;
         insert = undefined;
         if (!back || !box) return drop_typed();
+        let copied: boolean | Failed | undefined;
         // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
         // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
         if (began?.box === box) {
@@ -661,12 +662,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
           typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
           const text = began.count > 1 || began.fill ? writable(box)(typed.text) : "";
           const grown = text && began.count > 1 ? land(box, { start: end, end, insert: repeated(text, began.line, began.count - 1) }) : undefined;
-          const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, text.repeat(began.count));
+          copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, text.repeat(began.count));
           close_insert(began);
           if (typeof copied === "object") deps.show_toast_(copied.message);
-          else if (copied) return;
         }
-        step_left(box);
+        // A copy to the rows of a block has set the caret already.
+        if (copied !== true) step_left(box);
+        box.reveal_?.(caret_of(box));
       }),
     // Every way out of the mode ends here, so no half-typed command outlives it. The insert of a session leaves the mode for a moment and comes back.
     exit: (to?: string): void => {

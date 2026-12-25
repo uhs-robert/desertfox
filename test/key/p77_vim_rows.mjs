@@ -216,6 +216,24 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await wait_seen(["g", "g"], "long", 0);
   });
 
+  // Escape leaves the caret where it is on an empty line, so no caret move brings the box back.
+  for (const kind of ["textarea", "rich box"])
+    await run_case(`${kind}: Escape on an empty line scrolls a box that was scrolled away back to the caret`, async () => {
+      const id = kind === "textarea" ? "vr_escape_ta" : "vr_escape_ce";
+      await vim_with(id, kind, Array.from({ length: 30 }, (_, row) => `row ${row}`));
+      await in_active_tab(`Object.assign(document.getElementById("box").style, { height: "60px", overflow: "auto" }); 0`);
+      const scroll_top = () => in_active_tab(`document.getElementById("box").scrollTop`);
+      await press_keys("G", "o");
+      await wait_label(id, "VIM [I]");
+      await poll_until("the box to show the new line", async () => (await scroll_top()) > 300);
+      await in_active_tab(`document.getElementById("box").scrollTop = 0; 0`);
+      await sleep(200);
+      expect((await scroll_top()) === 0, "the box did not stay scrolled away");
+      await press_keys("-k", "Escape");
+      await wait_label(id, "VIM [N]");
+      await poll_until("the box back at the caret", async () => (await scroll_top()) > 300);
+    });
+
   await run_case("a textarea scrolled past its first rows still moves by row", async () => {
     const lines = Array.from({ length: 20 }, (_, row) => `row ${row} has words that wrap`);
     await vim_with("vr_scroll", "textarea", lines);
