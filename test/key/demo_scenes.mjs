@@ -332,7 +332,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
       style.textContent = "h1 { display: none; } body { margin: 0; padding: 150px 90px; background: #1e1e2e; color: #e6e6f0; font: 38px sans-serif; } #box { width: 820px !important; border: 0 !important; border-radius: 18px; padding: 28px 40px; background: #313244; line-height: 1.5; caret-color: #f5e0dc; outline: none; } #box p { margin: 6px 0; }";
       document.head.append(style);
       const box = document.getElementById("box");
-      box.innerHTML = "<p>Hi team, the <b>demo</b> is on Monday.</p><p>bring slides</p><p>bring snacks</p><p>bring questions</p>";
+      box.innerHTML = "<p>Hi team, the <b>demo</b> is on Monday.</p><p>bring slides</p><p>bring snacks</p><p>bring badges</p>";
       box.focus();
       getSelection().collapse(box.firstElementChild.firstChild, 0);
     })()`);
@@ -342,16 +342,18 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
     key_presses = [];
     const film_path = join(stage_dir, "vim.mkv");
     const film = start_film(film_path);
-    const row_pause = () => sleep(700);
+    const row_pause = () => sleep(500);
+    // The mode badge also names the register while a macro records.
+    let recording = "";
     const normal_again = async () => {
       await press("-k", "Escape");
-      await wait_mode_label("VIM [N]");
+      await wait_mode_label(`VIM [N]${recording}`);
     };
     const type_into_insert = async (keys) => {
       await type(keys);
-      await wait_mode_label("VIM [I]");
+      await wait_mode_label(`VIM [I]${recording}`);
     };
-    await sleep(1000);
+    await sleep(700);
     await press(...ALT("n"));
     await wait_mode_label("VIM [N]");
     await row_pause();
@@ -369,6 +371,28 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
       await type("j0.");
       await row_pause();
     }
+    // The macro edits one line in two places, so `.` cannot do it. It starts with its own `j`, so each replay moves to the next line first.
+    await type("gg");
+    await type("qa");
+    recording = " recording @a";
+    await wait_mode_label(`VIM [N]${recording}`);
+    await row_pause();
+    await type("j0w");
+    await type_into_insert("i");
+    await type("the");
+    await press("-k", "space");
+    await normal_again();
+    await type_into_insert("A");
+    await press("-k", "space");
+    await type("today");
+    await normal_again();
+    await press("q");
+    recording = "";
+    await wait_mode_label("VIM [N]");
+    await row_pause();
+    await type("2@a");
+    await poll_until("the macro to reach the last line", async () => (await in_active_tab(`document.body.dataset.doc`)).includes("the badges today"));
+    await sleep(900);
     await press("0");
     await press(...CTRL("v"));
     await sleep(400);
@@ -381,11 +405,11 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
     await press("-k", "space");
     await sleep(300);
     await normal_again();
-    const wanted = JSON.stringify(["Hi team, the demo is on Friday.", "- pack slides", "- pack snacks", "- pack questions"]);
+    const wanted = JSON.stringify(["Hi team, the demo is on Friday.", "- pack the slides today", "- pack the snacks today", "- pack the badges today"]);
     await poll_until(`the edited message ${wanted}`, async () => (await in_active_tab(`document.body.dataset.doc`)) === wanted);
     const marks = await in_active_tab(`document.body.dataset.marks`);
     expect(marks === JSON.stringify([["demo"], 0]), `the bold word did not survive the edits: ${marks}`);
-    await sleep(2000);
+    await sleep(1500);
     return { name: "vim", film_seconds: await stop_film(film, film_path), key_presses };
   }
   const vim_film = await record_vim_film();

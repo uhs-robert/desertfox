@@ -26,7 +26,7 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 <p align="center"><img src="./docs/images/which-key.png" width="800" alt="The Practice page with the which-key popup open after the t key. The popup lists the tab keys, such as d for duplicate tab and T for switch tab."/></p>
 
-**Edit text with Vim keys.** Press `<A-n>` in a text box and it takes Vim commands: `ciw`, `.`, visual block and the rest. The text stays in the page's own box. [How it works](#-edit-text-with-vim-keys).
+**Edit text with Vim keys.** Press `<A-n>` in a text box and it takes Vim commands: `ciw`, `.`, macros, visual block and the rest. The text stays in the page's own box. [How it works](#-edit-text-with-vim-keys).
 
 **Drag and drop from the keyboard.** Press `;Gg`, type the label on a slider or a card, and move it with `h` `j` `k` `l`. Press `;gg` to pick an element and then pick the place to drop it. Keyboard drag is built in and needs no script.
 
@@ -52,12 +52,13 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 ## 📝 Edit text with Vim keys
 
-<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack, the dot key repeats that on two more lines, and a visual block puts a dash in front of all three."/></p>
+<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
 
 Press `<A-n>` while you type in a text box. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
 
 - **Where it works.** Plain text fields, rich text boxes such as a chat message, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. An editor that runs its own Vim keeps its keys.
-- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, macros, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
+- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
+- **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
 - **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
 - **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
 
