@@ -288,12 +288,12 @@ test("a page that fills the field during the undo of a replay: u types the earli
   assert.equal(box.value, "2 \u{1f600}");
 });
 
-test("the undo of a replay types nothing into a rich or a password field, or into the field the focus moved to", async () => {
+test("the undo of a replay puts the text from before the key into a rich field, and types nothing into a password field or the field the focus moved to", async () => {
   const rich = filling({ rich_: true });
   await rich.replay("x", "x");
   rich.page_state.fills = true;
   assert.match(rich.key("u").message!, /could not return/);
-  assert.equal(rich.box.value, "0");
+  assert.equal(rich.box.value, " \u{1f600}");
 
   const secret = filling();
   await secret.replay("x", "x");

@@ -371,6 +371,34 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     expect((await value_of("ta")) === "1234", `the text went: ${await value_of("ta")}`);
   });
 
+  for (const [kind, html] of [["textarea", '<textarea id="refilled"></textarea>'], ["input", '<input id="refilled">']])
+    for (const [name, keys, count, typed] of [["an insert", "iOrder", [], "Order"], ["a Replace run", "ROrder", [], "Order"], ["3u over a Replace run and an x", "ROrder", ["3"], "Orde"]])
+      await run_case(`${kind}: u in a field that fills itself when empty puts the typed text back after ${name}, and redo and the next u leave it`, async () => {
+        const page_id = `ve_refill_${kind}_${keys[0]}${count.length}`;
+        await vim_with(page_id, "a");
+        await escape();
+        await add_fields(html);
+        await in_active_tab(`document.getElementById("refilled").addEventListener("input", (event) => { if (event.target.value === "") event.target.value = "0"; }); 0`);
+        await focus_on("refilled");
+        await wait_label(page_id, "INSERT");
+        await press_keys(...ALT("n"));
+        await wait_label(page_id, "VIM [N]");
+        await press_keys(...keys);
+        await wait_value("refilled", "Order");
+        await escape();
+        await wait_label(page_id, "VIM [N]");
+        if (count.length) await press_keys("x");
+        await wait_value("refilled", typed);
+        await press_keys(...count, "u");
+        await wait_toast_text("The undo went past the change and could not return");
+        await wait_value("refilled", typed);
+        await press_keys(...CTRL("r"));
+        await wait_toast_text("Nothing to redo");
+        await press_keys("u");
+        await wait_toast_text("Nothing to undo");
+        expect((await value_of("refilled")) === typed, `the text went: ${await value_of("refilled")}`);
+      });
+
   await run_case("a page that replaces an emptied field during u gets no text in the new one", async () => {
     await vim_with("ve_fill_replace", "12");
     await in_active_tab(`document.getElementById("ta").addEventListener("input", (event) => { if (event.target.value !== "") return; const next = event.target.cloneNode(); next.value = "new"; event.target.replaceWith(next); next.focus(); }); 0`);

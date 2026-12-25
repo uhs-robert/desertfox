@@ -292,6 +292,36 @@ test("a broken record counts as none: the request starts fresh and replaces it",
   }
 });
 
+test("a Replace run goes on after each restart, and u and redo take it whole", async () => {
+  const here = world();
+  let text = "hello";
+  let seq = 0;
+  let [start, end] = [0, 0];
+  const press = async (keys: string) => {
+    const answer = parsed(await here.restart().keys(request({ seq: ++seq, keys, text, start, end })));
+    const { edit } = answer;
+    ({ start, end } = answer);
+    if (edit) text = text.slice(0, edit[0]) + edit[2] + text.slice(edit[1]);
+    return text;
+  };
+  for (const keys of ["x", "R", "a", "b"]) await press(keys);
+  assert.equal(await press("<Escape>"), "ablo");
+  assert.equal(await press("u"), "ello");
+  assert.equal(await press("<C-r>"), "ablo");
+  assert.equal(await press("u"), "ello");
+  assert.equal(await press("u"), "hello");
+});
+
+test("a record of version 2 counts as none, since its open Replace run is a bare count", async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: "R", text: "hello" }));
+  await here.restart().keys(request({ seq: 2, keys: "a", text: "hello" }));
+  const record = here.storage.peek() as VimFieldRecord;
+  here.storage.put({ ...record, v: 2, session_state: { ...record.session_state, groups: [1], run_open: true } });
+  const answer = parsed(await here.restart().keys(request({ seq: 3, keys: "x", text: "aello" })));
+  assert.deepEqual(answer.edit, [0, 1, ""], "x is a command, not a character of the run");
+});
+
 test("text the user changed outside the session is taken as it is, and the session's undo no longer walks into it", async () => {
   const here = world();
   await here.restart().keys(request({ seq: 1, keys: "x", text: "abc" }));

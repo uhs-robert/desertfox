@@ -1405,13 +1405,13 @@ test("a page that formats the text again keeps its own form, with one try and a 
   assert.equal(s.box.value, "1,234");
 });
 
-test("a page that fills the field again while the text is typed in gets no second try", async () => {
+test("a page that fills the field again while the text is typed in gets the text from before the key once, and the toast says that the text changed", async () => {
   const s = await appended("12", "34", fills_empty);
   s.box.page = { ...fills_empty, on_input: (box) => page_writes(box, "0") };
   const outcome = await press(s, "u");
   assert.equal(outcome.ok, false);
-  assert.match(outcome.message!, /could not return/);
-  assert.equal(typed_in(s).length, 1);
+  assert.match(outcome.message!, /could not return, and the text changed$/);
+  assert.deepEqual(typed_in(s), ['insertText "12" @0-1', 'insertText "1234" @0-1']);
   assert.equal(s.box.value, "0");
 });
 
@@ -1421,15 +1421,15 @@ test("a page that cancels the text typed in is told of by the toast", async () =
   assert.equal(s.box.value, "0");
 });
 
-test("a password and a rich box get no text typed in", async () => {
+test("a password gets no text typed in, and a rich box the text from before the key alone", async () => {
   const secret = await appended("12", "34", fills_empty, { secret: true });
   await press(secret, "u");
   assert.deepEqual(typed_in(secret), []);
   assert.equal(secret.box.value, "0");
   const rich = await appended("12", "34", fills_empty);
   Object.assign(rich.box, { rich_: true });
-  assert.match((await press(rich, "u")).message!, /could not return/);
-  assert.deepEqual(typed_in(rich), []);
+  assert.match((await press(rich, "u")).message!, /could not return$/);
+  assert.deepEqual(typed_in(rich), ['insertText "1234" @0-1']);
   // A text field whose page turned it into a password after the edit.
   const turned = await appended("12", "34", fills_empty);
   turned.deps.is_secret_ = () => true;
@@ -1445,6 +1445,137 @@ test("a field that the page turns into a password during the walk gets no text t
   assert.equal(is_password, true);
   assert.deepEqual(typed_in(s), []);
   assert.equal(s.box.value, "0");
+});
+
+// A page that writes its own text whenever the field is empty.
+const refills: Page = { on_input: (box) => box.value === "" && page_writes(box, "0"), on_history: (box) => box.value === "" && page_writes(box, "0") };
+const redo_and_undo_change_nothing = async (s: Setup, text: string) => {
+  assert.equal((await press(s, "<C-r>")).message, "Nothing to redo");
+  assert.equal(s.box.value, text);
+  assert.equal((await press(s, "u")).message, "Nothing to undo");
+  assert.equal(s.box.value, text);
+};
+
+test("u in a field that refuses the earlier, empty text puts the typed text back, and neither redo nor another u takes it", async () => {
+  const s = setup("", 0, { page: refills });
+  await type(s, "i");
+  typed_step(s, "Order");
+  escape_insert(s);
+  assert.match((await press(s, "u")).message!, /could not return$/);
+  assert.equal(s.box.value, "Order");
+  await redo_and_undo_change_nothing(s, "Order");
+});
+
+test("u of a Replace run in a field that refuses the text from before it puts the run back, also with a count", async () => {
+  for (const [after_run, count, kept] of [[[], undefined, "abc"], [["x"], 3, "ab"]] as const) {
+    const s = setup("", 0, { page: refills });
+    await type(s, "R", "a", "b", "c", "<Escape>", ...after_run);
+    const outcome = (await s.session.run(["u"], undefined, count)) as { message?: string };
+    assert.match(outcome.message!, /could not return$/);
+    assert.equal(s.box.value, kept);
+    await redo_and_undo_change_nothing(s, kept);
+  }
+});
+
+test("a rich box that shows the wanted text, or the page's form of it, after a failed walk is left alone", async () => {
+  for (const [shown, message] of [["12", undefined], ["1 2", /could not return$/]] as const) {
+    // The page writes at the way back, after the walk passed the wanted text.
+    const s = await appended("12", "34", { on_history: (box) => box.value !== "" && page_writes(box, shown) });
+    Object.assign(s.box, { rich_: true });
+    const outcome = await press(s, "u");
+    if (message) assert.match(outcome.message!, message);
+    else assert.equal(outcome.ok, true);
+    assert.deepEqual(typed_in(s), []);
+    assert.equal(s.box.value, shown);
+  }
+});
+
+test("u of a Replace run types nothing into a password, or where the focus left the field during the walk", async () => {
+  const secret = setup("", 0, { page: refills, secret: true });
+  await type(secret, "R", "a", "b", "<Escape>");
+  secret.log.length = 0;
+  await press(secret, "u");
+  await press(secret, "u");
+  assert.deepEqual(typed_in(secret), []);
+  const s = setup("", 0, { page: refills });
+  const other = box_with("other", 0);
+  await type(s, "R", "a", "b", "<Escape>");
+  s.box.page = { on_history: (box) => box.value === "" && (page_writes(box, "0"), (s.focus.element = other)) };
+  s.log.length = 0;
+  assert.match((await press(s, "u")).message!, /focus left/);
+  assert.deepEqual(typed_in(s), []);
+  assert.equal(other.value, "other");
+});
+
+// Drops the page's undo entry that shows `text`, as an editor does that makes one step of two keys.
+const merge_entry = (s: Setup, text: string): void => {
+  const at = s.box.undo_stack.findIndex((entry) => entry.value === text);
+  assert.ok(at > 0);
+  s.box.undo_stack.splice(at, 1);
+};
+
+test("u of a Replace run whose keys the editor joined stops at the text from before the run, and redo at its end", async () => {
+  for (const cuts of [0, 1]) {
+    const s = setup("one", 0);
+    // The box tells its cuts where the history is the browser's own.
+    Object.defineProperty(s.box, "landed_cuts_", { get: () => cuts, set: () => undefined });
+    await type(s, "x", "R", "a", "<Enter>", "<Enter>", "b", "<Escape>");
+    merge_entry(s, "a\ne");
+    for (const _ of [1, 2]) {
+      await press(s, "u");
+      assert.equal(s.box.value, "ne", `cuts ${cuts}`);
+      await press(s, "<C-r>");
+      assert.equal(s.box.value, "a\n\nb", `cuts ${cuts}`);
+    }
+    await s.session.run(["u"], undefined, 2);
+    assert.equal(s.box.value, "one");
+    await s.session.run(["<C-r>"], undefined, 2);
+    assert.equal(s.box.value, "a\n\nb");
+  }
+});
+
+test("an editor that takes a redo with nothing to redo for an undo brings a Replace run back whole, and u undoes no bold before the run", async () => {
+  const s = setup("one two", 0);
+  const exec = s.deps.exec!;
+  const session = create_session({ ...s.deps, exec: (command, text) => exec(command === "redo" && !s.box.redo_stack.length ? "undo" : command, text) });
+  session.start();
+  await session.run(["x"], undefined, undefined);
+  // A bold: an entry that leaves the text as it is.
+  s.box.undo_stack.push(s.box.snapshot());
+  const entries_before_run = s.box.undo_stack.length;
+  await session.run(["R"], undefined, undefined);
+  for (const key of ["a", "b", "<Escape>"]) session.on_token(key);
+  s.box.undo_stack.splice(entries_before_run + 1);
+  for (const _ of [1, 2]) {
+    await session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "ne two");
+    assert.equal(s.box.undo_stack.length, entries_before_run, "the bold stays");
+    await session.run(["<C-r>"], undefined, undefined);
+    assert.equal(s.box.value, "ab two");
+  }
+});
+
+test("a Replace run that Backspace took back to its first text twice is one u, and the next u takes the command before it", async () => {
+  const s = setup("hello", 0);
+  await type(s, "x", "R", ..."abcdefgh", ...Array<string>(8).fill("<Backspace>"), "b", "<Backspace>", "<Escape>");
+  assert.equal(s.box.value, "ello");
+  await press(s, "u");
+  assert.equal(s.box.value, "ello");
+  await press(s, "u");
+  assert.equal(s.box.value, "hello");
+});
+
+test("a step in the middle of a Replace run that changes no text does not end its u", async () => {
+  const s = setup("hello", 0);
+  Object.defineProperty(s.box, "landed_cuts_", { get: () => 2, set: () => undefined });
+  await type(s, "R", "a", "b");
+  // A blank typed again: a second step of the same key.
+  s.box.undo_stack.push(s.box.snapshot());
+  await type(s, "c", "<Escape>");
+  await press(s, "u");
+  assert.equal(s.box.value, "hello");
+  await press(s, "<C-r>");
+  assert.equal(s.box.value, "abclo");
 });
 
 test("a text the page did not take in leaves no stop, so a later u goes on from the same text", async () => {
