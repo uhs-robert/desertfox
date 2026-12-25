@@ -58,7 +58,7 @@ Press `<A-n>` while you type in a text box. `i` types again, `Escape` returns to
 
 - **Where it works.** Plain text fields, rich text boxes such as a chat message, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. An editor that runs its own Vim keeps its keys.
 - **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, macros, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
-- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
+- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
 - **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
 
 For everything else, press `<C-o>` while you type to open the text in your own editor, such as Neovim. This needs the [native host](#native-host-optional) and an `editor.toml` that names your editor ([setup](host/README.md)).
