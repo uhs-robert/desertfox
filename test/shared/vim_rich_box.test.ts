@@ -211,9 +211,9 @@ test("the undo and redo keys carry the legacy key code, which Quill 1 reads", ()
 
 test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
   const quill_keys: string[] = [];
-  const quill = editor_host(["C-S-z"], quill_keys);
+  const quill = editor_host(["C-S-Z"], quill_keys);
   assert.equal(run_command(win, quill.host, quill.box, "redo"), true);
-  assert.deepEqual(quill_keys, ["C-y", "C-S-z"]);
+  assert.deepEqual(quill_keys, ["C-y", "C-S-Z"]);
   const prose_keys: string[] = [];
   const prose = editor_host(["C-y"], prose_keys);
   assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
@@ -226,9 +226,9 @@ test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y take
 
 test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ctrl+Shift+Z", () => {
   const keys: string[] = [];
-  const editor = editor_host(["C-S-z"], keys, ["C-y"]);
+  const editor = editor_host(["C-S-Z"], keys, ["C-y"]);
   assert.equal(run_command(win, editor.host, editor.box, "redo"), true);
-  assert.deepEqual(keys, ["C-y", "C-S-z"]);
+  assert.deepEqual(keys, ["C-y", "C-S-Z"]);
 });
 
 test("an undo the editor takes that changes no text (a bold) is a step it took, and a key nobody takes is none", () => {
