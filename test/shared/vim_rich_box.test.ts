@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 
 const commands: string[] = [];
+type Change = { type: "childList" | "characterData" | "attributes"; target: unknown };
+const changes: Change[] = [];
 const selected: unknown[][] = [];
 let selected_by: (from: number, to: number) => void = () => {};
 // The flat index of each `<br>` of the host in `run_logged`, and whether the last selection holds one.
@@ -24,10 +26,18 @@ class FakeKey {
 
 // The window the box works against, with only the members it reads.
 const win = {
+  // Each observer has a queue of its own, and hears of attributes only when it asked for them.
   MutationObserver: class {
-    observe() {}
+    at = 0;
+    attributes = false;
+    observe(_host: unknown, options: MutationObserverInit) {
+      [this.at, this.attributes] = [changes.length, !!options.attributes];
+    }
+    disconnect() {}
     takeRecords() {
-      return [];
+      const taken = changes.slice(this.at).filter(({ type }) => type !== "attributes" || this.attributes);
+      this.at = changes.length;
+      return taken;
     }
   },
   getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => (selected.push(args), selected_by(args[1] as number, args[3] as number)), containsNode: ({ at }: { at: number }) => holds_break(at) }),
@@ -183,16 +193,27 @@ test("edge_at_ gives the DOM point of a flat index, and none past the text", () 
   assert.equal(box.edge_at_(9), undefined);
 });
 
-// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z. It swallows the keys in `swallows` and does nothing with them.
-function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
+// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z, and changes its text for them. It takes the keys in `swallows` and does nothing with them, and changes only its markup for the keys in `formats`. With `changes_on_key` a page around it changes the host at every key. `root` is the marker of the editor.
+type EditorHost = { binds?: string[]; swallows?: string[]; formats?: Record<string, Change["type"]>; changes_on_key?: boolean; root?: string };
+function editor_host(keys: string[], { binds = [], swallows = [], formats = {}, changes_on_key, root = ".ql-editor" }: EditorHost) {
   const text = { value: "before" };
+  const child = {};
   const host = {
-    closest: () => ({}),
+    closest: (selectors: string) => (selectors.split(",").includes(root) ? {} : null),
     dispatchEvent: (key: FakeKey & KeyboardEventInit) => {
       const name = `${key.ctrlKey ? "C-" : ""}${key.shiftKey ? "S-" : ""}${key.key}`;
       keys.push(name);
+      if (changes_on_key) changes.push({ type: "childList", target: child });
       if (swallows.includes(name)) key.preventDefault();
-      if (binds.includes(name)) (key.preventDefault(), (text.value = "after"));
+      if (binds.includes(name)) {
+        key.preventDefault();
+        text.value = "after";
+        changes.push({ type: "characterData", target: child });
+      }
+      if (formats[name]) {
+        key.preventDefault();
+        changes.push({ type: formats[name], target: child });
+      }
       return true;
     },
   } as unknown as HTMLElement;
@@ -203,7 +224,7 @@ function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
 test("the undo and redo keys carry the legacy key code, which Quill 1 reads", () => {
   const codes: (number | undefined)[] = [];
   const host = { closest: () => ({}), dispatchEvent: (key: KeyboardEventInit) => codes.push(key.keyCode) } as unknown as HTMLElement;
-  const { box } = editor_host([], []);
+  const { box } = editor_host([], {});
   run_command(win, host, box, "undo");
   run_command(win, host, box, "redo");
   assert.deepEqual(codes, [90, 89, 90]);
@@ -211,33 +232,70 @@ test("the undo and redo keys carry the legacy key code, which Quill 1 reads", ()
 
 test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
   const quill_keys: string[] = [];
-  const quill = editor_host(["C-S-Z"], quill_keys);
+  const quill = editor_host(quill_keys, { binds: ["C-S-Z"] });
   assert.equal(run_command(win, quill.host, quill.box, "redo"), true);
   assert.deepEqual(quill_keys, ["C-y", "C-S-Z"]);
   const prose_keys: string[] = [];
-  const prose = editor_host(["C-y"], prose_keys);
+  const prose = editor_host(prose_keys, { binds: ["C-y"], root: ".ProseMirror" });
   assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
   assert.deepEqual(prose_keys, ["C-y"]);
   const undo_keys: string[] = [];
-  const none = editor_host([], undo_keys);
+  const none = editor_host(undo_keys, {});
   assert.equal(run_command(win, none.host, none.box, "undo"), false);
   assert.deepEqual(undo_keys, ["C-z"], "an undo has no second key");
 });
 
 test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ctrl+Shift+Z", () => {
   const keys: string[] = [];
-  const editor = editor_host(["C-S-Z"], keys, ["C-y"]);
+  const editor = editor_host(keys, { binds: ["C-S-Z"], swallows: ["C-y"] });
   assert.equal(run_command(win, editor.host, editor.box, "redo"), true);
   assert.deepEqual(keys, ["C-y", "C-S-Z"]);
 });
 
-test("an undo the editor takes that changes no text (a bold) is a step it took, and a key nobody takes is none", () => {
-  const keys: string[] = [];
-  const bold = editor_host([], keys, ["C-z"]);
-  assert.equal(run_command(win, bold.host, bold.box, "undo"), true);
-  assert.equal(bold.box.value, "before");
-  const none = editor_host([], keys);
+test("a step that only formats is a step, and a key nobody takes is none", () => {
+  for (const type of ["childList", "attributes"] as const) {
+    const bold = editor_host([], { formats: { "C-z": type, "C-S-Z": type } });
+    assert.equal(run_command(win, bold.host, bold.box, "undo"), true, type);
+    assert.equal(run_command(win, bold.host, bold.box, "redo"), true, type);
+    assert.equal(bold.box.value, "before");
+  }
+  const none = editor_host([], {});
   assert.equal(run_command(win, none.host, none.box, "undo"), false);
+});
+
+test("a key an editor takes at the end of its history and changes nothing for is no step", () => {
+  const quill = editor_host([], { swallows: ["C-z", "C-S-Z"] });
+  assert.equal(run_command(win, quill.host, quill.box, "undo"), false);
+  assert.equal(run_command(win, quill.host, quill.box, "redo"), false);
+});
+
+test("what the page changes on a key that no handler takes is not credited to the next key", () => {
+  // Ctrl+Y is not taken and the page changes for it, then Ctrl+Shift+Z is taken with nothing to redo.
+  const keys: string[] = [];
+  const echo = editor_host(keys, { changes_on_key: true });
+  const dispatch = echo.host.dispatchEvent;
+  let pressed = 0;
+  echo.host.dispatchEvent = (event) => {
+    if (++pressed === 1) return dispatch(event);
+    event.preventDefault();
+    return true;
+  };
+  assert.equal(run_command(win, echo.host, echo.box, "redo"), false);
+});
+
+test("on a bare host that changes on every key the browser's undo still runs, and its answer stands", () => {
+  const bare = editor_host([], { changes_on_key: true, root: "none" });
+  commands.length = 0;
+  assert.equal(run_command(win, bare.host, bare.box, "undo"), true);
+  assert.deepEqual(commands, ["undo"]);
+});
+
+test("Lexical and Draft.js can draw after the key, so a key they take is a step although nothing shows yet", () => {
+  for (const root of ["[data-lexical-editor]", ".DraftEditor-root"]) {
+    const late = editor_host([], { swallows: ["C-z", "C-y", "C-S-Z"], root });
+    assert.equal(run_command(win, late.host, late.box, "undo"), true, root);
+    assert.equal(run_command(win, late.host, late.box, "redo"), true, root);
+  }
 });
 
 test("the history key follows the window's platform, not the global navigator", () => {
@@ -245,7 +303,7 @@ test("the history key follows the window's platform, not the global navigator", 
   Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });
   try {
     const keys: string[] = [];
-    const prose = editor_host(["C-y"], keys);
+    const prose = editor_host(keys, { binds: ["C-y"], root: ".ProseMirror" });
     assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
     assert.deepEqual(keys, ["C-y"], "the fake window says Linux, so redo is Ctrl+Y");
   } finally {

@@ -32,6 +32,8 @@ export type RichBox = {
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
 
+const TEXT_CHANGES = { subtree: true, childList: true, characterData: true };
+
 const execute = (win: RichWindow, command: string, text?: string): boolean => win.document.execCommand(command, false, text);
 
 const select = (win: RichWindow, from: DomPoint, to: DomPoint): void => win.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
@@ -40,7 +42,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   let model: RichText | undefined;
   // A mutation record read here, not in the observer's callback, so a text read right after an edit sees the edit.
   const observer = new win.MutationObserver(() => (model = undefined));
-  observer.observe(host, { subtree: true, childList: true, characterData: true });
+  observer.observe(host, TEXT_CHANGES);
   let stale = false;
   let cuts_landed = 0;
   const current = (): RichText => {
@@ -148,31 +150,44 @@ function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText
   if (page_x || page_y) win.scrollBy({ left: page_x, top: page_y, behavior: "instant" });
 }
 
-// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
-const has_own_history = (host: HTMLElement): boolean => !!host.closest(".ProseMirror,[data-lexical-editor],.ql-editor,.DraftEditor-root");
+// Lexical and Draft.js, which can draw after the key that changed them.
+const DRAWS_LATE = "[data-lexical-editor],.DraftEditor-root";
 
-// The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the page took a step, also one that changed no text, such as a bold.
+// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
+const has_own_history = (host: HTMLElement): boolean => !!host.closest(`.ProseMirror,.ql-editor,${DRAWS_LATE}`);
+
+// The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the page took a step, also one that only formats, such as a bold.
 // On a Mac the redo key is Cmd+Shift+Z, which Quill binds too.
 // With Shift the key is `Z`, as a keyboard sends it for Ctrl+Shift+Z. ProseMirror looks up a lowercase `z` without its Shift when there is nothing to redo, and undoes a step.
 // Quill 1 reads a key by `keyCode` alone.
 // Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z, also when a handler took it.
 function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
   const metaKey = /Mac/.test(win.navigator.platform);
-  // Mod-z, Shift-Mod-z or Mod-y, the shortcuts a framework binds, as ProseMirror does. True when a handler took it.
-  const press = (key: "z" | "y", shiftKey: boolean): boolean => {
+  // A taken key is no proof of a step, since Quill takes it at the end of its history too, and neither is the text, which a bold leaves alone. So the DOM says it, attributes included, which is where an editor can keep a format such as an alignment.
+  const watcher = new win.MutationObserver(() => {});
+  watcher.observe(host, { ...TEXT_CHANGES, attributes: true });
+  // Undefined until a handler takes a key.
+  let changed: boolean | undefined;
+  // Mod-z, Shift-Mod-z or Mod-y, the shortcuts a framework binds, as ProseMirror does.
+  const press = (key: "z" | "y", shiftKey: boolean): void => {
     const event = new win.KeyboardEvent("keydown", { key: shiftKey ? "Z" : key, code: `Key${key.toUpperCase()}`, keyCode: key === "z" ? 90 : 89, shiftKey, metaKey, ctrlKey: !metaKey, bubbles: true, cancelable: true, composed: true });
     host.dispatchEvent(event);
-    return event.defaultPrevented;
+    // Taken after each key, so what the page changes on a key that no handler took is not credited to the next one.
+    const records = watcher.takeRecords();
+    if (event.defaultPrevented) changed ||= records.length > 0;
   };
   const redo = command === "redo";
   const has_redo_key = redo && !metaKey;
   // Only a redo needs the text. Reading a long one at each step of an undo takes seconds.
   const before = has_redo_key && box.value;
-  let taken = has_redo_key && press("y", false);
-  if (!has_redo_key || box.value === before) taken = press("z", redo) || taken;
+  if (has_redo_key) press("y", false);
+  if (!has_redo_key || box.value === before) press("z", redo);
+  watcher.disconnect();
+  if (changed === undefined) return !has_own_history(host) && execute(win, command);
   // An editor that takes the key walks a history of its own, where one step can be several edits.
-  if (taken) box.sure_steps_ = 0;
-  return taken || (!has_own_history(host) && execute(win, command));
+  box.sure_steps_ = 0;
+  // An editor that draws late shows no change yet for a real step, so there a taken key has to do.
+  return changed || !!host.closest(DRAWS_LATE);
 }
 
 // A change of the text from `start` to `end`, small enough for one selection.

@@ -108,6 +108,18 @@ for (const [name, make] of Object.entries(kits)) {
     assert.equal(box.value, "bc");
   });
 
+  test(`${name}: an undo or redo at the end of the history answers false`, () => {
+    const { root, adapter, box } = open("abc");
+    assert.equal(run_editor_command(adapter, root, "undo"), false);
+    assert.equal(run_editor_command(adapter, root, "redo"), false);
+    box.setSelectionRange(0, 1);
+    run_editor_command(adapter, root, "delete");
+    assert.equal(run_editor_command(adapter, root, "undo"), true);
+    assert.equal(run_editor_command(adapter, root, "undo"), false);
+    assert.equal(run_editor_command(adapter, root, "redo"), true);
+    assert.equal(run_editor_command(adapter, root, "redo"), false);
+  });
+
   test(`${name}: only the primary selection moves, and the other cursors stay through a move and an edit`, () => {
     const { root, adapter, box, cursors, primary } = open("one two three");
     cursors([{ anchor: 0, head: 0 }]);

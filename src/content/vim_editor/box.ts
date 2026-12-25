@@ -82,7 +82,10 @@ export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Elemen
 export function run_editor_command<Editor>(adapter: Adapter<Editor>, root: Element, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
   const editor = adapter.find_(root);
   if (!editor) return false;
-  if (command === "undo" || command === "redo") return adapter.history_(editor, command) !== false;
+  if (command === "undo" || command === "redo") {
+    const was = adapter.text_(editor);
+    return adapter.history_(editor, command) ?? adapter.text_(editor) !== was;
+  }
   const { start_, end_ } = range_of(adapter, editor);
   const insert = command === "insertText" ? text : "";
   adapter.replace_(editor, start_, end_, insert);

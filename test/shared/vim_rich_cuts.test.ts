@@ -36,9 +36,15 @@ function text_editor(text: string, redraws = false, white_space = "pre-wrap") {
   } as unknown as HTMLElement;
   const win = {
     MutationObserver: class {
-      observe() {}
+      at = 0;
+      observe() {
+        this.at = records.length;
+      }
+      disconnect() {}
       takeRecords() {
-        return records.splice(0);
+        const taken = records.slice(this.at);
+        this.at = records.length;
+        return taken;
       }
     },
     getSelection: () => selection,
@@ -59,7 +65,7 @@ function text_editor(text: string, redraws = false, white_space = "pre-wrap") {
         const next = data.slice(0, selection.anchorOffset) + insert + data.slice(selection.focusOffset);
         if (redraws) node = { nodeType: 3, data: next, length: Infinity };
         else node.data = next;
-        records = [{}];
+        records.push({});
         selection.setBaseAndExtent(node, at, node, at);
         return true;
       },
@@ -100,9 +106,15 @@ function block_editor(rows: [tag: string, text: string, chip?: "chip"][], on_com
   };
   const win = {
     MutationObserver: class {
-      observe() {}
+      at = 0;
+      observe() {
+        this.at = records.length;
+      }
+      disconnect() {}
       takeRecords() {
-        return records.splice(0);
+        const taken = records.slice(this.at);
+        this.at = records.length;
+        return taken;
       }
     },
     getSelection: () => selection,
@@ -120,7 +132,7 @@ function block_editor(rows: [tag: string, text: string, chip?: "chip"][], on_com
         const [head, tail] = [upper.text.data.slice(0, selection.anchorOffset), lower.text.data.slice(selection.focusOffset)];
         on_command();
         log.push(typed ? `${command} ${typed}` : command);
-        records = [{}];
+        records.push({});
         held.splice(first + 1, last - first);
         upper.text.data = head + typed + tail;
         let caret = upper;
@@ -292,7 +304,7 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
   const first = kept[0]!;
   const selection = { anchorNode: first, anchorOffset: 0, focusNode: first, focusOffset: 0, setBaseAndExtent: (anchorNode: Leaf, anchorOffset: number, focusNode: Leaf, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }) };
   const win = {
-    MutationObserver: class { observe() {} takeRecords() { return records.splice(0); } },
+    MutationObserver: class { at = 0; observe() { this.at = records.length; } disconnect() {} takeRecords() { const taken = records.slice(this.at); this.at = records.length; return taken; } },
     KeyboardEvent: class extends Event { constructor(type: string) { super(type, { cancelable: true }); } },
     navigator: { platform: "Linux" },
     getSelection: () => selection,
@@ -305,7 +317,7 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
         return { getClientRects: () => [{ left: 0, right: 0, top: 0, bottom: 0, width: 1 }], setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text };
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
-        records = [{}];
+        records.push({});
         if (command === "undo" || command === "redo") {
           const [from, to] = command === "undo" ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
           const step = from.pop();
@@ -502,7 +514,7 @@ test("a delete of the empty row below a split quote takes that row's own break a
     const host = item("body", [quote, row_break, item(tail, [text("Body"), item("br", [])])]);
     const selection = { anchorNode: host, anchorOffset: 0, focusNode: host, focusOffset: 0, setBaseAndExtent: (anchorNode: Item, anchorOffset: number, focusNode: Item, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }), getRangeAt: () => ({ setEndAfter: (node: Item) => void Object.assign(selection, { focusNode: node.parentNode, focusOffset: node.parentNode!.childNodes.indexOf(node) + 1 }) }) };
     const win = {
-      MutationObserver: class { observe() {} takeRecords() { return [{}]; } },
+      MutationObserver: class { observe() {} disconnect() {} takeRecords() { return [{}]; } },
       getSelection: () => selection,
       getComputedStyle: (element: Item) => ({ display: element.localName === "br" ? "inline" : "block", whiteSpace: "pre-wrap" }),
       document: {
