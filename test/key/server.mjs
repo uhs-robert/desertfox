@@ -282,6 +282,8 @@ export function start_server() {
     if (url.pathname === "/field") {
       return response.end(page(`field ${id}`, '<input id="field" autofocus>', "<script>addEventListener('load', () => document.getElementById('field').focus())</script>"));
     }
+    // A page with no doctype, which Firefox lays out in quirks mode.
+    if (url.pathname === "/quirks") return response.end(page(`quirks ${id}`).replace("<!doctype html>", ""));
     if (url.pathname === "/rich") return response.end(page(`rich ${id}`, rich_page(id).body));
     if (url.pathname === "/editor") return response.end(page(`editor ${id}`, editor_page(id).body));
     if (url.pathname === "/switch_field") {

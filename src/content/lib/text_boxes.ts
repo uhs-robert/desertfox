@@ -65,7 +65,8 @@ function drawn_box(range: Range, origin: number): ReturnType<BoxOf> {
 
 function range_boxes({ host_, edge_at_ }: RangeSource): BoxOf {
   const range = document.createRange();
-  const origin = host_.getBoundingClientRect().left - host_.scrollLeft;
+  // The element that scrolls the page has moved its own rectangle by its `scrollLeft` already, such as an editable body in a quirks-mode page.
+  const origin = host_.getBoundingClientRect().left - (host_ === document.scrollingElement ? 0 : host_.scrollLeft);
   return (from, to) => {
     const first = edge_at_(from);
     const last = edge_at_(to);

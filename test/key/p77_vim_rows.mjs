@@ -234,6 +234,28 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
       await poll_until("the box back at the caret", async () => (await scroll_top()) > 300);
     });
 
+  // In a quirks-mode page the body's `scrollLeft` is the page's. The keys alone scroll the page sideways.
+  await run_case("an editable body in a quirks-mode page that scrolls sideways keeps the column over a short line", async () => {
+    const id = "vr_quirks";
+    await open_page("quirks", id, { new_tab: true });
+    await wait_takes_keys(id);
+    const long = "abcdefghi ".repeat(39);
+    const html = [long, "xy", long, long].map((line) => `<p style="margin:0">${line}</p>`).join("");
+    await in_active_tab(`document.body.innerHTML = ${JSON.stringify(html)}; document.body.style.cssText = "width:400ch;font:16px monospace"; document.body.contentEditable = "true"; document.body.focus(); getSelection().collapse(document.querySelector("p").firstChild, 0); 0`);
+    await wait_label(id, "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label(id, "VIM [N]");
+    const place = () => in_active_tab(`((s) => [...document.querySelectorAll("p")].indexOf(s.focusNode.parentElement) + ":" + s.focusOffset)(getSelection())`);
+    const wait_place = (expected) => poll_until(`the caret at ${expected}`, async () => (await place()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await place()}`); });
+    await press_keys("g", "g", "3", "0", "0", "l");
+    await wait_place("0:300");
+    expect((await in_active_tab(`document.compatMode + " " + (scrollX > 0)`)) === "BackCompat true", "the page is not a quirks-mode page scrolled sideways");
+    for (const expected of ["1:1", "2:300", "3:300"]) {
+      await press_keys("j");
+      await wait_place(expected);
+    }
+  });
+
   await run_case("a textarea scrolled past its first rows still moves by row", async () => {
     const lines = Array.from({ length: 20 }, (_, row) => `row ${row} has words that wrap`);
     await vim_with("vr_scroll", "textarea", lines);
