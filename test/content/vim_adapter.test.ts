@@ -1611,6 +1611,63 @@ test("an editor that takes a redo with nothing to redo for an undo brings a Repl
   }
 });
 
+// An editor that keeps a Replace run in one entry of its own history, after `x` and a bold. The run comes back to its first text once, so `u` looks for that text again past the entry.
+async function run_after_bold(exec_of: (box: FakeBox, exec: Exec) => Exec = (_, exec) => exec) {
+  const s = setup("one two", 0);
+  const session = create_session({ ...s.deps, exec: exec_of(s.box, s.deps.exec!) });
+  session.start();
+  const press_key = (key: string) => session.run([key], undefined, undefined) as Promise<{ ok: boolean; message?: string }>;
+  await press_key("x");
+  s.box.undo_stack.push(s.box.snapshot());
+  const entries_with_bold = s.box.undo_stack.length;
+  await press_key("R");
+  for (const key of ["b", "<Backspace>", "c", "d", "<Escape>"]) session.on_token(key);
+  s.box.undo_stack.splice(entries_with_bold + 1);
+  return { box: s.box, press_key, entries_with_bold };
+}
+
+test("u of a Replace run that came back to its first text keeps a bold made before it, and one Ctrl+R brings the run back", async () => {
+  const { box, press_key, entries_with_bold } = await run_after_bold();
+  for (const _ of [1, 2]) {
+    assert.equal((await press_key("u")).ok, true);
+    assert.deepEqual([box.value, box.undo_stack.length], ["ne two", entries_with_bold], "the bold stays");
+    await press_key("<C-r>");
+    assert.equal(box.value, "cd two");
+  }
+});
+
+test("u of that run at the start of a history whose editor still takes the key leaves the run undone", async () => {
+  const s = setup("one two", 0);
+  const exec = s.deps.exec!;
+  // Quill takes an undo key with nothing to undo.
+  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) || command === "undo" });
+  session.start();
+  await session.run(["R"], undefined, undefined);
+  for (const key of ["b", "<Backspace>", "c", "d", "<Escape>"]) session.on_token(key);
+  s.box.undo_stack.splice(1);
+  await session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "one two");
+  await session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "cde two");
+});
+
+test("a page that writes while u takes its extra step back loses no typed text", async () => {
+  let writes = true;
+  const { box, press_key } = await run_after_bold((target, exec) => (command, text) => {
+    const took = exec(command, text);
+    if (command === "redo" && writes) {
+      writes = false;
+      page_writes(target, "0");
+    }
+    return took;
+  });
+  Object.assign(box, { rich_: true });
+  assert.match((await press_key("u")).message!, /could not return$/);
+  assert.equal(box.value, "cd two");
+  assert.equal((await press_key("<C-r>")).message, "Nothing to redo");
+  assert.equal(box.value, "cd two");
+});
+
 test("a Replace run that Backspace took back to its first text twice is one u, and the next u takes the command before it", async () => {
   const s = setup("hello", 0);
   await type(s, "x", "R", ..."abcdefgh", ...Array<string>(8).fill("<Backspace>"), "b", "<Backspace>", "<Escape>");
