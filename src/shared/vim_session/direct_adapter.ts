@@ -102,10 +102,11 @@ export function edit_between(now: string, text: string): Edit {
   return { start, end, insert: text.slice(start, last) };
 }
 
-// The caret one character left of where an insert ended, but not past the start of its row: where Vim leaves it on Escape.
+// The caret one character left of where an insert ended, but not past the start of its row: where Vim leaves it on Escape. A caret that stays is set again too, since Firefox scrolls a textarea to its caret only when the selection is set.
 export function step_left(box: TextBox): void {
   const at = caret_of(box);
-  if (at > 0 && box.value[at - 1] !== "\n") place_caret(box, at - (/[\udc00-\udfff]/.test(box.value[at - 1]!) && /[\ud800-\udbff]/.test(box.value[at - 2] ?? "") ? 2 : 1));
+  const stays = !at || box.value[at - 1] === "\n";
+  place_caret(box, stays ? at : at - (/[\udc00-\udfff]/.test(box.value[at - 1]!) && /[\ud800-\udbff]/.test(box.value[at - 2] ?? "") ? 2 : 1));
 }
 
 // A caret in normal mode stands on a character, so one past the end of a line or the text is clamped back.
