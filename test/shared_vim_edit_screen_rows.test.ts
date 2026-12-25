@@ -89,8 +89,25 @@ test("g0 g^ and g$ go to the ends of the row, and 0 ^ $ stay on the line", () =>
   assert.equal(run("abcde|fghij", "dg$"), "abcde|ij");
   assert.equal(run("abcde|fghij", "dg0"), "abcd|fghij");
   assert.equal(run("a|bcdefghij", "g$j"), "abcdefg|hij");
-  // `g$` then stays at the row ends without ever taking a line break.
+  // `g$` keeps the column it lands on, so the `j` takes no line break.
   assert.equal(shown(press(wrapped("|abcdefgh\nij"), "vg$jd")), "|\nij");
+});
+
+test("after a plain g$ the caret keeps its column, and after a counted one it goes to the end of each row", () => {
+  assert.equal(run("|abc\ndefgh", "g$gj", { width: 10 }), "abc\nde|fgh");
+  assert.equal(run("|abcde\nab\nabcdefghij", "g$gjgj", { width: 10 }), "abcde\nab\nabcd|efghij");
+  assert.equal(run("|abc\ndefgh", "g$dgj", { width: 10 }), "ab|fgh");
+  assert.equal(run("|abc\ndefgh\nijklmnop", "2g$gj", { width: 10 }), "abc\ndefgh\nijklmno|p");
+  assert.equal(run("|abc\ndefgh\nijklmnop", "2g$dgk", { width: 10 }), "a|b\nijklmnop");
+  // The last row has no row below for the count, and the caret still goes to its end.
+  assert.equal(run("abcd|efgh", "2g$"), "abcdefg|h");
+});
+
+test("after $ an operator with gj or gk takes the last character of the row it reaches", () => {
+  for (const [start, keys] of [["|abc\ndef", "$ygj"], ["abc\n|def", "$ygk"]] as const) assert.equal(press(wrapped(start, { width: 10 }), keys).state.registers['"']!.text, "c\ndef", keys);
+  assert.equal(run("|abc\ndef", "$dgj", { width: 10 }), "a|b");
+  assert.equal(run("|abc\ndef", "$cgjX<Escape>", { width: 10 }), "ab|X");
+  assert.equal(run("|ab\ncd\nefgh\nij", "$d2gj"), "|a\nij");
 });
 
 test("v moves by rows, V and Ctrl-V keep lines of the text", () => {
