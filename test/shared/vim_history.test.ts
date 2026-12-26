@@ -82,6 +82,18 @@ test("a row split with no command of its own that breaks off is not taken twice"
   assert.equal(page.box.value, "abcd");
 });
 
+test("a split that breaks off among pastes takes back no more of them than the count asked for", async () => {
+  const page = open_undo_page("bare", "abcd\nkeep me");
+  await page.press("0x");
+  page.paste("AAA ");
+  page.page.tears_next_split = true;
+  page.paste("one\n");
+  page.paste("two ");
+  await walks(page, [["2u", "AAA bcd\nkeep me"]]);
+  assert.equal((await page.press("u")).message, "Nothing to undo");
+  assert.equal(page.box.value, "AAA bcd\nkeep me");
+});
+
 test("u and Ctrl+R of a bold are steps of their own and say nothing", async () => {
   for (const kind of ["bare", "editor"] as const) {
     const page = open_undo_page(kind, "abc");

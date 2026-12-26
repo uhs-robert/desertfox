@@ -346,11 +346,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       } else {
         const history = history_of(target, undefined, key);
         const below = history.places_[history.at_ + (is_undo ? -1 : 1)];
+        const way = (is_undo ? history.places_[history.at_] : below)?.way_;
         // Only an undo of this walk may say so, or a real end of the history would pass for broken off.
         target.undo_broke_off_ = false;
         took = walk_place(history, target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
-        // Broken off at its first step, a walk answers as at the end of the history, though the page changed. With no place to reach, what shows is kept.
-        if (!took && target.undo_broke_off_) took = below?.text_ ?? target.value;
+        // Broken off at its first step, a walk answers as at the end of the history, though the page changed. What shows is kept where there is no place to reach, or a loose way to it: that one can be many steps of the page long, and its text would take back edits that no `u` asked for.
+        if (!took && target.undo_broke_off_) took = (way?.loose_ ? undefined : below?.text_) ?? target.value;
       }
       if (strayed || typeof took === "string") {
         const outcome = lost(took as string);
