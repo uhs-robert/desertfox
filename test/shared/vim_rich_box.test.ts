@@ -7,6 +7,7 @@ import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 const commands: string[] = [];
 type Change = { type: "childList" | "characterData" | "attributes"; target: unknown };
 const changes: Change[] = [];
+const observing = new Set<object>();
 const selected: unknown[][] = [];
 let selected_by: (from: number, to: number) => void = () => {};
 // The flat index of each `<br>` of the host in `run_logged`, and whether the last selection holds one.
@@ -32,8 +33,11 @@ const win = {
     attributes = false;
     observe(_host: unknown, options: MutationObserverInit) {
       [this.at, this.attributes] = [changes.length, !!options.attributes];
+      observing.add(this);
     }
-    disconnect() {}
+    disconnect() {
+      observing.delete(this);
+    }
     takeRecords() {
       const taken = changes.slice(this.at).filter(({ type }) => type !== "attributes" || this.attributes);
       this.at = changes.length;
@@ -263,6 +267,14 @@ test("a step that only formats is a step, and a key nobody takes is none", () =>
   assert.equal(run_command(win, none.host, none.box, "undo"), false);
 });
 
+test("an undo or redo leaves no observer on the editor", () => {
+  const editor = editor_host([], { binds: ["C-z"] });
+  const before = observing.size;
+  run_command(win, editor.host, editor.box, "undo");
+  run_command(win, editor.host, editor.box, "redo");
+  assert.equal(observing.size, before);
+});
+
 test("a key an editor takes at the end of its history and changes nothing for is no step", () => {
   const quill = editor_host([], { swallows: ["C-z", "C-S-Z"] });
   assert.equal(run_command(win, quill.host, quill.box, "undo"), false);
@@ -290,8 +302,8 @@ test("on a bare host that changes on every key the browser's undo still runs, an
   assert.deepEqual(commands, ["undo"]);
 });
 
-test("Lexical and Draft.js can draw after the key, so a key they take is a step although nothing shows yet", () => {
-  for (const root of ["[data-lexical-editor]", ".DraftEditor-root"]) {
+test("Lexical, Draft.js and an editor that is not listed can draw after the key, so a key they take is a step although nothing shows yet", () => {
+  for (const root of ["[data-lexical-editor]", ".DraftEditor-root", "none"]) {
     const late = editor_host([], { swallows: ["C-z", "C-y", "C-S-Z"], root });
     assert.equal(run_command(win, late.host, late.box, "undo"), true, root);
     assert.equal(run_command(win, late.host, late.box, "redo"), true, root);
