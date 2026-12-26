@@ -60,10 +60,13 @@ export const has_own_vim = (element: Element | null): boolean => {
   return !!(/vim/.test(key_map as string) || (root?.matches(".monaco-editor") && document.querySelector(".vim-notification")) || element?.closest(".cm-editor:has(.cm-vimCursorLayer)"));
 };
 
+// The editing hosts of Draft.js and Slate. Vim mode's edits lose or damage text there, so it stays out.
+const DRAFT_OR_SLATE_HOST = ".public-DraftEditor-content,[data-slate-editor]";
+
 // Which focused elements vim mode can take: the ones with a caret API, email and number, where the `vim_virtual` bundle keeps the caret, and the host of a contenteditable box, which the `vim_rich` bundle reads. The host is the element that takes the focus and the typing, not a child inside it. Dates stay insert only. A disabled box takes no keys.
 // A number field that shows text which is no number (`1e`, `-`) reads an empty value, so the mode does not start there. A session keeps it (`in_session`), because typing a number in its insert passes through such text (`-3.5` through `-`).
 // An email or number field (no caret API) in a closed shadow root or with right-to-left text stays insert only: the bundle hears none of the closed root's events, and its drawing measures left to right.
 export const takes_vim_mode = (element: Element | null, in_session?: boolean): boolean =>
-  (((element as HTMLElement | null)?.isContentEditable && !element!.parentElement?.isContentEditable) ||
+  (((element as HTMLElement | null)?.isContentEditable && !element!.parentElement?.isContentEditable && !element!.matches(DRAFT_OR_SLATE_HOST)) ||
     ((element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && (in_session || !element.validity.badInput))) &&
   !(has_own_vim(element) || ((element as HTMLInputElement).selectionStart === null && ((element!.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element!).direction === "rtl")));

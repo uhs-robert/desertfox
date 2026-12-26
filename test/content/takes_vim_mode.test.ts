@@ -14,10 +14,11 @@ type Page = { CodeMirror?: { getOption: () => string }; env?: { editor: { getKey
 const page_of_root = (root: string, own: string | undefined): Page | undefined =>
   own === undefined ? undefined : root === ".CodeMirror" ? { CodeMirror: { getOption: () => own } } : root === ".ace_editor" ? { env: { editor: { getKeyboardHandler: () => ({ $id: own }) } } } : undefined;
 
-const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[]; own?: string } = {}) =>
+const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[]; own?: string; marker?: string } = {}) =>
   ({
     isContentEditable: init.editable ?? true,
     parentElement: { isContentEditable: init.parent_editable ?? false },
+    matches: (selector: string) => !!init.marker && selector.split(",").includes(init.marker),
     closest: (selector: string) => {
       const root = (init.roots ?? []).find((name) => selector.split(",").includes(name));
       return root ? { matches: (own: string) => own === root, wrappedJSObject: page_of_root(root, init.own) } : null;
@@ -32,6 +33,10 @@ test("the editing host of a contenteditable box takes vim mode", () => {
 test("a child inside an editing host and a contenteditable=false element do not", () => {
   assert.equal(takes_vim_mode(host({ parent_editable: true })), false);
   assert.equal(takes_vim_mode(host({ editable: false })), false);
+});
+
+test("the host of a Draft.js or a Slate editor does not", () => {
+  for (const marker of [".public-DraftEditor-content", "[data-slate-editor]"]) assert.equal(takes_vim_mode(host({ marker })), false, marker);
 });
 
 test("a host inside the root of a code editor does", () => {
