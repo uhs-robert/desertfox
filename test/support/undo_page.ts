@@ -125,6 +125,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
       to.length = 0;
       [field.value, field.undo_broke_off_, page.has_no_selection] = [step.text, true, true];
       if (page.break_rewraps) field.bolds++;
+      page.on_history();
       return false;
     }
     const was = field.value;
