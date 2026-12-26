@@ -24,8 +24,8 @@ function start(host: PageHostApi): void {
       return box && run_command(window, element as HTMLElement, box, command, text);
     },
   });
-  // Also for a box that vim mode never saw, since its edits lie in the same history.
-  window.addEventListener("input", (event) => rich.box_(event.composedPath()[0] as Element)?.count_edit_(), true);
+  // Also for a box that vim mode never saw, since its edits lie in the same history. An event that a page script sends is no edit.
+  window.addEventListener("input", (event) => event.isTrusted && rich.box_(event.composedPath()[0] as Element)?.count_edit_(), true);
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
   host.register_handler_("vim_rich.ready", () => {});
 }

@@ -652,6 +652,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     ["vim commands", ["x", "x", "x"], [p("xyz"), p("wxyz"), p("vwxyz"), p("uvwxyz")]],
     ["a vim change", ["c", "w", "n", "-k", "Escape"], [p("n"), "<p><br></p>", p("uvwxyz")]],
     ["typing in insert mode", ["n", "e", "w"], [p("newuvwxyz"), p("uvwxyz")]],
+    ["text typed by the page", [], [p("newuvwxyz"), p("uvwxyz")]],
     ["a bold by the page", [], ["<p><b>uvwxyz</b></p>", p("uvwxyz")]],
   ])
     await run_case(`two boxes: after ${name} in the other box, u takes one step of the page for each key, also with a count, and then the command here`, async () => {
@@ -660,8 +661,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await press(["x"], [p("bcdef"), p("uvwxyz")]);
       const is_vim = name.includes("vim");
       await go("b", is_vim);
-      // As a toolbar does it, or the page's own Ctrl+B: Firefox binds no key to it here.
-      if (!edit.length) await in_active_tab(`getSelection().selectAllChildren(document.getElementById("b").firstChild); document.execCommand("bold"); 0`);
+      // The commands of a page script, as a toolbar gives them. Firefox binds no key to bold here.
+      if (name === "text typed by the page") await in_active_tab(`document.execCommand("insertText", false, "new"); 0`);
+      if (name === "a bold by the page") await in_active_tab(`getSelection().selectAllChildren(document.getElementById("b").firstChild); document.execCommand("bold"); 0`);
       await press(edit, [p("bcdef"), texts[0]]);
       await go("a");
       for (const [nth, text] of texts.slice(1).entries()) await press(nth ? ["3", "u"] : ["u"], [p("bcdef"), text], "Nothing to undo");
@@ -684,6 +686,16 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(["c", "w", "n", "-k", "Escape"], [p("n def"), p("vwxyz")]);
     await press(["u"], [p("xy def"), p("vwxyz")]);
     await press(["u"], [p("xy def"), p("uvwxyz")], "Nothing to undo");
+  });
+
+  await run_case("two boxes: input events that a page script sends are no edits, and u still takes the whole command", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_sent", p("abc def"), p("uvwxyz"));
+    // To the other box and to a child of this one, after each real event, so also in the middle of a walk.
+    await in_active_tab(`document.addEventListener("input", (event) => { if (event.isTrusted) for (const target of [document.getElementById("b"), document.getElementById("a").firstChild]) target.dispatchEvent(new InputEvent("input", { bubbles: true })); }); 0`);
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+    await press(["u"], [p("abc def"), p("uvwxyz")]);
+    await press(CTRL("r"), [p("xy def"), p("uvwxyz")]);
   });
 
   await run_case("two boxes: a Replace run in one takes nothing of a run that the other had open", async () => {
