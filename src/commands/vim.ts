@@ -13,7 +13,7 @@ const IN_VIM = { bridge: false, runs_in: "content", repeatable: false, modes: ["
 
 define("vim.enter", {
   label: "Vim mode",
-  intent: "Stop typing in the text box and keep the cursor there. This is normal mode inside the box, as in vim. It works in a text area, in a text, search, url, tel, password, email or number box, and in a rich text editing area, and does nothing in any other field. Escape leaves the box. In the command line it starts the same mode on the line, and Escape there closes the line.",
+  intent: "Stop typing in the text box and keep the cursor there. This is normal mode inside the box, as in vim. It works in a text area, in a text, search, url, tel, password, email or number box, and in a rich text editing area other than a Draft.js or Slate editor, and does nothing in any other field. Escape leaves the box. In the command line it starts the same mode on the line, and Escape there closes the line.",
   bridge: false,
   runs_in: "content",
   repeatable: false,
