@@ -37,7 +37,6 @@ function setup(texts: string[], { wrap = (field: Field): Field => field, on_inpu
   });
   const session = create_session<Field>({
     key_read_: macro.key_read_,
-    kept_groups_: undo.take_,
     focused_: () => page.field,
     as_box_: (field) => field?.box,
     is_secret_: () => !!page.field.secret,
@@ -356,12 +355,13 @@ test("a page that formats the earlier text of a replay again keeps its own form"
   assert.equal(box.value, "1,234");
 });
 
-// An editor that keeps each run of edits as one entry, as ProseMirror does with edits less than 500 ms apart. `cut` starts a new entry.
-function merging(rich = false) {
+// An editor that keeps each run of edits as one entry, as ProseMirror does with edits less than 500 ms apart. `cut` starts a new entry. A `code` editor answers whether its text changed.
+function merging(kind: "plain" | "rich" | "code" = "plain") {
   const state = { entries: [] as string[], redo: [] as string[], open: false };
   const wrap = (field: Field): Field => {
     const { box, exec } = field;
-    if (rich) Object.assign(box, { writable_: (text: string) => text, rich_: true });
+    if (kind === "rich") Object.assign(box, { writable_: (text: string) => text, rich_: true });
+    if (kind === "code") Object.assign(box, { own_history_: true });
     return {
       ...field,
       exec: (command, text) => {
@@ -375,9 +375,10 @@ function merging(rich = false) {
         const [from, to] = command === "undo" ? [state.entries, state.redo] : [state.redo, state.entries];
         const next = from.pop();
         if (next === undefined) return false;
-        to.push(box.value);
+        const was = box.value;
+        to.push(was);
         box.value = next;
-        return true;
+        return kind !== "code" || next !== was;
       },
     };
   };
@@ -385,25 +386,51 @@ function merging(rich = false) {
 }
 
 test("an editor that merges the edits of the replay does not lose the user's older edits with them", async () => {
-  const { wrap, cut } = merging(true);
-  const { box, replay, key } = setup(["abcdefgh"], { wrap });
+  // A code editor has no formats to read, so only the text says that the count of the replay is too high.
+  for (const kind of ["rich", "code"] as const) {
+    const { wrap, cut } = merging(kind);
+    const { box, replay, key } = setup(["abcdefgh"], { wrap });
+    key("x");
+    cut();
+    key("x");
+    cut();
+    await replay("x x x", "i", "insert:z", "Escape");
+    assert.equal(box.value, "zfgh");
+    for (const _ of [1, 2]) {
+      key("u");
+      assert.equal(box.value, "cdefgh", kind);
+      key("<C-r>");
+      assert.equal(box.value, "zfgh", kind);
+    }
+    key("u", "u");
+    assert.equal(box.value, "bcdefgh", `${kind}: the older edits are still two commands`);
+    key("u");
+    assert.equal(box.value, "abcdefgh", kind);
+  }
+});
+
+test("a replay that the editor merged in part goes back whole, also where its text shows again on the way", async () => {
+  const { wrap, cut } = merging("code");
+  const { box, play, end, key } = setup(["aaab"], { wrap });
   key("x");
   cut();
-  key("x");
+  // Two entries for four edits, and the first changes nothing in the end.
+  await play("i", "insert:a <Backspace>", "Escape");
   cut();
-  await replay("x x x", "i", "insert:z", "Escape");
-  assert.equal(box.value, "zfgh");
+  await play("x x");
+  end();
+  assert.equal(box.value, "b");
   key("u");
-  assert.equal(box.value, "cdefgh");
+  assert.equal(box.value, "aab");
   key("<C-r>");
-  assert.equal(box.value, "zfgh");
-  key("u", "u", "u");
-  assert.equal(box.value, "abcdefgh");
+  assert.equal(box.value, "b");
+  key("u", "u");
+  assert.equal(box.value, "aaab");
 });
 
 test("a rich editor that merged the replay into the edit before it takes one step, and any other gets the text back", async () => {
   for (const [kind, expected] of [["rich", "abcdef"], ["plain", "bcdef"], ["filtered", "bcdef"]] as const) {
-    const { wrap } = merging(kind === "rich");
+    const { wrap } = merging(kind === "rich" ? kind : "plain");
     const { box, replay, key } = setup(["abcdef"], { wrap });
     // A plain box that shares registers with a rich one filters its text and has no formats to lose.
     if (kind === "filtered") Object.assign(box, { writable_: (text: string) => text });
@@ -436,10 +463,9 @@ test("in a secret field u after a replay of only u brings the edit back", async 
 });
 
 test("a secret field goes back in one step and keeps no text, and an edit in between ends that", async () => {
-  const { box, fields, page, replay, key, undo } = setup(["secret"]);
+  const { box, fields, page, replay, key } = setup(["secret"]);
   fields[0]!.secret = true;
   await replay("x x", "x");
-  assert.equal(undo.take_("not its text")?.undo_.length, 1, "it has no text to compare");
   await replay("x");
   key("u");
   assert.equal(box.value, "ret");
@@ -454,11 +480,10 @@ test("a secret field goes back in one step and keeps no text, and an edit in bet
 });
 
 test("a field that turns secret during the replay keeps no text either", async () => {
-  const { box, fields, play, end, undo, key } = setup(["secret"]);
+  const { box, fields, play, end, key } = setup(["secret"]);
   await play("x x");
   fields[0]!.secret = true;
   end();
-  assert.equal(undo.take_("not its text")?.undo_.length, 1);
   await play("x");
   end();
   key("u");

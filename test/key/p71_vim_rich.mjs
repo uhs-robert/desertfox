@@ -534,6 +534,74 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await poll_until("the markup back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
     });
 
+  // Each case sets its own markup, and the history of the page then holds what the case did alone. `settled` waits past the key, so a walk that goes on is seen.
+  async function enter_with(page_id, markup, caret_node) {
+    await enter(page_id);
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    const toast = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? "").join("")`);
+    const wait_html = (what, test) => poll_until(what, async () => test(await html())).catch(async (error) => { throw new Error(`${error.message}: ${await html()} ${await toast()}`); });
+    await in_active_tab(`{ const box = document.getElementById("box"); box.innerHTML = ${JSON.stringify(markup)}; getSelection().collapse(${caret_node}, 0); } 0`);
+    const settled = async (keys, expected) => {
+      await press_keys(...keys);
+      await wait_html(`${JSON.stringify(expected)} after ${keys}`, (now) => now === expected);
+      await sleep(150);
+      expect((await html()) === expected, `${keys} went on to ${await html()}`);
+    };
+    // A Replace run: every key of it, then Escape. The markup it made.
+    const run = async (keys) => {
+      const before = await html();
+      await press_keys(...keys);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_html(`a change by ${keys}`, (now) => now !== before);
+      return html();
+    };
+    const bold = async (index) => {
+      await in_active_tab(`{ const box = document.getElementById("box"); getSelection().selectAllChildren(box.children[${index}]); document.execCommand("bold"); getSelection().collapse(box.children[${index}].querySelector("b").firstChild, 0); } 0`);
+      return html();
+    };
+    return { settled, run, bold, html, toast };
+  }
+
+  // Firefox makes one step of two Enters in a row, and takes more steps than keys for a count over new rows. The text is longer than what the count types: Firefox's own undo damages a row that such a run used up (docs/firefox-behavior.md).
+  for (const [name, keys] of [["two Enters", ["R", "a", "-k", "Return", "-k", "Return", "b"]], ["a count over new rows", ["3", "R", "a", "-k", "Return", "b"]]]) {
+    await run_case(`plain: u of a Replace run with ${name} takes the run and keeps a bold made just before it, also after Ctrl+R`, async () => {
+      const { settled, run, bold } = await enter_with(`rich_plain_replace_bold_${keys.length}_${keys[0]}`, "<p>abc def</p>", "box.firstChild.firstChild");
+      const bolded = await bold(0);
+      const made = await run(keys);
+      for (const _ of [1, 2]) {
+        await settled(["u"], bolded);
+        await settled(CTRL("r"), made);
+      }
+    });
+  }
+
+  await run_case("plain: u and Ctrl+R of a bold take the bold alone and say nothing", async () => {
+    const { settled, bold, toast } = await enter_with("rich_plain_bold", "<p>hello</p>", "box.firstChild.firstChild");
+    const made = "<p>ello</p>";
+    await settled(["x"], made);
+    const bolded = await bold(0);
+    for (const _ of [1, 2]) {
+      await settled(["u"], made);
+      await settled(CTRL("r"), bolded);
+    }
+    expect(!/Nothing to/.test(await toast()), `a bold was no step: ${await toast()}`);
+    await settled(["2", "u"], "<p>hello</p>");
+  });
+
+  // A blank typed beside a blank at the edge of a style run takes two steps, and the first one changes no text.
+  await run_case("plain: u of a Replace run whose first step changes no text leaves no step of it for the run before", async () => {
+    const markup = "<p><b>ab</b> <br>c</p><p>tail</p>";
+    const { settled, run } = await enter_with("rich_plain_replace_blank", markup, "box.lastChild.firstChild");
+    const older = await run(["R", "q", "r", "s"]);
+    await press_keys("k", "k", "$");
+    const made = await run(["R", "-k", "space", "-k", "space"]);
+    await settled(["u"], older);
+    await settled(["u"], markup);
+    await settled(CTRL("r"), older);
+    await settled(CTRL("r"), made);
+  });
+
   // The caret is the node of the selection and the offset in it.
   for (const [name, rows, keys, after, caret] of [
     ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],

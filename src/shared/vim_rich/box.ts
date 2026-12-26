@@ -22,6 +22,9 @@ export type RichBox = {
   // `writable_text`, which keeps the placeholder of an image or a chip out of every text the session writes (see `TextBox`).
   writable_: (text: string, in_block?: boolean) => string;
   readonly rich_: true;
+  // The markup of the host, and whether an editor keeps the history (see `TextBox`).
+  readonly form_: string;
+  readonly own_history_: boolean;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
   // How many steps of the browser's undo a command that stopped halfway takes at the least (see `TextBox`).
@@ -72,7 +75,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
       return focus < anchor ? "backward" : "forward";
     },
     maxLength: -1,
-    // An editor with a history of its own takes its steps as it likes, so no count of cuts holds there. Read when a group is recorded, not at each edit.
+    // An editor with a history of its own takes its steps as it likes, so no count of cuts holds there. Read when a command is recorded, not at each edit.
     get landed_cuts_() {
       return has_own_history(host) ? 0 : cuts_landed;
     },
@@ -91,6 +94,12 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     reveal_: (index) => reveal(win, host, current(), index),
     writable_: writable_text,
     rich_: true,
+    get own_history_() {
+      return has_own_history(host);
+    },
+    get form_() {
+      return host.innerHTML;
+    },
     setSelectionRange: (start, end, direction) => {
       const first = current().edge_at_(start);
       const last = current().edge_at_(end);
@@ -160,7 +169,8 @@ const has_own_history = (host: HTMLElement): boolean => !!host.closest(`${DRAWS_
 // On a Mac the redo key is Cmd+Shift+Z, which Quill binds too.
 // With Shift the key is `Z`, as a keyboard sends it for Ctrl+Shift+Z. ProseMirror looks up a lowercase `z` without its Shift when there is nothing to redo, and undoes a step.
 // Quill 1 reads a key by `keyCode` alone.
-// Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z, also when a handler took it.
+// A redo tries Ctrl+Y first, because a handler that does not look at Shift would undo on Ctrl+Shift+Z. That one follows only where Ctrl+Y changed nothing, or a redone bold would take the next step with it.
+// Quill binds Ctrl+Shift+Z everywhere and Ctrl+Y only on Windows, so it gets that key alone. A page that changes itself on every key could otherwise pass for a redo by Ctrl+Y.
 function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
   const metaKey = /Mac/.test(win.navigator.platform);
   // A taken key is no proof of a step, since Quill takes it at the end of its history too, and neither is the text, which a bold leaves alone. So the DOM has to say it, attributes included, which is where an editor can keep a format such as an alignment.
@@ -174,14 +184,15 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
     host.dispatchEvent(event);
     // Taken after each key, so what the page changes on a key that no handler took is not credited to the next one.
     const records = watcher.takeRecords();
-    if (event.defaultPrevented) changed ||= records.length > 0;
+    // The attributes of the host itself (a class for the focus, a state of the page) are no part of the text and its formats.
+    if (event.defaultPrevented) changed ||= records.some(({ type, target }) => type !== "attributes" || target !== host);
   };
   const redo = command === "redo";
-  const has_redo_key = redo && !metaKey;
+  const has_redo_key = redo && !metaKey && !host.closest(".ql-editor");
   // Only a redo needs the text. Reading a long one at each step of an undo takes seconds.
   const before = has_redo_key && box.value;
   if (has_redo_key) press("y", false);
-  if (!has_redo_key || box.value === before) press("z", redo);
+  if (!has_redo_key || (!changed && box.value === before)) press("z", redo);
   watcher.disconnect();
   if (changed === undefined) return !has_own_history(host) && execute(win, command);
   // An editor that takes the key walks a history of its own, where one step can be several edits.
@@ -295,7 +306,7 @@ const GUARD = "\u2060";
 
 const MAX_JOIN_MS = 1500;
 
-// One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one group. A placeholder that no cut could go around is left out of the typed text.
+// One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one command. A placeholder that no cut could go around is left out of the typed text.
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";

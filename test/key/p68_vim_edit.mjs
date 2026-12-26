@@ -207,6 +207,46 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await insert_then_undo(["o"], "xy", "foo two three!\nxy", "foo two three!");
   });
 
+  // Firefox joins the typing of the second insert to the first, so no step of the page ends between the two commands.
+  await run_case("u of two inserts that Firefox joined takes the whole change before them, and a Ctrl+Z into a change leaves u and Ctrl+R whole", async () => {
+    const page_id = "ve_undo_joined";
+    await vim_with(page_id, "abc def");
+    const insert = async (keys, typed, after) => {
+      await press_keys(...keys);
+      await wait_label(page_id, "VIM [I]");
+      await press_keys(...typed);
+      await wait_value("ta", after);
+    };
+    const settled = async (key, expected) => {
+      await press_keys(...key);
+      await wait_value("ta", expected);
+      await sleep(150);
+      expect((await value_of("ta")) === expected, `${key} went on to ${JSON.stringify(await value_of("ta"))}`);
+    };
+    await press_keys("0");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await insert(["c", "w"], "one", "one def");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await insert(["a"], ["-k", "space", "t", "w", "o"], "one two def");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await settled(["u"], "abc def");
+    await settled(CTRL("r"), "one two def");
+    await settled(["u"], "abc def");
+    await insert(["c", "w"], "xy", "xy def");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("i");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys(...CTRL("z"));
+    await wait_value("ta", " def");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await settled(CTRL("r"), "xy def");
+    await settled(["u"], "abc def");
+  });
+
   await run_case("R types over the text, Backspace puts it back, Escape counts, . types the net text and u undoes the whole run", async () => {
     await vim_with("ve_replace", "abcdefghij");
     await press_keys("0", "R", "x", "y", "z");

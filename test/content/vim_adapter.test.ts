@@ -1443,10 +1443,12 @@ test("a password gets no text typed in, and a rich box the text from before the 
   Object.assign(rich.box, { rich_: true });
   assert.match((await press(rich, "u")).message!, /could not return$/);
   assert.deepEqual(typed_in(rich), ['insertText "1234" @0-1']);
-  // A text field whose page turned it into a password after the edit.
+  // A text field whose page turned it into a password after the edit keeps no text to walk to, so `u` is one step of the page.
   const turned = await appended("12", "34", fills_empty);
   turned.deps.is_secret_ = () => true;
-  assert.equal((await press(turned, "u")).ok, false);
+  turned.log.length = 0;
+  await press(turned, "u");
+  assert.equal(turned.log.length, 1);
   assert.deepEqual(typed_in(turned), []);
 });
 
@@ -1543,7 +1545,7 @@ test("a bold made after a Replace run takes one u, which answers ok, and the nex
 test("the session keeps the last 20 Replace runs, as it does with other commands", async () => {
   const s = setup("a".repeat(60), 0);
   for (let run = 0; run < 25; run++) await type(s, "R", "b", "<Escape>", "l");
-  assert.equal(s.session.save().groups.length, 20);
+  assert.equal(s.session.save().history!.places.length, 21);
 });
 
 test("u of a Replace run types nothing into a password, or where the focus left the field during the walk", async () => {
@@ -1639,8 +1641,8 @@ test("u of a Replace run that came back to its first text keeps a bold made befo
 test("u of that run at the start of a history whose editor still takes the key leaves the run undone", async () => {
   const s = setup("one two", 0);
   const exec = s.deps.exec!;
-  // Quill takes an undo key with nothing to undo.
-  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) || command === "undo" });
+  // The box of an editor that takes an undo key with nothing to undo (Quill) answers false.
+  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) });
   session.start();
   await session.run(["R"], undefined, undefined);
   for (const key of ["b", "<Backspace>", "c", "d", "<Escape>"]) session.on_token(key);
@@ -1801,7 +1803,7 @@ test("a step that changes no text in the middle of a walk is taken back with the
 // An editor that takes the undo and redo keys also at the end of its history, as Quill does, and changes nothing there.
 const quill_session = (s: Setup) => {
   const exec = make_exec(s.box, s.log);
-  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) || command === "undo" || command === "redo" });
+  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) });
   session.start();
   return session;
 };

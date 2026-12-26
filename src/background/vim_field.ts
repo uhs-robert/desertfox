@@ -11,7 +11,7 @@ import { best_effort } from "../shared/swallow.ts";
 import type { Register, RegisterWrite } from "../shared/vim_edit/index.ts";
 import type { Exec, TextBox } from "../shared/vim_session/direct_adapter.ts";
 import { create_key_loop } from "../shared/vim_session/key_loop.ts";
-import type { SavedSession } from "../shared/vim_session/session.ts";
+import type { SavedHistory, SavedSession } from "../shared/vim_session/session.ts";
 import { yank_message } from "../shared/vim_session/yank_message.ts";
 import type { RegisterStore } from "./register_store.ts";
 import { create_write_queue } from "./store_turns.ts";
@@ -48,11 +48,11 @@ export type VimFieldDeps = {
   now: () => number;
 };
 
-// Version 2 added the optional `sure` to an undo group of the session. Version 3 keeps a Replace run with its texts, where it was a bare count: a count of an open run says nothing of the text it began at, so an older record is dropped.
-const RECORD_VERSION = 3;
+// Version 4 keeps the undo history as places with their texts, where it was two lists of groups. An older record is dropped and not converted: it lives until Firefox closes at the most, and the box keeps its text.
+const RECORD_VERSION = 4;
 // A session with no request for this long is dropped. The next key starts fresh from the box's text.
 export const VIM_FIELD_IDLE_MS = 10 * 60 * 1000;
-// A Replace run is one undo group with a step per character, so the steps are bounded by the box's longest text (1000 characters) and the record's size, not by the 20 groups.
+// A Replace run is one command with a step per character, so the steps are bounded by the box's longest text (1000 characters) and the record's size, not by the places of the session's history.
 const MAX_UNDO_STEPS = 1000;
 // A record over this drops its undo history before it is written.
 const MAX_RECORD_CHARS = 128 * 1024;
@@ -65,7 +65,12 @@ const PARTS: Record<string, VimFieldMode> = { visual: "vim_visual", visual_line:
 const is_int = (value: unknown): value is number => Number.isSafeInteger(value);
 const is_text_list = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 const is_step = (step: unknown): step is UndoStep => is_int((step as UndoStep | null)?.at) && typeof (step as UndoStep).removed === "string" && typeof (step as UndoStep).inserted === "string";
-const is_group = (group: unknown): boolean => is_int(group) || (typeof (group as { before?: unknown } | null)?.before === "string" && typeof (group as { after?: unknown }).after === "string" && is_int((group as { cap?: unknown }).cap) && is_int((group as { run?: unknown }).run ?? 0));
+// A walk takes the counts of a way as steps, so one that no session can have written is no count. A Replace run adds a step per key to its count, with no limit of its own.
+const MAX_WAY_COUNT = 100_000;
+const is_way = (way: unknown): boolean => Array.isArray(way) && way.length === 6 && way.every((count) => is_int(count) && count >= 0 && count <= MAX_WAY_COUNT);
+const is_place = (place: unknown): boolean => Array.isArray(place) && typeof place[0] === "string" && is_way(place[1]);
+const is_mark = (text: unknown): boolean => text === undefined || typeof text === "string";
+const is_history = (history: Partial<SavedHistory> | undefined): boolean => history === undefined || (Array.isArray(history?.places) && history.places.every(is_place) && is_int(history.at) && history.at in history.places && is_mark(history.floor) && is_mark(history.barred));
 
 // The session's state comes back into the engine, so a record of any other shape counts as none and never reaches it.
 function is_saved_session(saved: unknown): saved is SavedSession {
@@ -80,10 +85,7 @@ function is_saved_session(saved: unknown): saved is SavedSession {
     is_text_list(state.parse.typed) &&
     is_int(value!.ends?.anchor) &&
     is_int(value!.ends.caret) &&
-    Array.isArray(value!.groups) &&
-    value!.groups.every(is_group) &&
-    Array.isArray(value!.redo_groups) &&
-    value!.redo_groups.every(is_group) &&
+    is_history(value!.history) &&
     typeof value!.run_open === "boolean" &&
     typeof value!.mouse_selected === "boolean"
   );
@@ -348,7 +350,7 @@ export function create_vim_field(deps: VimFieldDeps) {
     };
     const answer_text = JSON.stringify(answer);
     let next: VimFieldRecord = { v: RECORD_VERSION, session: request.session, seq: request.seq, answer: answer_text, place: request.place, window_id, is_private, touched_at: deps.now(), box, typed_keys: half_typed_keys, held_keys: [...loop.held_keys()], session_state: saved };
-    if (JSON.stringify(next).length > MAX_RECORD_CHARS) next = { ...next, box: { ...box, undo: [], redo: [] }, session_state: { ...saved, groups: [], redo_groups: [] } };
+    if (JSON.stringify(next).length > MAX_RECORD_CHARS) next = { ...next, box: { ...box, undo: [], redo: [] }, session_state: { ...saved, history: undefined } };
     // The answer waits for the write, so it never gets ahead of the stored session. A failed write lands nothing, and the module ends the session.
     try {
       await write_entries(turn, [...entries.filter((entry) => entry.window_id !== window_id), next]);

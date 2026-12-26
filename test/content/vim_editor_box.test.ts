@@ -12,25 +12,27 @@ install_page_globals();
 install_key_globals();
 const page_window: { monaco?: unknown } = {};
 Object.assign(globalThis, { window: { wrappedJSObject: page_window } });
+const { create_session } = await import("../../src/shared/vim_session/session.ts");
 const { MAX_TEXT_LENGTH, accepts, create_editor_box, run_editor_command } = await import("../../src/content/vim_editor/box.ts");
 const { ace } = await import("../../src/content/vim_editor/ace.ts");
 const { cm5 } = await import("../../src/content/vim_editor/cm5.ts");
 const { cm6 } = await import("../../src/content/vim_editor/cm6.ts");
 const { monaco } = await import("../../src/content/vim_editor/monaco.ts");
 
-// One editor of each kind behind the same few handles. `steps` counts the undo steps of the editor, `cursors` the cursors other than the primary one, as flat ranges.
+// One editor of each kind behind the same few handles. `steps` counts the undo steps of the editor, `merge_last` joins its last step to the one before, `cursors` the cursors other than the primary one, as flat ranges.
 type Kit = {
   adapter: Adapter<never>;
   root: Element;
   text: () => string;
   steps: () => number;
+  merge_last: () => void;
   cursors: (list?: { anchor: number; head: number }[]) => { anchor: number; head: number }[];
   primary: (at: number) => void;
 };
 const kits: Record<string, (text: string) => Kit> = {
   cm5: (text) => {
     const editor = new FakeCm5(text);
-    return { adapter: cm5 as unknown as Adapter<never>, root: fake_root(editor), text: () => editor.text, steps: () => editor.done.length, cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
+    return { adapter: cm5 as unknown as Adapter<never>, root: fake_root(editor), text: () => editor.text, steps: () => editor.done.length, merge_last: () => void editor.done.pop(), cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
   },
   cm6: (text) => {
     const editor = new FakeCm6(text);
@@ -39,14 +41,14 @@ const kits: Record<string, (text: string) => Kit> = {
       adapter: cm6 as unknown as Adapter<never>,
       root: fake_cm6_root(editor),
       text: () => editor.text,
-      steps: () => editor.done.length,
+      steps: () => editor.done.length, merge_last: () => void editor.done.pop(),
       cursors: (list) => (list && set([editor.state.selection.main, ...list]), editor.state.selection.ranges.slice(1)),
       primary: (at) => set([{ anchor: at, head: at }, ...editor.state.selection.ranges.slice(1)]),
     };
   },
   ace: (text) => {
     const editor = new FakeAce(text);
-    return { adapter: ace as unknown as Adapter<never>, root: fake_ace_root(editor), text: () => editor.text, steps: () => editor.done.length, cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
+    return { adapter: ace as unknown as Adapter<never>, root: fake_ace_root(editor), text: () => editor.text, steps: () => editor.done.length, merge_last: () => void editor.done.pop(), cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
   },
   monaco: (text) => {
     const editor = new FakeMonacoEditor(text);
@@ -56,6 +58,7 @@ const kits: Record<string, (text: string) => Kit> = {
       root: fake_monaco_root(),
       text: () => editor.text,
       steps: () => editor.elements.length,
+      merge_last: () => void editor.elements.pop(),
       cursors: (list) => {
         if (list) editor.ranges = [editor.ranges[0]!, ...list];
         return editor.ranges.slice(1);
@@ -118,6 +121,39 @@ for (const [name, make] of Object.entries(kits)) {
     assert.equal(run_editor_command(adapter, root, "undo"), false);
     assert.equal(run_editor_command(adapter, root, "redo"), true);
     assert.equal(run_editor_command(adapter, root, "redo"), false);
+  });
+
+  test(`${name}: a history entry that changes no text does not end a walk early, so redo stays`, () => {
+    const { root, adapter, box, text, steps, merge_last } = open("one");
+    const edit = (start: number, end: number, insert: string) => (box.setSelectionRange(start, end), run_editor_command(adapter, root, "insertText", insert));
+    const session = create_session({
+      focused_: () => root,
+      as_box_: () => box,
+      is_secret_: () => false,
+      show_toast_: () => {},
+      set_mode_: () => {},
+      set_part_: () => {},
+      block: () => undefined,
+      indent: () => ({ width: 4, expand: true }),
+      load_block_: () => undefined,
+      hold_keys_: () => {},
+      drop_held_: () => {},
+      read_register_: async () => undefined,
+      write_registers_: () => {},
+      exec: (command, insert) => run_editor_command(adapter, root, command, insert),
+    });
+    const press = (key: string) => (session.run([key], undefined, undefined), text());
+    edit(0, 1, "o");
+    edit(0, 0, "P");
+    session.start();
+    // The delete goes into the step of the `P`, so no step shows the text between them, and the walk for it meets the entry that changes nothing.
+    assert.equal(press("x"), "Pne");
+    merge_last();
+    press("$");
+    assert.equal(press("x"), "Pn");
+    const made = steps();
+    assert.deepEqual([press("u"), press("u"), press("<C-r>"), press("<C-r>")], ["Pne", "one", "Pne", "Pn"]);
+    assert.equal(steps(), made, "nothing was typed in");
   });
 
   test(`${name}: only the primary selection moves, and the other cursors stay through a move and an edit`, () => {

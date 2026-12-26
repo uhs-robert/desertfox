@@ -8,6 +8,7 @@ export type EditorBox = {
   readonly selectionDirection: "forward" | "backward";
   readonly readOnly: boolean;
   maxLength: number;
+  own_history_: boolean;
   localName: string;
   setSelectionRange: (start: number, end: number, direction?: "forward" | "backward") => void;
 };
@@ -73,6 +74,7 @@ export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Elemen
       return adapter.read_only_(editor());
     },
     maxLength: -1,
+    own_history_: true,
     localName: "textarea",
     setSelectionRange: (start, end, direction) => (direction === "backward" ? adapter.select_(editor(), end, start) : adapter.select_(editor(), start, end)),
   };
