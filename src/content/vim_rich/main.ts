@@ -25,6 +25,7 @@ function start(host: PageHostApi): void {
     },
   });
   // Also for a box that vim mode never saw, since its edits lie in the same history. An event that a page script sends is no edit.
+  // An editor with a history of its own counts too: Firefox also records what the user types there in the shared one.
   // A form field inside an editing host is editable content too, but the browser keeps its history apart.
   window.addEventListener(
     "input",

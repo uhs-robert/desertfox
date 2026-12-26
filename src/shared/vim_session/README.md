@@ -24,6 +24,7 @@ Options for a host whose editor is not a plain field. The behavior is in `docs/d
 - A refused edit in a box that has it is undone also without `accept_changed_`.
 - `rich_: true` on a `TextBox`: its text has formats, so an undo that finds no way back puts the text from before the key back, not the wanted text. A plain box with `writable_` leaves it out.
 - `form_` and `own_history_` on a `TextBox`: the markup, which tells a step that only formats, and whether the page's editor keeps a history of its own.
+- `turn_` on a `TextBox`: grows with each edit in another box on the browser's shared undo history. Typing in an editor with `own_history_` counts there too.
 - `refusal_` on a `TextBox`: the reason for an edit the box did not take, for the toast. `run_command` of `vim_rich` sets it.
 
 Rule: never write the value with `.value =` or `setRangeText`. Both clear the page's undo stack.

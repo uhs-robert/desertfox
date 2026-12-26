@@ -297,12 +297,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     walk_turn = target.turn_;
     // The place a macro leads back from is still true when its text had to be typed.
     const lost = (goal: string): Outcome | undefined => {
-      const history = histories.get(key)!;
-      const { places_: places, at_: at } = history;
-      const far = places[is_undo ? at : at + 1];
       walking = undefined;
       strayed ||= focused_box() !== target;
       if (!strayed && !deps.is_secret_(target)) {
+        // A secret field can have none, and gets here only when the focus left it.
+        const history = histories.get(key)!;
+        const { places_: places, at_: at } = history;
+        const far = places[is_undo ? at : at + 1];
         if (target.value === goal) return (histories.set(key, history_at(target)), DONE);
         if (!target.rich_ && type_in(target, goal, key)) {
           if (far?.way_.replay_) {
@@ -315,6 +316,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         }
       }
       histories.delete(key);
+      // The page can move the focus while it refuses the text, and a second try would type into the other field.
+      strayed ||= focused_box() !== target;
       if (strayed) return { ok: false, message: `The focus left the field during the ${kind}` };
       let is_changed = false;
       if (!deps.is_secret_(target) && !shows_own_form(target, goal)) {
@@ -338,7 +341,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         took = !!done;
         // The way back is what the page took, which can be less than all of them.
         if (took) hidden ? histories.set(key, { ...kept!, hidden_: -done, undone_: is_undo }) : histories.delete(key);
-      } else took = walk_place(history_of(target), target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
+      } else took = walk_place(history_of(target, undefined, key), target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
       if (strayed || typeof took === "string") {
         const outcome = lost(took as string);
         if (outcome !== DONE) return outcome!;
@@ -349,8 +352,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       walked = true;
     }
     walking = undefined;
-    // Firefox selects the text it restores, so the caret goes to the start of the change.
-    if (walked) place_caret(target, caret_of(target));
+    // Firefox selects the text it restores, so the caret goes to the start of the change. A step that went into another box left the selection there, and typing would follow it.
+    if (walked || walk_turn !== target.turn_) place_caret(target, caret_of(target));
     return walked ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
