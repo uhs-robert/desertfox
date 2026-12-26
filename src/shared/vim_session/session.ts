@@ -99,10 +99,16 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   let sure = 0;
   // The box an undo or redo walks. A step that moved the focus to another editor ends the walk, so no step lands there.
   let walking: TextBox | undefined;
+  // The `turn_` of that box when the walk began.
+  let walk_turn: number | undefined;
   let strayed = false;
   const exec: Exec = (command, text) => {
     if (command !== "undo" && command !== "redo") landed += 3 * (text ?? "").split("\n").length;
-    else if (walking && focused_box() !== walking) return !(strayed = true);
+    else if (walking) {
+      if (focused_box() !== walking) return !(strayed = true);
+      // A step that went into another box ends the walk too. It stays undone, because with the focus here Firefox's redo of it can lose text.
+      return walk_turn === walking.turn_ && page_exec(command) && walk_turn === walking.turn_;
+    }
     return page_exec(command, text);
   };
   // An answer that comes late finds the session ended, or another box focused, and then edits nothing.
@@ -114,8 +120,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // An edit can move the focus, and a field that loses it has none any more, so what ends a command passes the field the command began in.
   const history_of = (target: TextBox, shot: Shot = shot_of(target), key = history_key()): History => {
     let history = histories.get(key);
-    if (history && !history.hidden_) look(history, shot);
-    else histories.set(key, (history = history_at(shot)));
+    if (history && !history.hidden_ && (target.own_history_ || history.turn_ === target.turn_)) look(history, shot);
+    else histories.set(key, (history = history_at(target, shot)));
     return history;
   };
   // The texts of a field that became a password since go with the first look at it. Asked with the check of the caller, which must hold for the whole key.
@@ -142,6 +148,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (!landing.ok && (deps.accept_changed_ || target.writable_)) {
       // An edit that moved the focus must not send the walk into the field it moved to.
       walking = target;
+      walk_turn = target.turn_;
       const steps = walk_history(target, "undo", before, exec, landed + 9, false, true);
       // An editor that merged the edit into the typing before it never shows the old text again, and that typing must not go.
       if (target.value !== before) walk_history(target, "redo", after, exec, steps, false);
@@ -180,7 +187,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     box = focused_box();
     if (saved.history) {
       const { at, floor, barred, places } = saved.history;
-      histories.set(history_key(), { at_: at, floor_: floor, barred_: barred, places_: places.map(([text_, [cap = 0, starts, least, exact, sure, loose]]) => place_of({ text_, form_: undefined }, { cap_: cap, starts_: starts || 1, least_: least || 1, exact_: exact || 0, sure_: sure || 0, loose_: !!loose })) });
+      histories.set(history_key(), { turn_: box?.turn_, at_: at, floor_: floor, barred_: barred, places_: places.map(([text_, [cap = 0, starts, least, exact, sure, loose]]) => place_of({ text_, form_: undefined }, { cap_: cap, starts_: starts || 1, least_: least || 1, exact_: exact || 0, sure_: sure || 0, loose_: !!loose })) });
     }
     insert = rest && box && { ...rest, box, before: rest.before === undefined ? undefined : { text_: rest.before, form_: undefined } };
   }
@@ -263,7 +270,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const before = target.value;
     const landing = land(target, { ...edit, insert: edit.insert.replace(/\ufffc/g, (item) => (items_shown-- > 0 ? item : writable(target)(item))) });
     place_caret(target, edit.start);
-    const history = history_at(shot_of(target));
+    const history = history_at(target);
     const floor = histories.get(history_key())?.floor_;
     history.floor_ = target.value === before ? floor : target.value;
     histories.set(history_key(), history);
@@ -283,6 +290,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     let walked = false;
     strayed = false;
     walking = target;
+    walk_turn = target.turn_;
     // The place a macro leads back from is still true when its text had to be typed.
     const lost = (goal: string): Outcome | undefined => {
       const history = histories.get(key)!;
@@ -291,7 +299,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       walking = undefined;
       strayed ||= focused_box() !== target;
       if (!strayed && !deps.is_secret_(target)) {
-        if (target.value === goal) return (histories.set(key, history_at(shot_of(target))), DONE);
+        if (target.value === goal) return (histories.set(key, history_at(target)), DONE);
         if (!target.rich_ && type_in(target, goal)) {
           if (far?.way_.replay_) {
             // The text on the other side is one page undo away.
@@ -325,7 +333,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         let done = 0;
         while (done < Math.abs(steps) && step(steps < 0 ? (kind === "undo" ? "redo" : "undo") : kind)) done++;
         took = done > 0;
-        if (took && hidden) histories.set(key, { ...history_at({ text_: "", form_: undefined }), hidden_: -hidden });
+        if (took && hidden) histories.set(key, { ...history_at(target, { text_: "", form_: undefined }), hidden_: -hidden });
       } else took = walk_place(history_of(target), target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
       if (strayed || typeof took === "string") {
         const outcome = lost(took as string);

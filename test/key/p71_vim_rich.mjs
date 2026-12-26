@@ -620,6 +620,84 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await settled(CTRL("r"), made);
   });
 
+  // Firefox keeps one undo history for all contenteditable boxes of a page.
+  // Two boxes, and `go` moves to one of them, at the start of its text and in vim mode or in insert mode. `press` checks the markup of both after the keys, and the toast they left.
+  async function two_boxes(page_id, first, second) {
+    await enter(page_id);
+    await in_active_tab(`document.getElementById("box").outerHTML = ${JSON.stringify(["a", "b"].map((id) => `<div id="${id}" contenteditable="true"></div>`).join(""))}; document.getElementById("a").innerHTML = ${JSON.stringify(first)}; document.getElementById("b").innerHTML = ${JSON.stringify(second)}; 0`);
+    const read = () => in_active_tab(`JSON.stringify(["a", "b"].map((id) => document.getElementById(id).innerHTML))`).then(JSON.parse);
+    const toasts = `[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")).filter(Boolean)`;
+    const go = async (id, enters_vim = true) => {
+      await in_active_tab(`document.activeElement.blur(); { const box = document.getElementById("${id}"); box.focus(); getSelection().collapse(document.createTreeWalker(box, NodeFilter.SHOW_TEXT).nextNode(), 0); } 0`);
+      await wait_label(page_id, "INSERT");
+      if (!enters_vim) return;
+      await press_keys(...ALT("n"));
+      await wait_label(page_id, "VIM [N]");
+    };
+    const press = async (keys, expected, toast = "") => {
+      await in_active_tab(`${toasts}.forEach((toast) => (toast.textContent = "")); 0`);
+      await press_keys(...keys);
+      const is_done = async () => JSON.stringify(await read()) === JSON.stringify(expected) && (await in_active_tab(`${toasts}.map((toast) => toast.textContent).join("")`)) === toast;
+      const wait = () => poll_until(`${JSON.stringify(expected)} and the toast ${JSON.stringify(toast)} after ${keys}`, is_done).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await read())}, toast ${await in_active_tab(`${toasts}.map((toast) => toast.textContent).join("")`)}`); });
+      await wait();
+      await sleep(150);
+      await wait();
+    };
+    return { go, press };
+  }
+  const p = (text) => `<p>${text}</p>`;
+
+  // The text of the other box after each `u`. Its commands are forgotten too, so a change is two steps.
+  for (const [name, edit, texts] of [
+    ["vim commands", ["x", "x", "x"], [p("xyz"), p("wxyz"), p("vwxyz"), p("uvwxyz")]],
+    ["a vim change", ["c", "w", "n", "-k", "Escape"], [p("n"), "<p><br></p>", p("uvwxyz")]],
+    ["typing in insert mode", ["n", "e", "w"], [p("newuvwxyz"), p("uvwxyz")]],
+    ["a bold by the page", [], ["<p><b>uvwxyz</b></p>", p("uvwxyz")]],
+  ])
+    await run_case(`two boxes: after ${name} in the other box, u takes one step of the page for each key, also with a count, and then the command here`, async () => {
+      const { go, press } = await two_boxes(`rich_two_boxes_${name.replaceAll(" ", "_")}`, p("abcdef"), p("uvwxyz"));
+      await go("a");
+      await press(["x"], [p("bcdef"), p("uvwxyz")]);
+      const is_vim = name.includes("vim");
+      await go("b", is_vim);
+      // As a toolbar does it, or the page's own Ctrl+B: Firefox binds no key to it here.
+      if (!edit.length) await in_active_tab(`getSelection().selectAllChildren(document.getElementById("b").firstChild); document.execCommand("bold"); 0`);
+      await press(edit, [p("bcdef"), texts[0]]);
+      await go("a");
+      for (const [nth, text] of texts.slice(1).entries()) await press(nth ? ["3", "u"] : ["u"], [p("bcdef"), text], "Nothing to undo");
+      await go("a");
+      await press(["u"], [p("abcdef"), p("uvwxyz")]);
+    });
+
+  await run_case("two boxes: a box that only had the focus takes no command away, and a command made after the edits elsewhere is one u", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_focus", p("abc def"), p("uvwxyz"));
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+    await go("b");
+    await press(["l", "v", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+    await go("a");
+    await press(["u"], [p("abc def"), p("uvwxyz")]);
+    await press(CTRL("r"), [p("xy def"), p("uvwxyz")]);
+    await go("b");
+    await press(["x"], [p("xy def"), p("vwxyz")]);
+    await go("a");
+    await press(["c", "w", "n", "-k", "Escape"], [p("n def"), p("vwxyz")]);
+    await press(["u"], [p("xy def"), p("vwxyz")]);
+    await press(["u"], [p("xy def"), p("uvwxyz")], "Nothing to undo");
+  });
+
+  await run_case("two boxes: a Replace run in one takes nothing of a run that the other had open", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_replace", p("abcd"), p("wxyz"));
+    await go("b");
+    await press(["x"], [p("abcd"), p("xyz")]);
+    await go("a");
+    await press(["R", "Q"], [p("Qbcd"), p("xyz")]);
+    await go("b");
+    await press(["R", "Z", "-k", "Escape"], [p("Qbcd"), p("Zyz")]);
+    await press(["u"], [p("Qbcd"), p("xyz")]);
+    await press(["u"], [p("abcd"), p("xyz")], "Nothing to undo");
+  });
+
   // The caret is the node of the selection and the offset in it.
   for (const [name, rows, keys, after, caret] of [
     ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],

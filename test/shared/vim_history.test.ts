@@ -211,7 +211,7 @@ test("a Replace run that the focus leaves ends there, and takes no run of anothe
     assert.equal(page.other.value, "xyz", kind);
     await page.press("u");
     // The step between is the run of the first box, in the history that the two share.
-    if (kind !== "bare") assert.equal(page.other.value, "wxyz", kind);
+    assert.deepEqual([page.box.value, page.other.value], kind === "bare" ? ["abcd", "xyz"] : ["Qbcd", "wxyz"], kind);
   }
   const page = open_undo_page("field", "abcd");
   await page.press("RQ");
@@ -219,6 +219,61 @@ test("a Replace run that the focus leaves ends there, and takes no run of anothe
   page.focus("box");
   await page.press("$RZ<Escape>");
   await walks(page, [["u", "Qbcd"], ["u", "abcd"]]);
+});
+
+// What each edit in the other contenteditable box takes off the page's history, one step for each `u`.
+const EDITS_ELSEWHERE: [name: string, edit: (page: Page) => Promise<unknown> | void, texts: string[]][] = [
+  ["vim commands", (page) => page.press("xxx"), ["wxyz", "vwxyz", "uvwxyz"]],
+  ["a vim change", (page) => page.press("cwnew<Escape>"), ["", "uvwxyz"]],
+  ["a paste", (page) => page.paste("new"), ["uvwxyz"]],
+  ["typing without vim mode", (page) => page.exec("insertText", "new"), ["uvwxyz"]],
+];
+for (const [name, edit, texts] of EDITS_ELSEWHERE)
+  test(`${name} in another contenteditable box: u then takes one step of the page for each key, also with a count`, async () => {
+    for (const count of [1, 5]) {
+      const page = open_undo_page("bare", "abc def", "uvwxyz");
+      const u = async () => [await page.session.run(["u"], undefined, count), page.box.value, page.other.value];
+      await page.press("cwxy<Escape>");
+      page.focus("other");
+      await edit(page);
+      page.focus("box");
+      for (const text of texts) assert.deepEqual(await u(), [{ ok: false, message: "Nothing to undo" }, "xy def", text]);
+      page.focus("box");
+      await page.press("u");
+      assert.equal(page.box.value, " def", "the command is forgotten, so its two steps are two");
+      assert.equal(page.other.value, "uvwxyz");
+    }
+  });
+
+test("commands made after the edits in another box are whole, and the walk of the first of them never comes back through the other box", async () => {
+  const page = open_undo_page("bare", "abc def", "uvwxyz");
+  await page.press("x");
+  page.focus("other");
+  await page.press("xx");
+  page.focus("box");
+  await page.press("cwxy<Escape>");
+  // The markup before the command never shows again, so the walk looks on past its start, once.
+  const texts: string[] = [];
+  page.page.on_history = () => {
+    page.box.bolds++;
+    texts.push(page.other.value);
+  };
+  await walks(page, [["u", "bc def"]]);
+  assert.deepEqual(texts, ["wxyz", "wxyz", "vwxyz"], "two steps here and one there, and none back");
+  assert.equal(page.other.value, "vwxyz");
+});
+
+test("a macro that edited another contenteditable box too leaves no way through that box", async () => {
+  const page = open_undo_page("bare", "abc", "uvwxyz");
+  await page.press("x");
+  const before = page.session.history_(page.box)!;
+  const older = { ...before, places_: [...before.places_] };
+  await page.press("x");
+  page.focus("other");
+  await page.press("xx");
+  page.session.end_replay_(page.box, { ...older, places_: [...older.places_, { text_: "c", came_: undefined, left_: undefined, way_: { cap_: 20, exact_: 3, replay_: true } }], at_: 2 });
+  page.focus("box");
+  assert.deepEqual([(await page.press("u")).message, page.other.value, page.box.value], ["Nothing to undo", "vwxyz", "c"]);
 });
 
 test("in an editor with a history that its box does not know by name, u takes one command", async () => {

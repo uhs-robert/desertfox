@@ -16,8 +16,9 @@ export type Way = { cap_: number; starts_?: number; least_?: number; exact_?: nu
 // `came_` is the form at the end of the command that led here, and `left_` the one at the start of the next. They differ by the formats that something else made in between.
 export type Place = { text_: string; came_: string | undefined; left_: string | undefined; way_: Way };
 // `floor_` is a text that a walk typed in: the step below it would lose it again. `barred_` is the text at which an edit was taken back, which the page could still redo.
+// `turn_` is the one of the box when the list began. Once another box has an edit on top, a walk to a place here could go through that box's steps.
 // `hidden_` is all that a secret field keeps: the steps of the last macro, below 0 once they are undone.
-export type History = { places_: Place[]; at_: number; floor_?: string | undefined; barred_?: string | undefined; hidden_?: number };
+export type History = { places_: Place[]; at_: number; floor_?: string | undefined; barred_?: string | undefined; hidden_?: number; turn_?: number | undefined };
 
 const MAX_PLACES = 21;
 // The texts and the markup of one field, in characters. A pasted image can put megabytes into the markup, and the list lives as long as the field.
@@ -26,7 +27,7 @@ const loose_way = (): Way => ({ cap_: 1, loose_: true });
 
 export const shot_of = (box: TextBox): Shot => ({ text_: box.value, form_: box.form_ });
 export const place_of = ({ text_, form_ }: Shot, way_: Way = loose_way()): Place => ({ text_, came_: form_, left_: form_, way_ });
-export const history_at = (shot: Shot): History => ({ places_: [place_of(shot)], at_: 0 });
+export const history_at = (box: TextBox, shot = shot_of(box)): History => ({ places_: [place_of(shot)], at_: 0, turn_: box.turn_ });
 
 // Brings the list to the text the box shows. A text it did not leave there is a place of its own, behind a loose way.
 export function look(history: History, shot: Shot): void {

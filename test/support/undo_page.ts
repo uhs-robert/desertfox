@@ -5,7 +5,7 @@ import { create_session } from "../../src/shared/vim_session/session.ts";
 
 // `field` is an input or a textarea and `bare` a contenteditable box, both with the browser's history. `editor` is a rich editor that keeps its own and merges edits that follow each other fast. `code` is a code editor: its own history, and no markup to read.
 export type PageKind = "field" | "bare" | "editor" | "code";
-type Field = TextBox & { value: string; selectionStart: number; selectionEnd: number; bolds: number; history: { done: Step[]; undone: Step[] } };
+type Field = TextBox & { value: string; selectionStart: number; selectionEnd: number; bolds: number; own_edits: number; history: { done: Step[]; undone: Step[] } };
 type Step = { field: Field; text: string; bolds: number };
 export type VimOutcome = { ok: boolean; message?: string };
 
@@ -38,6 +38,9 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     mark: 0,
   };
   let marks = 0;
+  // The input events in both fields, as the box of a contenteditable host counts them.
+  let edits = 0;
+  const count_edit = (field: Field): void => void (edits++, field.own_edits++);
   const shared = { done: [], undone: [] };
   const make_field = (value: string): Field => {
     let takes_keys = false;
@@ -50,6 +53,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
       selectionStart: 0,
       selectionEnd: 0,
       bolds: 0,
+      own_edits: 0,
       history: kind === "bare" ? shared : { done: [], undone: [] },
       setSelectionRange(start: number, end: number) {
         [field.selectionStart, field.selectionEnd] = [Math.min(start, field.value.length), Math.min(end, field.value.length)];
@@ -59,6 +63,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     Object.defineProperty(field, "own_history_", { get: () => takes_keys || (!is_browser && !page.is_unlisted), set: (takes: boolean) => (takes_keys = takes) });
     if (has_markup) {
       Object.defineProperty(field, "form_", { get: () => `${field.bolds}|${marks}|${field.value}` });
+      Object.defineProperty(field, "turn_", { get: () => edits - field.own_edits });
       Object.defineProperty(field, "landed_cuts_", { get: () => (is_browser ? cuts : 0), set: (count: number) => (cuts = count) });
     }
     return field;
@@ -74,6 +79,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     const field = here();
     const { done } = field.history;
     page.made_step = true;
+    count_edit(field);
     if (!joins || !done.length) done.push(now(field));
     else if (done.length === page.mark) page.joined_older = true;
     field.history.undone = [];
@@ -103,6 +109,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     to.push(now(field));
     field.value = step.text;
     field.bolds = step.bolds;
+    count_edit(field);
     if (page.marks_every_step) marks++;
     page.on_history();
     if (!is_browser) here().own_history_ = true;

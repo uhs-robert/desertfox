@@ -3,7 +3,7 @@
 import type { TextBox } from "./direct_adapter.ts";
 import type { create_session } from "./session.ts";
 import { history_at, place_of, shot_of } from "./vim_history.ts";
-import type { Place } from "./vim_history.ts";
+import type { History } from "./vim_history.ts";
 
 export type ReplayUndoDeps<Field> = {
   focused_: () => Field | null;
@@ -12,8 +12,8 @@ export type ReplayUndoDeps<Field> = {
   session_: () => Pick<ReturnType<typeof create_session>, "history_" | "history_key_" | "end_replay_" | "drop_hidden_">;
 };
 
-// `older_` holds the places up to the start of the replay. A secret field keeps no text, only the steps.
-type Began = { box_: TextBox; key_: object; older_: Place[] | undefined; floor_: string | undefined; steps_: number };
+// `older_` is the history up to the start of the replay. A secret field keeps no text, only the steps.
+type Began = { box_: TextBox; key_: object; older_: History | undefined; steps_: number };
 
 export type ReplayUndo = {
   begin_: () => void;
@@ -35,7 +35,7 @@ export function create_replay_undo<Field extends object>(deps: ReplayUndoDeps<Fi
       const box = open && !open.has(field) && deps.as_box_(field);
       if (!box) return;
       const history = deps.is_secret_(field) ? undefined : deps.session_().history_(box);
-      open!.set(field, { box_: box, key_: deps.session_().history_key_(), older_: history?.places_.slice(0, history.at_ + 1).map((place) => ({ ...place })), floor_: history?.floor_, steps_: 0 });
+      open!.set(field, { box_: box, key_: deps.session_().history_key_(), older_: history && { ...history, places_: history.places_.slice(0, history.at_ + 1).map((place) => ({ ...place })), barred_: undefined }, steps_: 0 });
     },
     count_: (change) => {
       const field = deps.focused_()!;
@@ -46,13 +46,13 @@ export function create_replay_undo<Field extends object>(deps: ReplayUndoDeps<Fi
     end_: () => {
       const ended = open;
       open = undefined;
-      ended?.forEach(({ box_, key_, older_, floor_, steps_ }, field) => {
+      ended?.forEach(({ box_, key_, older_, steps_ }, field) => {
         try {
           const secret = deps.is_secret_(field) || !older_;
           const after = shot_of(box_);
-          const history = secret ? { ...history_at({ text_: "", form_: undefined }), hidden_: steps_ } : { places_: older_!, at_: older_!.length - 1, floor_ };
-          if (!secret && (steps_ || after.text_ !== older_!.at(-1)!.text_)) {
-            older_!.push(place_of(after, { cap_: 2 * Math.abs(steps_) + 9, exact_: Math.abs(steps_), back_: steps_ < 0, replay_: true }));
+          const history = secret ? { ...history_at(box_, { text_: "", form_: undefined }), hidden_: steps_ } : older_!;
+          if (!secret && (steps_ || after.text_ !== history.places_.at(-1)!.text_)) {
+            history.places_.push(place_of(after, { cap_: 2 * Math.abs(steps_) + 9, exact_: Math.abs(steps_), back_: steps_ < 0, replay_: true }));
             history.at_++;
           }
           deps.session_().end_replay_(key_, history);

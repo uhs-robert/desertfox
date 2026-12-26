@@ -108,7 +108,7 @@ function run_logged(box: ReturnType<typeof create_rich_box>, text: string, log: 
   let ran = 0;
   document_.execCommand = (name, _ui, data) => (log.push(data === undefined ? `${name}` : `${name} ${JSON.stringify(data)}`), ++ran !== refuse_at);
   try {
-    return run_command(win, { contains: () => true, childNodes: { length: box.value.length + 1 }, querySelectorAll: () => breaks.map((at) => ({ at })) } as unknown as HTMLElement, box, "insertText", text);
+    return run_command(win, { contains: () => true, closest: () => null, childNodes: { length: box.value.length + 1 }, querySelectorAll: () => breaks.map((at) => ({ at })) } as unknown as HTMLElement, box, "insertText", text);
   } finally {
     document_.execCommand = original;
   }
@@ -464,4 +464,13 @@ test("the body that scrolls a quirks-mode page is left to the page step", () => 
   // The body's rectangle is the whole page, scrolled far up, and its client height is the window's.
   const body = element("body", { overflowY: "auto" }, { top: -1500, height: 600, parent: root });
   assert.deepEqual(reveal(element("host", {}, { parent: body }), body), []);
+});
+
+test("a box counts the edits in the other boxes of the page and none of its own", () => {
+  const [first, second] = [host_with("a"), host_with("b")].map(({ host }) => create_rich_box(win, Object.assign(host, { closest: () => null })));
+  const [began, other_began] = [first!.turn_, second!.turn_];
+  first!.count_edit_();
+  first!.count_edit_();
+  second!.count_edit_();
+  assert.deepEqual([first!.turn_ - began, second!.turn_ - other_began], [1, 2]);
 });
