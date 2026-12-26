@@ -56,7 +56,7 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 Press `<A-n>` while you type in a text box. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
 
-- **Where it works.** Plain text fields, rich text boxes such as a chat message, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. An editor that runs its own Vim keeps its keys.
+- **Where it works.** Plain text fields, rich text boxes such as a chat message, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. Draft.js and Slate editors are the exception and have no Vim mode. An editor that runs its own Vim keeps its keys.
 - **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
 - **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
 - **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.

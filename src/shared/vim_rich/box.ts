@@ -40,7 +40,28 @@ export type RichCommand = "insertText" | "delete" | "undo" | "redo";
 
 const TEXT_CHANGES = { subtree: true, childList: true, characterData: true };
 
-const execute = (win: RichWindow, command: string, text?: string): boolean => win.document.execCommand(command, false, text);
+type LexicalEditor = { update: (change: unknown, options: unknown) => void };
+declare const exportFunction: (run: () => void, target: unknown) => unknown;
+declare const cloneInto: (value: unknown, target: unknown) => unknown;
+
+// Lexical takes an edit into its state at once and draws it in a microtask, after this code. An empty update marked `discrete` makes it draw now. False in any other editor.
+const draw_nothing = (_win: RichWindow): boolean => false;
+let draw_if_lexical = draw_nothing;
+const lexical_draw_in = (host: HTMLElement) => (win: RichWindow): boolean => {
+  const editor = (host as unknown as { wrappedJSObject?: { __lexicalEditor?: LexicalEditor } }).wrappedJSObject?.__lexicalEditor;
+  try {
+    editor?.update(exportFunction(() => {}, win), cloneInto({ discrete: true }, win));
+  } catch {
+    // A listener of the page threw. The edit is drawn all the same.
+  }
+  return !!editor;
+};
+
+// Lexical cancels the event of each edit it takes, and `delete` and `insertParagraph` then answer false.
+const execute = (win: RichWindow, command: string, text?: string): boolean => {
+  const answer = win.document.execCommand(command, false, text);
+  return draw_if_lexical(win) || answer;
+};
 
 const select = (win: RichWindow, from: DomPoint, to: DomPoint): void => win.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
 
@@ -192,6 +213,7 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
   const press = (key: "z" | "y", shiftKey: boolean): void => {
     const event = new win.KeyboardEvent("keydown", { key: shiftKey ? "Z" : key, code: `Key${key.toUpperCase()}`, keyCode: key === "z" ? 90 : 89, shiftKey, metaKey, ctrlKey: !metaKey, bubbles: true, cancelable: true, composed: true });
     host.dispatchEvent(event);
+    draw_if_lexical(win);
     // Taken after each key, so what the page changes on a key that no handler took is not credited to the next one.
     const records = watcher.takeRecords();
     // The attributes of the host itself (a class for the focus, a state of the page) are no part of the text and its formats.
@@ -319,6 +341,16 @@ const MAX_JOIN_MS = 1500;
 
 // One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one command. A placeholder that no cut could go around is left out of the typed text.
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
+  draw_if_lexical = lexical_draw_in(host);
+  try {
+    return run_in_host(win, host, box, command, text);
+  } finally {
+    // It holds the host, which the page can remove.
+    draw_if_lexical = draw_nothing;
+  }
+}
+
+function run_in_host(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text: string): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
   // The page can put an editor on the host after the box was made.

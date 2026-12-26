@@ -271,6 +271,39 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     expect(label_of("ve_toast") === "INSERT", `badge ${label_of("ve_toast")}`);
   });
 
+  await run_case("Draft.js and Slate hosts stay in plain insert: Alt+N says so, Escape with the setting on says nothing, and typing lands", async () => {
+    const hosts = '<div id="draft" class="public-DraftEditor-content" contenteditable="true">d</div><div id="slate" data-slate-editor="true" contenteditable="true">s</div>';
+    const toast_of = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
+    const text_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)}).textContent`);
+    // The setting on first, since the toast of the other half would stay on a page.
+    await open_vim_page("von_hosts");
+    await add_fields(hosts);
+    for (const id of ["draft", "slate"]) {
+      await focus_on(id);
+      await wait_label("von_hosts", "INSERT");
+      const mark = events.length;
+      await escape();
+      await wait_label("von_hosts", "NORMAL");
+      expect(!labels_since(mark, "von_hosts").includes("VIM [N]"), `${id} entered vim mode`);
+      expect((await toast_of()) === "", `Escape in ${id} said "${await toast_of()}"`);
+    }
+    // A page for each host, so the toast of one cannot stand in for the other's.
+    for (const id of ["draft", "slate"]) {
+      const page_id = `ve_hosts_${id}`;
+      await open_vim_page(page_id);
+      await add_fields(hosts);
+      await focus_on(id);
+      await wait_label(page_id, "INSERT");
+      const before = await text_of(id);
+      const mark = events.length;
+      await alt_n();
+      await poll_until("the toast", async () => (await toast_of()).includes("Field has no vim mode"));
+      await press_keys("q");
+      await poll_until(`the typed letter in ${id}`, async () => (await text_of(id)).length === before.length + 1);
+      expect(!labels_since(mark, page_id).includes("VIM [N]"), `${id} entered vim mode`);
+    }
+  });
+
   await run_case("setting on: a rebound Escape key enters the mode, and a field in a CodeMirror 6 editor that runs its own vim keeps its Escape", async () => {
     await open_vim_page("von_rebound");
     await press_keys(...ALT("e"));
