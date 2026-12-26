@@ -47,6 +47,19 @@ test("typing after half of the undo loses nothing but what it replaced, and redo
   await walks(page, [["u", "Ox"], ["u", ""], ["<C-r>", "Ox"], ["<C-r>", "Oxz"]]);
 });
 
+test("after an undo of a row split that the browser broke off, one u gives the rows back and the next one invents no text", async () => {
+  // Over "ab" the split breaks as the old text shows. Over "xyzw" a step is still to go.
+  for (const start of ["ab\nkeep me", "xyzw\nkeep me"]) {
+    const page = open_undo_page("bare", start);
+    page.page.tears_next_split = true;
+    await page.press("3Ra<Enter>b<Escape>");
+    await walks(page, [["u", start]], start);
+    assert.equal((await page.press("u")).message, "Nothing to undo", start);
+    assert.equal((await page.press("<C-r>")).message, "Nothing to redo", start);
+    assert.equal(page.box.value, start);
+  }
+});
+
 test("u and Ctrl+R of a bold are steps of their own and say nothing", async () => {
   for (const kind of ["bare", "editor"] as const) {
     const page = open_undo_page(kind, "abc");

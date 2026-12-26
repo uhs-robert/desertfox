@@ -474,3 +474,32 @@ test("a box counts the edits in the other boxes of the page and none of its own"
   second!.count_edit_();
   assert.deepEqual([first!.turn_ - began, second!.turn_ - other_began], [1, 2]);
 });
+
+test("an undo is broken off where it changes a bare box, fires no input event and leaves no selection", () => {
+  const document_ = win.document as unknown as { execCommand: (name: string) => boolean };
+  const { execCommand } = document_;
+  const { getSelection } = win;
+  // What the page's undo does: change the text, fire `input`, keep a selection.
+  const undo_of = (changes_text: boolean, fires_input: boolean, keeps_selection: boolean) => {
+    const { host } = host_with("ab");
+    const box = create_rich_box(win, Object.assign(host, { closest: () => null, dispatchEvent: () => true }));
+    document_.execCommand = () => {
+      if (changes_text) changes.push({ type: "childList", target: {} });
+      if (fires_input) box.count_edit_();
+      return true;
+    };
+    win.getSelection = () => ({ ...getSelection.call(win)!, rangeCount: keeps_selection ? 1 : 0 });
+    return [run_command(win, host, box, "undo"), !!box.undo_broke_off_];
+  };
+  try {
+    assert.deepEqual(undo_of(true, false, false), [false, true]);
+    assert.deepEqual(undo_of(true, true, false), [true, false]);
+    // A page that writes its own box as it undoes.
+    assert.deepEqual(undo_of(true, false, true), [true, false]);
+    // The end of the history, in a box that lost its selection before.
+    assert.deepEqual(undo_of(false, false, false), [true, false]);
+  } finally {
+    Object.assign(document_, { execCommand });
+    win.getSelection = getSelection;
+  }
+});

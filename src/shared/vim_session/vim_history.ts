@@ -15,7 +15,7 @@ export type Shot = { text_: string; form_: string | undefined };
 export type Way = { cap_: number; starts_?: number; least_?: number; exact_?: number; sure_?: number; loose_?: boolean; back_?: boolean; replay_?: boolean };
 // `came_` is the form at the end of the command that led here, and `left_` the one at the start of the next. They differ by the formats that something else made in between.
 export type Place = { text_: string; came_: string | undefined; left_: string | undefined; way_: Way };
-// `floor_` is a text that a walk typed in: the step below it would lose it again. `barred_` is the text at which an edit was taken back, which the page could still redo.
+// `floor_` is a text that a walk typed in, or one where the browser broke its undo off: the step below it would lose it again. `barred_` is the text at which an edit was taken back, which the page could still redo.
 // `turn_` is the one of the box when the list began. Once another box has an edit on top, a walk to a place here could go through that box's steps.
 // `hidden_` is all that a secret field keeps: the page's undo steps that the next `u` takes for the last macro, or the next `<C-r>` once `undone_` is set. Below 0 they are redo steps.
 export type History = { places_: Place[]; at_: number; floor_?: string | undefined; barred_?: string | undefined; hidden_?: number; undone_?: boolean; turn_?: number | undefined };

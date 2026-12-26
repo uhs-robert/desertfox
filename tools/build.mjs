@@ -65,7 +65,7 @@ const MAX_BYTES = {
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
   "cmdline_list.js": 9.5 * 1024,
   // Vim mode of the command line page: the editing engine, the shared session and key loop, and the glue to the line. Loads with the line when Escape enters vim mode, else on the first `vim.enter`.
-  "cmdline_vim.js": 56 * 1024,
+  "cmdline_vim.js": 56.25 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

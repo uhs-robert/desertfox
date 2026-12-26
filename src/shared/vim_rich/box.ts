@@ -30,6 +30,8 @@ export type RichBox = {
   count_edit_: () => void;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
+  // The browser broke off its last undo (see `TextBox`).
+  undo_broke_off_?: boolean;
   // How many steps of the browser's undo a command that stopped halfway takes at the least (see `TextBox`).
   sure_steps_?: number;
   // How many cuts the last command landed, each one undo step or more, and 0 where that is not certain (see `TextBox`).
@@ -103,7 +105,11 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     rich_: true,
     // An editor that is not on the list shows it when it takes the first undo key.
     own_history_: has_own_history(host),
-    count_edit_: () => (edits++, own_edits++),
+    count_edit_() {
+      edits++;
+      own_edits++;
+      this.undo_broke_off_ = false;
+    },
     get turn_() {
       return edits - own_edits;
     },
@@ -204,7 +210,16 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
   if (has_redo_key) press("y", false);
   if (!has_redo_key || (!changed && box.value === before)) press("z", redo);
   watcher.disconnect();
-  if (changed === undefined) return !has_own_history(host) && execute(win, command);
+  if (changed === undefined) {
+    if (has_own_history(host)) return false;
+    // With the spell checker on, Firefox can break off its undo of a new row: the rows are one again, but the step stays in its history, no input event comes and no selection is left. Taken again, it would put the text in twice.
+    if (!redo) box.undo_broke_off_ = true;
+    watcher.observe(host, TEXT_CHANGES);
+    const took = execute(win, command);
+    if (!redo && (!watcher.takeRecords().length || win.getSelection()?.rangeCount)) box.undo_broke_off_ = false;
+    watcher.disconnect();
+    return took && !box.undo_broke_off_;
+  }
   // An editor that takes the key walks a history of its own, where one step can be several edits.
   box.sure_steps_ = 0;
   box.own_history_ = true;

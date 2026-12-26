@@ -304,9 +304,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         const history = histories.get(key)!;
         const { places_: places, at_: at } = history;
         const far = places[is_undo ? at : at + 1];
-        if (target.value === goal) return (histories.set(key, history_at(target)), DONE);
-        if (!target.rich_ && type_in(target, goal, key)) {
-          if (far?.way_.replay_) {
+        const form = is_undo ? places[at - 1]?.left_ : far?.came_;
+        if (target.value === goal) return (histories.set(key, { ...history_at(target), floor_: target.undo_broke_off_ ? goal : undefined }), DONE);
+        // A box with formats takes the text only after an undo that the browser broke off, and only where that gives the wanted markup.
+        if ((!target.rich_ || (target.undo_broke_off_ && form)) && type_in(target, goal, key) && target.form_ === form) {
+          if (far?.way_.replay_ && !form) {
             // The text on the other side is one page undo away.
             const near = histories.get(key)!.places_[0]!;
             const way_: Way = { cap_: 9, exact_: 1, back_: is_undo, replay_: true };
