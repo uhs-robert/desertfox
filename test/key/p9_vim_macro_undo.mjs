@@ -270,6 +270,35 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_text("abcdef", "g");
   });
 
+  for (const [name, keys] of [["macro", ["@", "a"]], ["command", ["2", "x"]]])
+    await run_case(`rich: u of a ${name} leaves a bold made right before it, and the next u takes the bold`, async () => {
+      await store_macro("a", [vim("x x")]);
+      await vim_on(`vu_rich_bold_${name}`, '<div id="f" contenteditable="true"></div>', "<p>abcdef</p>");
+      const html = () => in_active_tab(`document.getElementById("f").innerHTML`);
+      const wait_html = async (expected) => {
+        const wait = () => poll_until(expected, async () => (await html()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+        await wait();
+        await sleep(200);
+        await wait();
+      };
+      await press_keys("x");
+      await wait_html("<p>bcdef</p>");
+      await in_active_tab(`{ const text = document.getElementById("f").firstChild.firstChild; getSelection().setBaseAndExtent(text, 3, text, 5); document.execCommand("bold"); getSelection().collapse(document.getElementById("f").firstChild.firstChild, 0); } 0`);
+      await wait_html("<p>bcd<b>ef</b></p>");
+      await press_keys(...keys);
+      await wait_html("<p>d<b>ef</b></p>");
+      await press_keys("u");
+      await wait_html("<p>bcd<b>ef</b></p>");
+      await redo();
+      await wait_html("<p>d<b>ef</b></p>");
+      await press_keys("u");
+      await wait_html("<p>bcd<b>ef</b></p>");
+      await press_keys("u");
+      await wait_html("<p>bcdef</p>");
+      await press_keys("u");
+      await wait_html("<p>abcdef</p>");
+    });
+
   await run_case("rich: after an edit in another box, u of a macro takes one step of the page for each key", async () => {
     const page = "vu_rich_two";
     await store_macro("a", [vim("x x x")]);
@@ -357,6 +386,13 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await sleep(200);
     await press_keys("u");
     await wait_text("abcdefgh");
+    await redo();
+    await wait_text("defgh");
+    await press_keys("u");
+    await wait_text("abcdefgh");
+    await press_keys("u");
+    await wait_toast("Nothing to undo");
+    expect((await text_of()) === "abcdefgh", `the second u brought ${await text_of()}`);
     await redo();
     await wait_text("defgh");
     await press_keys("x");

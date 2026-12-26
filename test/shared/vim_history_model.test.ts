@@ -30,7 +30,11 @@ async function run_round(kind: PageKind, seed: number, tally: Tally): Promise<vo
   // The depths at which a command began or ended, and those that only an arrow key or the page's own undo made, where a whole command can go past.
   let bounds = new Set([0]);
   const soft = new Set<number>();
-  const cut_at = (depth: number): void => void (bounds = new Set([...bounds].filter((bound) => bound <= depth)));
+  // A new step ends the history that was left to redo, with all that was known of its depths.
+  const cut_at = (depth: number): void => {
+    bounds = new Set([...bounds].filter((bound) => bound <= depth));
+    for (const bound of soft) if (bound > depth) soft.delete(bound);
+  };
 
   const edit = async (): Promise<void> => {
     const command = pick(commands);
@@ -52,6 +56,8 @@ async function run_round(kind: PageKind, seed: number, tally: Tally): Promise<vo
       await it.press(first);
       if (it.page.made_step) cut_at(before);
       if (it.page.joined_older) bounds.delete(before);
+      // A command begins there now, whatever made the depth before.
+      else if (it.page.made_step) soft.delete(before);
       if (last) {
         if (!bounds.has(it.depth())) soft.add(it.depth());
         bounds.add(it.depth());

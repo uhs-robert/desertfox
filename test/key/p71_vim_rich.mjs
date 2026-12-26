@@ -698,6 +698,21 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(CTRL("r"), [p("xy def"), p("uvwxyz")]);
   });
 
+  await run_case("two boxes: typing in a textarea inside another box is no edit of the shared history, and u still takes the whole command", async () => {
+    const page = "rich_two_boxes_textarea";
+    const second = '<p>uvwxyz</p><textarea id="inner"></textarea>';
+    const { go, press } = await two_boxes(page, p("abc def"), second);
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), second]);
+    await in_active_tab(`document.activeElement.blur(); document.getElementById("inner").focus(); 0`);
+    await wait_label(page, "INSERT");
+    await press_keys("n", "e", "w");
+    await poll_until("the text in the textarea", () => in_active_tab(`document.getElementById("inner").value === "new"`));
+    await go("a");
+    await press(["u"], [p("abc def"), second]);
+    await press(CTRL("r"), [p("xy def"), second]);
+  });
+
   await run_case("two boxes: a Replace run in one takes nothing of a run that the other had open", async () => {
     const { go, press } = await two_boxes("rich_two_boxes_replace", p("abcd"), p("wxyz"));
     await go("b");

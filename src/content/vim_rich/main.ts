@@ -25,7 +25,15 @@ function start(host: PageHostApi): void {
     },
   });
   // Also for a box that vim mode never saw, since its edits lie in the same history. An event that a page script sends is no edit.
-  window.addEventListener("input", (event) => event.isTrusted && rich.box_(event.composedPath()[0] as Element)?.count_edit_(), true);
+  // A form field inside an editing host is editable content too, but the browser keeps its history apart.
+  window.addEventListener(
+    "input",
+    (event) => {
+      const field = event.composedPath()[0] as Element;
+      if (event.isTrusted && !/^(input|textarea|select)$/.test(field.localName)) rich.box_(field)?.count_edit_();
+    },
+    true,
+  );
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
   host.register_handler_("vim_rich.ready", () => {});
 }

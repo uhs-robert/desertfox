@@ -315,6 +315,53 @@ test("the places of a field with very large markup go once they are over the lim
   assert.equal(page.depth(), 14);
 });
 
+test("both forms of a place count for the limit where a bold parts them", async () => {
+  const page = open_undo_page("bare", "a".repeat(1_000_100));
+  for (let count = 0; count < 5; count++) {
+    await page.press("x");
+    page.bold();
+  }
+  await page.press("x");
+  assert.equal(page.session.save().history!.places.length, 2);
+});
+
+test("a walk through older steps of the page keeps the limits too, and drops the redone places that are farthest", async () => {
+  const page = open_undo_page("field", "");
+  for (let count = 0; count < 30; count++) page.paste(String.fromCharCode(65 + count));
+  for (let count = 0; count < 30; count++) await page.press("u");
+  assert.equal(page.box.value, "");
+  const { places, at } = page.session.save().history!;
+  assert.deepEqual([places.length, at, places[0]![0], places[1]![0]], [21, 0, "", "A"]);
+  for (let count = 0; count < 30; count++) await page.press("<C-r>");
+  assert.equal(page.box.value.length, 30);
+  assert.equal(page.session.save().history!.places.length, 21);
+
+  const large = open_undo_page("bare", "a".repeat(1_500_000));
+  for (let count = 0; count < 5; count++) (large.box.setSelectionRange(0, 1), large.exec("delete"));
+  for (let count = 0; count < 5; count++) await large.press("u");
+  assert.equal(large.session.save().history!.places.length, 2);
+});
+
+test("a page that moves the focus while the earlier text is typed in leaves the history of each field with it", async () => {
+  const page = open_undo_page("field", "12", "abc def");
+  page.focus("other");
+  await page.press("cwxy<Escape>");
+  page.focus("box");
+  await page.press("A34<Escape>");
+  let writes = 1;
+  page.page.on_history = () => void (writes-- > 0 && page.write("0"));
+  page.page.on_edit = () => page.move_focus("other");
+  await page.press("u");
+  page.page.on_edit = () => {};
+  assert.equal(page.box.value, "12");
+  page.focus("other");
+  assert.equal((await page.press("u")).message, undefined);
+  assert.equal(page.other.value, "abc def");
+  page.focus("box");
+  assert.equal((await page.press("u")).message, "Nothing to undo");
+  assert.equal(page.box.value, "12");
+});
+
 test("markup that changes at every step with no edit leaves the text to decide", async () => {
   for (const kind of ["bare", "editor"] as const) {
     const page = open_undo_page(kind, "abc def");

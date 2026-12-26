@@ -11,6 +11,7 @@ import { best_effort } from "../shared/swallow.ts";
 import type { Register, RegisterWrite } from "../shared/vim_edit/index.ts";
 import type { Exec, TextBox } from "../shared/vim_session/direct_adapter.ts";
 import { create_key_loop } from "../shared/vim_session/key_loop.ts";
+import { MAX_WAY_COUNT } from "../shared/vim_session/session.ts";
 import type { SavedHistory, SavedSession } from "../shared/vim_session/session.ts";
 import { yank_message } from "../shared/vim_session/yank_message.ts";
 import type { RegisterStore } from "./register_store.ts";
@@ -65,8 +66,6 @@ const PARTS: Record<string, VimFieldMode> = { visual: "vim_visual", visual_line:
 const is_int = (value: unknown): value is number => Number.isSafeInteger(value);
 const is_text_list = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 const is_step = (step: unknown): step is UndoStep => is_int((step as UndoStep | null)?.at) && typeof (step as UndoStep).removed === "string" && typeof (step as UndoStep).inserted === "string";
-// A walk takes the counts of a way as steps, so one that no session can have written is no count. A Replace run adds a step per key to its count, with no limit of its own.
-const MAX_WAY_COUNT = 100_000;
 const is_way = (way: unknown): boolean => Array.isArray(way) && way.length === 6 && way.every((count) => is_int(count) && count >= 0 && count <= MAX_WAY_COUNT);
 const is_place = (place: unknown): boolean => Array.isArray(place) && typeof place[0] === "string" && is_way(place[1]);
 const is_mark = (text: unknown): boolean => text === undefined || typeof text === "string";
