@@ -409,6 +409,40 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       expect(broken, "Firefox broke off no undo on any of the pages, so the case tested nothing");
     });
 
+  // Here the text that one u types back stands in a paragraph that the box did not have, so the markup is not the one from before and the toast says so. The next u must still not take the broken step again.
+  for (const [name, before] of [
+    ["above a line break", "xyzw<br>keep <u>me</u>"],
+    ["in bold above a line break", "<b>xyzw</b><br>keep <u>me</u>"],
+    ["above a paragraph", "xyzw<p>keep <u>me</u></p>"],
+  ])
+    await run_case(`plain: after u over a used-up row with no paragraph, ${name}, the next u has nothing to undo`, async () => {
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const text = () => in_active_tab(`document.getElementById("box").textContent`);
+      const toast = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
+      let broken = false;
+      for (let round = 1; !broken && round <= 8; round++) {
+        const page_id = `rich_plain_bare_${name.replace(/ /g, "")}_${round}`;
+        await enter(page_id);
+        await in_active_tab(`document.getElementById("box").innerHTML = ${JSON.stringify(before)}; getSelection().collapse(document.createTreeWalker(document.getElementById("box"), 4).nextNode(), 0); 0`);
+        await press_keys("3", "R", "a", "-k", "Return", "b", "-k", "Escape");
+        await wait_label(page_id, "VIM [N]");
+        await poll_until("the run", async () => (await text()) === "ababab" + "keep me").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+        await press_keys("u");
+        await poll_until("the text back after u", async () => (await text()) === "xyzwkeep me").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+        const shown = await html();
+        // Where Firefox did not break, the markup is exact and there is nothing more to see.
+        broken = shown !== before;
+        await press_keys("u");
+        await poll_until("Nothing to undo", async () => (await toast()).includes("Nothing to undo")).catch(async (error) => { throw new Error(`${error.message}: toast ${await toast()}, markup ${await html()}`); });
+        expect((await html()) === shown, `the markup after the second u: ${await html()}`);
+        await press_keys(...CTRL("r"));
+        if (!broken) continue;
+        await poll_until("Nothing to redo", async () => (await toast()).includes("Nothing to redo")).catch(async (error) => { throw new Error(`${error.message}: toast ${await toast()}, markup ${await html()}`); });
+        expect((await html()) === shown, `the markup after Ctrl+R: ${await html()}`);
+      }
+      expect(broken, "Firefox broke off no undo on any of the pages, so the case tested nothing");
+    });
+
   await run_case("plain: J over rows of text with line breaks keeps the link and the image between them, and one u and one Ctrl+R walk it", async () => {
     await enter("rich_plain_breaks");
     const html = () => in_active_tab(`document.getElementById("box").innerHTML`);

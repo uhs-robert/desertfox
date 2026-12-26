@@ -60,6 +60,19 @@ test("after an undo of a row split that the browser broke off, one u gives the r
   }
 });
 
+test("where the text typed back after a broken-off undo has other markup, the next u has nothing to undo", async () => {
+  const page = open_undo_page("bare", "xyzw\nkeep me");
+  page.page.tears_next_split = true;
+  page.page.break_rewraps = true;
+  await page.press("3Ra<Enter>b<Escape>");
+  assert.match((await page.press("u")).message!, /could not return/);
+  assert.equal(page.box.value, "xyzw\nkeep me");
+  for (const [key, message] of [["u", "Nothing to undo"], ["<C-r>", "Nothing to redo"]]) {
+    assert.equal((await page.press(key!)).message, message);
+    assert.equal(page.box.value, "xyzw\nkeep me");
+  }
+});
+
 test("a count whose later command begins at the row split that breaks off still brings its text back", async () => {
   // Undone, the split of the `s` leaves its character deleted, and that of the `A` shows the old text.
   for (const keys of ["s\n<Escape>", "A\n<Escape>"]) {

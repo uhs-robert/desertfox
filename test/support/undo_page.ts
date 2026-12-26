@@ -29,6 +29,8 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     // The browser breaks off its undo of the next row split: the rows are one again and it says nothing, but the step stays, nothing is left to redo, and no undo works until a selection is set. Taken again, it puts the end of the text in twice.
     tears_next_split: false,
     has_no_selection: false,
+    // The broken-off undo leaves the row in a wrapper it did not have, which typing the text again does not remove.
+    break_rewraps: false,
     // The page takes no undo and no redo.
     refuses_history: false,
     // What the page does after each step of its history.
@@ -122,6 +124,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
       from.push(step);
       to.length = 0;
       [field.value, field.undo_broke_off_, page.has_no_selection] = [step.text, true, true];
+      if (page.break_rewraps) field.bolds++;
       return false;
     }
     const was = field.value;
