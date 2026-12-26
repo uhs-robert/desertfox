@@ -68,6 +68,8 @@ function setup(texts: string[], { wrap = (field: Field): Field => field, on_inpu
   const end = () => ((playing = false), undo.end_());
   const replay = async (...steps: string[]) => (await play(...steps), end());
   const focus = (at: number) => {
+    // Firefox has no field focused while `focusout` runs.
+    page.field = undefined as unknown as Field;
     session.focus_left_();
     session.exit();
     page.field = fields[at]!;

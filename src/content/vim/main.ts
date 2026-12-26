@@ -70,7 +70,7 @@ function commands(host: PageHostApi): void {
   };
   // A macro plays in the page.
   let is_playing: true | undefined;
-  const is_secret = () => is_secret_field(host.focused_());
+  const is_secret = (_box?: TextBox, field = host.focused_()) => is_secret_field(field);
   const is_editor_ = () => kind_of(host.focused_()!) === "editor";
   page.desertfox_insert = { insert_: () => (is_secret() ? undefined : session.open_insert_()), is_playing_: () => !!is_playing };
   const press = create_insert_press({

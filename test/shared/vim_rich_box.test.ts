@@ -345,6 +345,19 @@ test("Lexical, Draft.js and an editor that is not listed can draw after the key,
   }
 });
 
+test("an editor that is not listed counts as one with its own history once it takes an undo key, and its cuts then count no steps", () => {
+  const { host } = host_with("abcd");
+  let takes = false;
+  Object.assign(host, { closest: () => null, dispatchEvent: (event: Event) => (takes && event.preventDefault(), true) });
+  const box = create_rich_box(win, host);
+  box.landed_cuts_ = 3;
+  run_command(win, host, box, "undo");
+  assert.deepEqual([box.own_history_, box.landed_cuts_], [false, 3], "the browser took it");
+  takes = true;
+  run_command(win, host, box, "undo");
+  assert.deepEqual([box.own_history_, box.landed_cuts_], [true, 0]);
+});
+
 test("the history key follows the window's platform, not the global navigator", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
   Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });

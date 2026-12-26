@@ -20,6 +20,8 @@ export type Place = { text_: string; came_: string | undefined; left_: string | 
 export type History = { places_: Place[]; at_: number; floor_?: string | undefined; barred_?: string | undefined; hidden_?: number };
 
 const MAX_PLACES = 21;
+// The texts and the markup of one field, in characters. A pasted image can put megabytes into the markup, and the list lives as long as the field.
+const MAX_CHARS = 8_000_000;
 const loose_way = (): Way => ({ cap_: 1, loose_: true });
 
 export const shot_of = (box: TextBox): Shot => ({ text_: box.value, form_: box.form_ });
@@ -31,10 +33,20 @@ export function look(history: History, shot: Shot): void {
   if (history.places_[history.at_]!.text_ !== shot.text_) add_place(history, shot, loose_way());
 }
 
+// The two forms of a place are the same text most of the time, so they share one string.
+export function set_form(place: Place, side: "came_" | "left_", form: string | undefined): void {
+  const other = place[side === "came_" ? "left_" : "came_"];
+  place[side] = form === other ? other : form;
+}
+
+// Counts the markup once, since both forms are one string but around a change of formats.
+const chars_of = ({ text_, came_ = "" }: Place): number => text_.length + came_.length;
+
 export function add_place(history: History, shot: Shot, way_: Way): void {
   const { places_: places } = history;
   places.splice(++history.at_, Infinity, place_of(shot, way_));
-  while (places.length > MAX_PLACES) (places.shift(), history.at_--);
+  // The last command stays whatever its size.
+  while (places.length > MAX_PLACES || (places.length > 2 && places.reduce((sum, place) => sum + chars_of(place), 0) > MAX_CHARS)) (places.shift(), history.at_--);
 }
 
 // One `u` or `<C-r>`. True when it took one, false when there is none, and the wanted text when the page left no way to it and none back.
@@ -45,7 +57,7 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
   const dir = is_undo ? -1 : 1;
   const from = places[at]!;
   const start = shot_of(box);
-  if (!places[at + 1]) from.left_ = start.form_;
+  if (!places[at + 1]) set_form(from, "left_", start.form_);
   const goal = places[at + dir];
   if (!goal && (is_undo ? history.floor_ : history.barred_) === start.text_) return false;
   const way = goal ? (is_undo ? from : goal).way_ : loose_way();
@@ -60,6 +72,8 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
   // The step that shows another place, where the page joined the commands between into one step.
   let joined = 0;
   let joined_at = at;
+  // An editor with a history of its own can join a deletion and typing. The box can learn that it has one from the first step.
+  const least_of = (way: Way): number => (box.own_history_ ? 1 : way.least_ || 1);
   const nearest = (text: string, gap: number, below: boolean): number => (below ? places.findLastIndex((place, index) => index < at - gap && place.text_ === text) : places.findIndex((place, index) => index > at + gap && place.text_ === text));
   // Steps until the goal shows as often as the command passed it, and notes the best end so far in `best` or `joined`. It can end past that step, so the caller goes back.
   const search = (): void => {
@@ -78,7 +92,7 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
         const was = text;
         text = box.value;
         if (steps < 2 && may_be_format && text === was) break;
-        if (skips || steps < (way.least_ ?? 1)) continue;
+        if (skips || steps < least_of(way)) continue;
         if (text === goal!.text_) {
           if (best && goal!.came_ === undefined && text === was) break;
           if (box.form_ === (is_undo ? goal!.left_ : goal!.came_)) {
@@ -96,7 +110,7 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
         const found = nearest(text, 1, is_undo);
         if (found < 0) continue;
         // The joined step holds the end of the command before, and the rest of that one comes first.
-        if (steps < ((is_undo && goal!.way_.least_) || 1)) continue;
+        if (is_undo && steps < least_of(goal!.way_)) continue;
         if (best) break;
         // In an editor with its own history the nearest one counts, since a command can pass the text of an older place on its way. Its own first text can show again too, as that of a Replace run.
         if (!joined || (box.own_history_ && (found - joined_at) * dir < 0)) {
@@ -119,7 +133,7 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
   };
   // The walk ended at the place `index`. The way it took is known now, and the places it went past are no stops any more.
   function arrive(index: number, exact_: number): true {
-    places[index]![is_undo ? "left_" : "came_"] = box.form_;
+    set_form(places[index]!, is_undo ? "left_" : "came_", box.form_);
     const low = Math.min(index, at);
     const high = Math.max(index, at);
     if (is_undo || index > at) {
@@ -166,9 +180,9 @@ export function walk_place(history: History, box: TextBox, kind: Direction, exec
   const now = shot_of(box);
   if (now.text_ === start.text_) {
     // A format older than what the list knew of this place.
-    if (is_undo) from.came_ = now.form_;
-    else from.left_ = now.form_;
-    return !!goal || now.form_ !== start.form_;
+    set_form(from, is_undo ? "came_" : "left_", now.form_);
+    // The browser can take a step that shows nowhere in this box. An editor may draw it later.
+    return now.form_ !== start.form_ || (!!goal && (now.form_ === undefined || !!box.own_history_));
   }
   let index = nearest(now.text_, 0, is_undo);
   // A redo of what the page's own undo took leads back to a place that the list has below.
