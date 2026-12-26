@@ -44,8 +44,9 @@ type LexicalEditor = { update: (change: unknown, options: unknown) => void };
 declare const exportFunction: (run: () => void, target: unknown) => unknown;
 declare const cloneInto: (value: unknown, target: unknown) => unknown;
 
-// Lexical takes an edit into its state at once and draws it in a microtask, after this code. An empty update marked `discrete` makes it draw now. False in any other editor. Each command sets it for its host.
-let draw_if_lexical = (_win: RichWindow): boolean => false;
+// Lexical takes an edit into its state at once and draws it in a microtask, after this code. An empty update marked `discrete` makes it draw now. False in any other editor.
+const draw_nothing = (_win: RichWindow): boolean => false;
+let draw_if_lexical = draw_nothing;
 const lexical_draw_in = (host: HTMLElement) => (win: RichWindow): boolean => {
   const editor = (host as unknown as { wrappedJSObject?: { __lexicalEditor?: LexicalEditor } }).wrappedJSObject?.__lexicalEditor;
   try {
@@ -340,9 +341,18 @@ const MAX_JOIN_MS = 1500;
 
 // One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one command. A placeholder that no cut could go around is left out of the typed text.
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
+  draw_if_lexical = lexical_draw_in(host);
+  try {
+    return run_in_host(win, host, box, command, text);
+  } finally {
+    // It holds the host, which the page can remove.
+    draw_if_lexical = draw_nothing;
+  }
+}
+
+function run_in_host(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text: string): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
-  draw_if_lexical = lexical_draw_in(host);
   // The page can put an editor on the host after the box was made.
   box.own_history_ ||= has_own_history(host);
   if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
