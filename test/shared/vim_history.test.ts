@@ -73,6 +73,18 @@ test("where the text typed back after a broken-off undo has other markup, the ne
   }
 });
 
+test("a box that the page takes the focus from during a broken-off undo keeps no list, though it shows the wanted text", async () => {
+  const page = open_undo_page("bare", "ab\nkeep me");
+  page.page.tears_next_split = true;
+  await page.press("3Ra<Enter>b<Escape>");
+  // At the broken step alone: it is the one that leaves no selection.
+  page.page.on_history = () => void (page.page.has_no_selection && page.move_focus("other"));
+  assert.match((await page.press("u")).message!, /focus left/);
+  assert.equal(page.box.value, "ab\nkeep me");
+  page.focus("box");
+  assert.equal(page.session.save().history, undefined);
+});
+
 test("a count whose later command begins at the row split that breaks off still brings its text back", async () => {
   // Undone, the split of the `s` leaves its character deleted, and that of the `A` shows the old text.
   for (const keys of ["s\n<Escape>", "A\n<Escape>"]) {
