@@ -698,6 +698,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(CTRL("r"), [p("xy def"), p("uvwxyz")]);
   });
 
+  await run_case("two boxes: after a u that took back typing in the other box, the next insert types in the box with the focus", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_caret", p("abc def"), p("uvwxyz"));
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+    await go("b", false);
+    await press(["n", "e", "w"], [p("xy def"), p("newuvwxyz")]);
+    await go("a");
+    await press(["u"], [p("xy def"), p("uvwxyz")], "Nothing to undo");
+    await press(["i", "Z", "-k", "Escape"], [p("Zxy def"), p("uvwxyz")]);
+  });
+
   await run_case("two boxes: typing in a textarea inside another box is no edit of the shared history, and u still takes the whole command", async () => {
     const page = "rich_two_boxes_textarea";
     const second = '<p>uvwxyz</p><textarea id="inner"></textarea>';

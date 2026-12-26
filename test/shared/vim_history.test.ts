@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open_undo_page } from "../support/undo_page.ts";
-import type { PageKind } from "../support/undo_page.ts";
+import type { PageKind, VimOutcome } from "../support/undo_page.ts";
 
 type Page = ReturnType<typeof open_undo_page>;
 
@@ -360,6 +360,44 @@ test("a page that moves the focus while the earlier text is typed in leaves the 
   page.focus("box");
   assert.equal((await page.press("u")).message, "Nothing to undo");
   assert.equal(page.box.value, "12");
+});
+
+test("a page that refuses the text typed back and moves the focus with it gets no second try in the other field", async () => {
+  const page = open_undo_page("field", "1", "OTHER");
+  await page.press("A2<Escape>");
+  let writes = 1;
+  page.page.on_history = () => void (writes-- > 0 && page.write("0"));
+  let refusals = 1;
+  page.page.on_edit = () => {
+    if (refusals-- < 1) return;
+    page.write("0");
+    page.move_focus("other");
+  };
+  assert.equal((await page.press("u")).message, "The focus left the field during the undo");
+  assert.deepEqual([page.box.value, page.other.value], ["0", "OTHER"]);
+});
+
+test("a count in a password field whose first step moves the focus says so", async () => {
+  const page = open_undo_page("field", "abc", "OTHER");
+  page.page.is_secret = true;
+  await page.press("xx");
+  page.page.on_history = () => page.move_focus("other");
+  assert.equal((page.session.run(["u"], undefined, 2) as VimOutcome).message, "The focus left the field during the undo");
+  assert.deepEqual([page.box.value, page.other.value], ["bc", "OTHER"]);
+});
+
+test("a count whose first step moves the focus leaves the commands of the other field whole", async () => {
+  const page = open_undo_page("field", "abc", "abc def");
+  page.focus("other");
+  await page.press("cwfoo<Escape>");
+  page.focus("box");
+  await page.press("xx");
+  page.page.on_history = () => page.move_focus("other");
+  assert.equal((page.session.run(["u"], undefined, 2) as VimOutcome).message, "The focus left the field during the undo");
+  assert.deepEqual([page.box.value, page.other.value], ["bc", "foo def"]);
+  page.page.on_history = () => {};
+  await page.press("u");
+  assert.equal(page.other.value, "abc def");
 });
 
 test("markup that changes at every step with no edit leaves the text to decide", async () => {
