@@ -690,13 +690,13 @@ test("u after . over a large edit takes only the repeat, and 2u takes a large an
 });
 
 test("a stored group with a missing or bad sure walks as one with none", async () => {
-  for (const sure of [undefined, "many", -5, 1.5, 1e9, null]) {
+  for (const sure of [undefined, "many", -5, 1.5, null]) {
     const editor = quote_editor(BODY);
     const original = editor.markup();
     const { session } = await edit_session(editor, "V299j~");
     const saved = session.save();
     const bad = JSON.parse(JSON.stringify(saved)) as SavedSession;
-    bad.groups = bad.groups.map((group) => (typeof group === "number" ? group : { ...group, sure: sure as number }));
+    for (const [, way] of bad.history!.places) way[4] = sure as number;
     const { press } = await join_all_rows(editor, true, "", bad);
     press("u");
     assert.equal(editor.markup(), original, String(sure));
@@ -724,8 +724,7 @@ test("an edit that lands without a command of the box takes no count from the ed
   editor.box.landed_cuts_ = 300;
   const direct = { ...editor, exec: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => editor.win.document.execCommand(command, false, text) };
   const { session } = await join_all_rows(direct, true, "V~");
-  const [group] = session.save().groups;
-  assert.equal(typeof group === "object" && group.sure, 0);
+  assert.equal(session.save().history!.places.at(-1)![1][4], 0);
 });
 
 for (const [name, start, end, insert] of [["delete", 4, 5, ""], ["put", 5, 5, "x "]] as const) {

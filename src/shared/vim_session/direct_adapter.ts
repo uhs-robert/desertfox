@@ -18,6 +18,10 @@ export type TextBox = {
   writable_?: (text: string, in_block?: boolean) => string;
   // Set on a box whose text has formats, which text typed over them would lose. An undo with no way back does not type the wanted text into it, only what is missing of the text from before the key.
   rich_?: boolean;
+  // The markup of a box with formats, which an undo step can change and leave the text as it is.
+  readonly form_?: string;
+  // Set where the page's editor keeps a history of its own, whose steps can hold any number of edits.
+  own_history_?: boolean;
   // Scrolls the caret at an index into view, on a box where the browser does not.
   reveal_?: (index: number) => void;
   // The reason for an edit the box did not take, for the toast. Set by the box's own edit command.

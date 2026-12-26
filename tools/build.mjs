@@ -45,11 +45,11 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
-  "vim.js": 60.5 * 1024,
+  "vim.js": 61.75 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
   // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.
-  "vim_rich.js": 9 * 1024,
+  "vim_rich.js": 9.25 * 1024,
   // Block visual mode of vim mode: the block operations and the drawn rectangle. Loads on the first Ctrl-V.
   "vim_block.js": 14 * 1024,
   // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters. Loads on entry to the mode in such an editor.
@@ -65,7 +65,7 @@ const MAX_BYTES = {
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
   "cmdline_list.js": 9.5 * 1024,
   // Vim mode of the command line page: the editing engine, the shared session and key loop, and the glue to the line. Loads with the line when Escape enters vim mode, else on the first `vim.enter`.
-  "cmdline_vim.js": 53.875 * 1024,
+  "cmdline_vim.js": 55.75 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

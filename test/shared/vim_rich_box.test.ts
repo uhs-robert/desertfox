@@ -197,17 +197,18 @@ test("edge_at_ gives the DOM point of a flat index, and none past the text", () 
   assert.equal(box.edge_at_(9), undefined);
 });
 
-// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z, and changes its text for them. It takes the keys in `swallows` and does nothing with them, and changes only its markup for the keys in `formats`. With `changes_on_key` a page around it changes the host at every key. `root` is the marker of the editor.
-type EditorHost = { binds?: string[]; swallows?: string[]; formats?: Record<string, Change["type"]>; changes_on_key?: boolean; root?: string };
-function editor_host(keys: string[], { binds = [], swallows = [], formats = {}, changes_on_key, root = ".ql-editor" }: EditorHost) {
+// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z, and changes its text for them. It takes the keys in `swallows` and does nothing with them, and changes only its markup for the keys in `formats`. With `changes_on_key` a page around it changes the text of the host at every key, and with `marks_on_key` an attribute of the host itself. `root` is the marker of the editor.
+type EditorHost = { binds?: string[]; swallows?: string[]; formats?: Record<string, Change["type"]>; changes_on_key?: boolean; marks_on_key?: boolean; root?: string };
+function editor_host(keys: string[], { binds = [], swallows = [], formats = {}, changes_on_key, marks_on_key, root = ".ql-editor" }: EditorHost) {
   const text = { value: "before" };
   const child = {};
-  const host = {
+  const host: HTMLElement = {
     closest: (selectors: string) => (selectors.split(",").includes(root) ? {} : null),
     dispatchEvent: (key: FakeKey & KeyboardEventInit) => {
       const name = `${key.ctrlKey ? "C-" : ""}${key.shiftKey ? "S-" : ""}${key.key}`;
       keys.push(name);
       if (changes_on_key) changes.push({ type: "childList", target: child });
+      if (marks_on_key) changes.push({ type: "attributes", target: host });
       if (swallows.includes(name)) key.preventDefault();
       if (binds.includes(name)) {
         key.preventDefault();
@@ -231,14 +232,21 @@ test("the undo and redo keys carry the legacy key code, which Quill 1 reads", ()
   const { box } = editor_host([], {});
   run_command(win, host, box, "undo");
   run_command(win, host, box, "redo");
-  assert.deepEqual(codes, [90, 89, 90]);
+  assert.deepEqual(codes, [90, 90]);
+  codes.length = 0;
+  run_command(win, { ...host, closest: () => null } as unknown as HTMLElement, box, "redo");
+  assert.deepEqual(codes, [89, 90]);
 });
 
-test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
+test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, which is the only key for Quill, and one Ctrl+Y takes sends nothing more", () => {
   const quill_keys: string[] = [];
   const quill = editor_host(quill_keys, { binds: ["C-S-Z"] });
   assert.equal(run_command(win, quill.host, quill.box, "redo"), true);
-  assert.deepEqual(quill_keys, ["C-y", "C-S-Z"]);
+  assert.deepEqual(quill_keys, ["C-S-Z"]);
+  const shift_keys: string[] = [];
+  const shift = editor_host(shift_keys, { binds: ["C-S-Z"], root: ".ProseMirror" });
+  assert.equal(run_command(win, shift.host, shift.box, "redo"), true);
+  assert.deepEqual(shift_keys, ["C-y", "C-S-Z"]);
   const prose_keys: string[] = [];
   const prose = editor_host(prose_keys, { binds: ["C-y"], root: ".ProseMirror" });
   assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
@@ -251,9 +259,36 @@ test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y take
 
 test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ctrl+Shift+Z", () => {
   const keys: string[] = [];
-  const editor = editor_host(keys, { binds: ["C-S-Z"], swallows: ["C-y"] });
+  const editor = editor_host(keys, { binds: ["C-S-Z"], swallows: ["C-y"], root: ".ProseMirror" });
   assert.equal(run_command(win, editor.host, editor.box, "redo"), true);
   assert.deepEqual(keys, ["C-y", "C-S-Z"]);
+});
+
+test("a redo by Ctrl+Y that only formats is the whole redo, so the step after it stays", () => {
+  for (const root of [".ProseMirror", "none"]) {
+    const keys: string[] = [];
+    const bold = editor_host(keys, { formats: { "C-y": "childList" }, binds: ["C-S-Z"], root });
+    assert.equal(run_command(win, bold.host, bold.box, "redo"), true, root);
+    assert.deepEqual(keys, ["C-y"], root);
+    assert.equal(bold.box.value, "before", root);
+  }
+});
+
+test("a page that changes itself on every key does not keep a redo from its key", () => {
+  // Quill, also where the page takes Ctrl+Y for itself, and an editor that binds Ctrl+Shift+Z alone.
+  for (const [root, swallows] of [[".ql-editor", []], [".ql-editor", ["C-y"]], [".ProseMirror", []]] as const) {
+    const noisy = editor_host([], { changes_on_key: true, marks_on_key: true, binds: ["C-S-Z"], swallows: [...swallows], root });
+    assert.equal(run_command(win, noisy.host, noisy.box, "redo"), true, root);
+    assert.equal(noisy.box.value, "after", root);
+  }
+});
+
+test("an attribute of the editor's own root is no step", () => {
+  const keys: string[] = [];
+  const marked = editor_host(keys, { marks_on_key: true, swallows: ["C-z", "C-y", "C-S-Z"], root: ".ProseMirror" });
+  assert.equal(run_command(win, marked.host, marked.box, "undo"), false);
+  assert.equal(run_command(win, marked.host, marked.box, "redo"), false);
+  assert.deepEqual(keys, ["C-z", "C-y", "C-S-Z"]);
 });
 
 test("a step that only formats is a step, and a key nobody takes is none", () => {
@@ -284,7 +319,7 @@ test("a key an editor takes at the end of its history and changes nothing for is
 test("what the page changes on a key that no handler takes is not credited to the next key", () => {
   // Ctrl+Y is not taken and the page changes for it, then Ctrl+Shift+Z is taken with nothing to redo.
   const keys: string[] = [];
-  const echo = editor_host(keys, { changes_on_key: true });
+  const echo = editor_host(keys, { changes_on_key: true, root: ".ProseMirror" });
   const dispatch = echo.host.dispatchEvent;
   let pressed = 0;
   echo.host.dispatchEvent = (event) => {

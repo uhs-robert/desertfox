@@ -9,10 +9,10 @@ import { create_session } from "../../src/shared/vim_session/session.ts";
 import { writable_text } from "../../src/shared/vim_rich/text.ts";
 import { plain_box } from "../support/plain_box.ts";
 
-type Options = { accept_changed?: boolean; own_way?: boolean; cancels?: boolean; rich?: boolean; strays?: boolean };
+type Options = { accept_changed?: boolean; own_way?: boolean; cancels?: boolean; rich?: boolean; strays?: boolean; counts_steps?: boolean };
 
 // An editor with `own_way` makes two line breaks of each one it inserts, and leaves one behind where a delete takes whole rows.
-function open_editor(text: string, caret = 0, { accept_changed = true, own_way = true, cancels = false, rich = false, strays = false }: Options = {}) {
+function open_editor(text: string, caret = 0, { accept_changed = true, own_way = true, cancels = false, rich = false, strays = false, counts_steps = false }: Options = {}) {
   const { box: field, exec: plain_exec, type: type_plain } = plain_box(text, caret);
   const box: TextBox = Object.assign(field, { localName: "textarea", ...(rich && { writable_: writable_text }) });
   const editor = { mid: false, own_way, breaks_every_delete: false, eats_next: false, steps: 0, merges: false, lands: "" };
@@ -39,6 +39,12 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     }
     if (strays && command !== "undo" && command !== "redo") away = true;
     if (cancels) return true;
+    // A contenteditable box in Firefox: each edit reports its one step, and Enters that follow each other at one caret then share it.
+    if (counts_steps && command !== "undo" && command !== "redo") {
+      box.landed_cuts_ = 1;
+      if (insert === "\n") return (type_plain(insert), true);
+      return plain_exec(command, insert);
+    }
     if (!editor.own_way || command === "undo" || command === "redo") return plain_exec(command, insert);
     if (editor.lands) {
       box.setSelectionRange(0, box.value.length);
@@ -162,6 +168,29 @@ test("Replace mode goes on after an Enter the editor changes, as one run and one
   assert.equal(e.box.value, "abcdef\nxyz");
   await e.press("<C-r>");
   assert.equal(e.box.value, "XY\n\nZddf\nxyz");
+});
+
+test("u of a Replace run with Enters in one step of the box leaves the formatting made before the run", async () => {
+  for (const keys of ["Ra<Enter><Enter>b", "R<Enter><Enter><Enter>"]) {
+    const e = open_editor("hello", 0, { counts_steps: true });
+    e.plain_exec("insertText", "x");
+    // A bold by the page: a step of undo that leaves the text as it is.
+    e.box.setSelectionRange(0, 0);
+    e.plain_exec("insertText", "");
+    await e.press(`${keys}<Escape>`);
+    const made = e.box.value;
+    for (const _ of [1, 2]) {
+      await e.press("u");
+      assert.equal(e.box.value, "xhello", keys);
+      // The box's next step is still the bold. With the bold gone it would be the x.
+      e.plain_exec("undo");
+      assert.equal(e.box.value, "xhello", `${keys}: u took the step before the run`);
+      e.plain_exec("redo");
+      await e.press("<C-r>");
+      assert.equal(e.box.value, made, keys);
+    }
+    assert.deepEqual(e.toasts, [], keys);
+  }
 });
 
 test("u and Ctrl+R walk changed commands one by one", async () => {

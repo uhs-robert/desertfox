@@ -100,7 +100,6 @@ function commands(host: PageHostApi): void {
   const session = create_session({
     key_read_: vim_macro.key_read_,
     mouse_took_: vim_macro.mouse_took_,
-    kept_groups_: replay_undo.take_,
     focused_: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box_: as_box,
@@ -144,7 +143,7 @@ function commands(host: PageHostApi): void {
     replay_undo.begin_();
     if (session.open_insert_()) hold_insert_keys();
     const ask_end = () => browser.runtime.sendMessage({ type: "replay_end" } satisfies ReplayEnd);
-    // The undo group ends at the first answer. The content script can run the keys that waited before it, so they wait for this too.
+    // The one undo of the replay ends at the first answer. The content script can run the keys that waited before it, so they wait for this too.
     // A step that waits for a page makes the content script ask again, after this. So this asks a second time, and that answer comes after all of the content script's.
     const ended = refused_as(ask_end().then(replay_undo.end_, replay_undo.end_).then(ask_end), undefined).then(() => []);
     host.hold_keys_until_(ended, true);

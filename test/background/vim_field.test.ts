@@ -312,14 +312,42 @@ test("a Replace run goes on after each restart, and u and redo take it whole", a
   assert.equal(await press("u"), "hello");
 });
 
-test("a record of version 2 counts as none, since its open Replace run is a bare count", async () => {
+test("a record of version 3 counts as none, since it keeps the undo history as groups", async () => {
   const here = world();
   await here.restart().keys(request({ seq: 1, keys: "R", text: "hello" }));
   await here.restart().keys(request({ seq: 2, keys: "a", text: "hello" }));
   const record = here.storage.peek() as VimFieldRecord;
-  here.storage.put({ ...record, v: 2, session_state: { ...record.session_state, groups: [1], run_open: true } });
+  here.storage.put({ ...record, v: 3, session_state: { ...record.session_state, history: undefined, groups: [], redo_groups: [] } });
   const answer = parsed(await here.restart().keys(request({ seq: 3, keys: "x", text: "aello" })));
   assert.deepEqual(answer.edit, [0, 1, ""], "x is a command, not a character of the run");
+});
+
+test("a record whose undo history no session can have written counts as none", async () => {
+  type History = NonNullable<VimFieldRecord["session_state"]["history"]>;
+  const undo_after = async (spoil: (history: History) => unknown) => {
+    const here = world();
+    await here.restart().keys(request({ seq: 1, keys: "x", text: "abc" }));
+    const record = here.storage.peek() as VimFieldRecord;
+    const history = structuredClone(record.session_state.history!);
+    const spoilt = spoil(history) ?? history;
+    here.storage.put({ ...record, session_state: { ...record.session_state, history: spoilt } } as object);
+    return parsed(await here.restart().keys(request({ seq: 2, keys: "u", text: "bc" }))).edit;
+  };
+  assert.deepEqual(await undo_after(() => undefined), [0, 0, "a"], "the record as it was written");
+  const spoils: Record<string, (history: History) => unknown> = {
+    "a count past any run": ({ places }) => void (places[1]![1][4] = 1e9),
+    "a negative count": ({ places }) => void (places[1]![1][0] = -1),
+    "half a step": ({ places }) => void (places[1]![1][3] = 1.5),
+    "a count that is no number": ({ places }) => void (places[1]![1][2] = "2" as never),
+    "a missing count": ({ places }) => void places[1]![1].pop(),
+    "a place past the list": (history) => void (history.at = 2),
+    "a place before the list": (history) => void (history.at = -1),
+    "no places": () => ({ at: 0, places: [] }),
+    "a text that is no text": ({ places }) => void (places[0]![0] = 5 as never),
+    "a mark that is no text": (history) => void (history.floor = 5 as never),
+    "no list": () => ({ at: 0 }),
+  };
+  for (const [what, spoil] of Object.entries(spoils)) assert.equal(await undo_after(spoil), undefined, what);
 });
 
 test("text the user changed outside the session is taken as it is, and the session's undo no longer walks into it", async () => {
@@ -459,12 +487,12 @@ test("a record over its size drops its undo history before the write", async () 
   const text = "w".repeat(1000);
   await here.restart().keys(request({ seq: 1, keys: "x", text }));
   const record = here.storage.peek() as VimFieldRecord;
-  const big = { before: text, after: text.slice(1), cap: 9 };
-  here.storage.put({ ...record, box: { ...record.box, undo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })), redo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })) }, session_state: { ...record.session_state, groups: Array(20).fill(big) } });
+  const big = [text.slice(1), [9, 1, 1, 0, 0, 0]];
+  here.storage.put({ ...record, box: { ...record.box, undo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })), redo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })) }, session_state: { ...record.session_state, history: { places: Array(21).fill(big), at: 20 } } });
   await here.restart().keys(request({ seq: 2, keys: "l", text: text.slice(1) }));
   const kept = here.storage.peek() as VimFieldRecord;
   assert.ok(JSON.stringify(kept).length <= 128 * 1024);
-  assert.deepEqual([kept.box.undo, kept.session_state.groups], [[], []]);
+  assert.deepEqual([kept.box.undo, kept.session_state.history], [[], undefined]);
 });
 
 test("a request of a session that the background read after its end is refused and stores no text, and a newer session starts", async () => {
