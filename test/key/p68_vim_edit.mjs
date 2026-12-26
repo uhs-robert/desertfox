@@ -247,6 +247,76 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await settled(["u"], "abc def");
   });
 
+  // Enters vim mode in a field that just got the focus.
+  const enter_vim = async (page_id, field) => {
+    await focus_on(field);
+    await wait_label(page_id, "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+  };
+  const u_to = async (field, expected) => {
+    await press_keys("u");
+    await wait_value(field, expected);
+    await sleep(150);
+    expect((await value_of(field)) === expected, `u went on to ${JSON.stringify(await value_of(field))}`);
+  };
+
+  await run_case("an insert that the focus leaves without Escape is one u when the user comes back", async () => {
+    const page_id = "ve_undo_left";
+    await vim_with(page_id, "abc def");
+    await add_fields('<textarea id="tb"></textarea>');
+    await press_keys("0", "x");
+    await wait_value("ta", "bc def");
+    await press_keys("c", "w");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys("f", "o", "o");
+    await wait_value("ta", "foo def");
+    await focus_on("tb");
+    await wait_label(page_id, "INSERT");
+    await enter_vim(page_id, "ta");
+    await u_to("ta", "bc def");
+    await u_to("ta", "abc def");
+    await press_keys(...CTRL("r"), ...CTRL("r"));
+    await wait_value("ta", "foo def");
+  });
+
+  await run_case("a Replace run that the focus leaves without Escape takes no command of another field with it", async () => {
+    const page_id = "ve_replace_left";
+    await vim_with(page_id, "wxyz");
+    await add_fields('<textarea id="tb">abcd</textarea>');
+    await press_keys("0", "x");
+    await wait_value("ta", "xyz");
+    await enter_vim(page_id, "tb");
+    await press_keys("0", "R", "Q");
+    await wait_value("tb", "Qbcd");
+    await enter_vim(page_id, "ta");
+    await press_keys("0", "R", "Z");
+    await wait_value("ta", "Zyz");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await u_to("ta", "xyz");
+    await u_to("ta", "wxyz");
+    await enter_vim(page_id, "tb");
+    await u_to("tb", "abcd");
+  });
+
+  await run_case("o in a one-line input is a u of its own, though the line break stays out", async () => {
+    const page_id = "ve_input_open";
+    await vim_with(page_id, "keep");
+    await add_fields('<input id="line" value="foo">');
+    await enter_vim(page_id, "line");
+    await press_keys("0", "x");
+    await wait_value("line", "oo");
+    await press_keys("o");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys("h", "i");
+    await wait_value("line", "oohi");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await u_to("line", "oo");
+    await u_to("line", "foo");
+  });
+
   await run_case("R types over the text, Backspace puts it back, Escape counts, . types the net text and u undoes the whole run", async () => {
     await vim_with("ve_replace", "abcdefghij");
     await press_keys("0", "R", "x", "y", "z");

@@ -24,7 +24,7 @@ export type RichBox = {
   readonly rich_: true;
   // The markup of the host, and whether an editor keeps the history (see `TextBox`).
   readonly form_: string;
-  readonly own_history_: boolean;
+  own_history_: boolean;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
   // How many steps of the browser's undo a command that stopped halfway takes at the least (see `TextBox`).
@@ -48,6 +48,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   observer.observe(host, TEXT_CHANGES);
   let stale = false;
   let cuts_landed = 0;
+  let took_history_key = false;
   const current = (): RichText => {
     if (observer.takeRecords().length) model = undefined;
     return (model ??= build_rich_text(win, host));
@@ -77,7 +78,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     maxLength: -1,
     // An editor with a history of its own takes its steps as it likes, so no count of cuts holds there. Read when a command is recorded, not at each edit.
     get landed_cuts_() {
-      return has_own_history(host) ? 0 : cuts_landed;
+      return this.own_history_ ? 0 : cuts_landed;
     },
     set landed_cuts_(count) {
       cuts_landed = count;
@@ -94,8 +95,12 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     reveal_: (index) => reveal(win, host, current(), index),
     writable_: writable_text,
     rich_: true,
+    // An editor that is not on the list shows it when it takes the first undo key.
     get own_history_() {
-      return has_own_history(host);
+      return took_history_key || has_own_history(host);
+    },
+    set own_history_(is_own) {
+      took_history_key = is_own;
     },
     get form_() {
       return host.innerHTML;
@@ -197,6 +202,7 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
   if (changed === undefined) return !has_own_history(host) && execute(win, command);
   // An editor that takes the key walks a history of its own, where one step can be several edits.
   box.sure_steps_ = 0;
+  box.own_history_ = true;
   // Any other editor, listed as having its own history or not, may draw later and show no change yet for a real step.
   return changed || !host.closest(DRAWS_AT_ONCE);
 }

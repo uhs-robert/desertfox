@@ -589,6 +589,24 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await settled(["2", "u"], "<p>hello</p>");
   });
 
+  await run_case("plain: an insert that the focus leaves without Escape is one u when the user comes back", async () => {
+    const page_id = "rich_plain_left";
+    const { settled } = await enter_with(page_id, "<p>abc def</p>", "box.firstChild.firstChild");
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", '<input id="aside">'); 0`);
+    await settled(["x"], "<p>bc def</p>");
+    await press_keys("c", "w");
+    await wait_label(page_id, "VIM [I]");
+    await settled(["f", "o", "o"], "<p>foo def</p>");
+    await in_active_tab(`document.getElementById("aside").focus(); 0`);
+    await wait_label(page_id, "INSERT");
+    await in_active_tab(`document.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+    await settled(["u"], "<p>bc def</p>");
+    await settled(["u"], "<p>abc def</p>");
+    await settled([...CTRL("r"), ...CTRL("r")], "<p>foo def</p>");
+  });
+
   // A blank typed beside a blank at the edge of a style run takes two steps, and the first one changes no text.
   await run_case("plain: u of a Replace run whose first step changes no text leaves no step of it for the run before", async () => {
     const markup = "<p><b>ab</b> <br>c</p><p>tail</p>";

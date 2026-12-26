@@ -159,10 +159,105 @@ test("a field keeps its commands while another one has the focus", async () => {
     const page = open_undo_page(kind, "abc def");
     await page.press("cwxy<Escape>");
     page.focus("other");
-    assert.equal((await page.press("u")).message, "Nothing to undo", kind);
+    // The contenteditable boxes of a page share one history, so an edit there would stand on top of this command.
+    if (kind !== "bare") {
+      assert.equal((await page.press("u")).message, "Nothing to undo", kind);
+      await page.press("xx");
+    }
     page.focus("box");
     await walks(page, [["u", "abc def"], ["<C-r>", "xy def"]], kind);
   }
+});
+
+test("an insert that the focus leaves is a command of the field it was typed in", async () => {
+  for (const kind of EVERY_BOX) {
+    const page = open_undo_page(kind, "abc def");
+    await page.press("x");
+    page.pause();
+    await page.press("cwfoo");
+    page.focus("other");
+    page.focus("box");
+    await walks(page, [["u", "bc def"], ["u", "abc def"], ["<C-r>", "bc def"], ["<C-r>", "foo def"]], kind);
+  }
+});
+
+test("an edit that moves the focus is a command of the field it was made in", async () => {
+  for (const keys of ["x", "Rq"]) {
+    const page = open_undo_page("field", "abc");
+    page.page.on_edit = () => page.move_focus("other");
+    await page.press(keys);
+    page.page.on_edit = () => {};
+    assert.equal(page.session.save().history, undefined, `${keys}: the text is in no list of the other field`);
+    assert.equal((await page.press("u")).message, "Nothing to undo", `${keys}: the other field has no command`);
+    assert.equal(page.other.value, "other");
+    page.focus("box");
+    await walks(page, [["u", "abc"]], keys);
+  }
+});
+
+test("a Replace run that the focus leaves ends there, and takes no run of another field or of its own with it", async () => {
+  for (const kind of EVERY_BOX) {
+    const page = open_undo_page(kind, "abcd", "wxyz");
+    page.focus("other");
+    await page.press("x");
+    page.focus("box");
+    page.pause();
+    await page.press("RQ");
+    page.focus("other");
+    page.pause();
+    await page.press("RZ<Escape>");
+    assert.equal(page.other.value, "Zyz");
+    await page.press("u");
+    assert.equal(page.other.value, "xyz", kind);
+    await page.press("u");
+    // The step between is the run of the first box, in the history that the two share.
+    if (kind !== "bare") assert.equal(page.other.value, "wxyz", kind);
+  }
+  const page = open_undo_page("field", "abcd");
+  await page.press("RQ");
+  page.focus("other");
+  page.focus("box");
+  await page.press("$RZ<Escape>");
+  await walks(page, [["u", "Qbcd"], ["u", "abcd"]]);
+});
+
+test("in an editor with a history that its box does not know by name, u takes one command", async () => {
+  const page = open_undo_page("editor", "abc def");
+  page.page.is_unlisted = true;
+  await page.press("iz<Escape>");
+  page.pause();
+  await page.press("cw");
+  page.page.is_fast = true;
+  await page.press("foo<Escape>");
+  assert.equal(page.depth(), 2, "the deletion and the typing are one step");
+  await walks(page, [["u", "zabc def"], ["u", "abc def"], ["<C-r>", "zabc def"], ["<C-r>", "foo def"]]);
+});
+
+test("o in a one-line input is a command of its own, though its line break makes no step", async () => {
+  const page = open_undo_page("field", "foo");
+  page.box.localName = "input";
+  await page.press("xohi<Escape>");
+  assert.equal(page.box.value, "oohi");
+  await walks(page, [["u", "oo"], ["u", "foo"], ["<C-r>", "oo"], ["<C-r>", "oohi"]]);
+});
+
+test("a rich box that the page empties has nothing to undo, and u says so", async () => {
+  const page = open_undo_page("bare", "abc");
+  await page.press("x");
+  page.script_write("");
+  // Firefox still takes the step, in nodes that are no longer in the box.
+  page.page.on_history = () => page.script_write("");
+  assert.equal((await page.press("u")).message, "Nothing to undo");
+  assert.equal(page.box.value, "");
+});
+
+test("the places of a field with very large markup go once they are over the limit, and the last command stays whole", async () => {
+  const page = open_undo_page("bare", `abcdefgh${"-".repeat(1_500_000)}`);
+  for (let count = 0; count < 8; count++) await page.press(count % 2 ? "0Rxy<Escape>" : "0Rpq<Escape>");
+  const { places } = page.session.save().history!;
+  assert.equal(places.length, 2, "three million characters each, with the markup");
+  await page.press("u");
+  assert.equal(page.depth(), 14);
 });
 
 test("markup that changes at every step with no edit leaves the text to decide", async () => {
@@ -234,6 +329,17 @@ test("a page that refuses its history in the middle of a walk it took before get
   assert.equal(page.box.value, "xyzdef");
 });
 
+test("a page that refuses the way back of a walk whose count is too high gets the text from before the key back too", async () => {
+  const page = open_undo_page("bare", "abcdef");
+  await page.press("Rxyz<Escape>");
+  await walks(page, [["u", "abcdef"], ["<C-r>", "xyzdef"]]);
+  // The steps end one short of the count, so the walk goes back to look by the text alone.
+  page.box.history.done.shift();
+  page.page.on_history = () => void (page.depth() === 0 && (page.page.refuses_history = true));
+  assert.match((await page.press("u")).message!, /could not return$/);
+  assert.equal(page.box.value, "xyzdef");
+});
+
 test("a page that writes between two commands leaves nothing to undo there, and later commands still go back to its text", async () => {
   const page = open_undo_page("field", "abc");
   await page.press("x");
@@ -261,6 +367,30 @@ test("a field that turns into a password loses its texts at the next key or star
     page.page.is_secret = false;
     await walks(page, [["u", "xbcdef"]], look);
   }
+});
+
+test("a field that turns into a password in an insert keeps nothing of it, when Escape ends it and when the focus leaves", async () => {
+  for (const end of ["Escape", "focus"] as const) {
+    const page = open_undo_page("field", "ab");
+    await page.press("i");
+    page.page.is_secret = true;
+    await page.press("HUNTER2");
+    if (end === "Escape") await page.press("<Escape>");
+    else {
+      page.focus("other");
+      page.focus("box");
+    }
+    assert.equal(page.session.save().history, undefined, end);
+  }
+});
+
+test("a field that turns into a password after a macro with no steps left loses its texts", async () => {
+  const page = open_undo_page("field", "abc");
+  page.session.end_replay_(page.box, { places_: [{ text_: "abc", came_: undefined, left_: undefined, way_: { cap_: 1 } }], at_: 0, hidden_: 0 });
+  page.page.is_secret = true;
+  page.session.exit("normal");
+  page.session.start();
+  assert.equal(page.session.save().history, undefined);
 });
 
 test("a long session keeps the last 20 commands and goes on in single steps past them", async () => {

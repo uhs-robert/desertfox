@@ -9,7 +9,7 @@ import { caret_of, edit_between, land_edit, place_caret, read_box, real_exec, st
 import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 import type { PayloadPort, PayloadRun } from "./payload.ts";
 import { as_own_edit } from "./own_edit.ts";
-import { add_place, history_at, look, place_of, shot_of, walk_place } from "./vim_history.ts";
+import { add_place, history_at, look, place_of, set_form, shot_of, walk_place } from "./vim_history.ts";
 import type { History, Shot, Way } from "./vim_history.ts";
 
 // `tools/build.mjs` defines it: true for the background, false for the page scripts, whose sessions live in memory.
@@ -21,7 +21,8 @@ export type SessionDeps<Field = Element> = {
   focused_: () => Field | null;
   // The box the mode can work on, still in the page: a textarea or an input of a type with a caret API, or the box with a virtual caret of an input with none. The same box for each call on one field.
   as_box_: (field: Field | null) => TextBox | undefined;
-  is_secret_: (box: TextBox) => boolean;
+  // `field` is the field of the box where it can have lost the focus. Without it the focused one is meant.
+  is_secret_: (box: TextBox, field?: Field) => boolean;
   show_toast_: (message: string) => void;
   set_mode_: (mode: "insert" | "normal") => void;
   // The visual or replace part of the session, for the badge and the status bar.
@@ -110,8 +111,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   const histories = new WeakMap<object, History>();
   const history_key = (): object => (deps.focused_() as object | null) ?? histories;
   // The history of the focused field, brought to the text it shows. A secret field keeps none.
-  const history_of = (target: TextBox, shot: Shot = shot_of(target)): History => {
-    const key = history_key();
+  // An edit can move the focus, and a field that loses it has none any more, so what ends a command passes the field the command began in.
+  const history_of = (target: TextBox, shot: Shot = shot_of(target), key = history_key()): History => {
     let history = histories.get(key);
     if (history && !history.hidden_) look(history, shot);
     else histories.set(key, (history = history_at(shot)));
@@ -119,22 +120,23 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   };
   // The texts of a field that became a password since go with the first look at it. Asked with the check of the caller, which must hold for the whole key.
   const drop_if_secret = (secret: boolean): void => {
-    if (secret && histories.get(history_key())?.hidden_ === undefined) histories.delete(history_key());
+    if (secret && !histories.get(history_key())?.hidden_) histories.delete(history_key());
   };
-  const bar_redo = (target: TextBox): void => {
+  const bar_redo = (target: TextBox, key = history_key()): void => {
     if (deps.is_secret_(target)) return;
-    const history = history_of(target);
+    const history = history_of(target, undefined, key);
     history.places_.length = history.at_ + 1;
     history.barred_ = target.value;
   };
-  const unbar = (): void => {
-    const history = histories.get(history_key());
+  const unbar = (key = history_key()): void => {
+    const history = histories.get(key);
     if (history) history.barred_ = undefined;
   };
   const land = (target: TextBox, edit: Edit): Landing => {
     const before = target.value;
+    const key = history_key();
     const landing = land_edit(target, edit, exec, deps.accept_changed_);
-    if (target.value !== before) unbar();
+    if (target.value !== before) unbar(key);
     // A refused edit leaves nothing behind where the editor can change what was asked or land it in steps. A rich box has `writable_`.
     const after = target.value;
     if (!landing.ok && (deps.accept_changed_ || target.writable_)) {
@@ -143,7 +145,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       const steps = walk_history(target, "undo", before, exec, landed + 9, false, true);
       // An editor that merged the edit into the typing before it never shows the old text again, and that typing must not go.
       if (target.value !== before) walk_history(target, "redo", after, exec, steps, false);
-      else if (steps) bar_redo(target);
+      else if (steps) bar_redo(target, key);
       walking = undefined;
     }
     return landing;
@@ -159,7 +161,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
   let ends = ENDS;
   let insert: Insert | undefined;
-  let insert_field: Field | null;
+  // The focus is in the box when an insert opens, so an open insert always has one.
+  let insert_field: Field & object;
   let typed: Typed | undefined;
   // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
   let mouse_selected = false;
@@ -173,6 +176,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     let rest: SavedSession["insert"];
     ({ state, ends, insert: rest, typed, run_open, mouse_selected, drawn } = saved);
     // The saved state is the host's one box, so the next key finds it again and keeps what it holds.
+    insert_field = deps.focused_() as Field & object;
     box = focused_box();
     if (saved.history) {
       const { at, floor, barred, places } = saved.history;
@@ -341,7 +345,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The end of an insert ends its command, with an undo entry allowed for each input event of the insert.
   function close_insert(began: Insert): void {
     landed += began.inputs;
-    record(began.box, began.before, began.secret, false, began.moved, began.inputs > 0 && began.cut);
+    record(began.box, began.before, began.secret, insert_field, false, began.moved, began.inputs > 0 && began.cut);
+  }
+
+  // The page can make a password of the field while the user types in it.
+  function check_open_insert(): void {
+    if (insert) insert.secret ||= deps.is_secret_(insert.box, insert_field);
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -374,9 +383,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   }
 
   // The edits of one Replace run, up to the key that ends it, are one way. `cuts` is how many steps the key surely took, 0 where the box cannot tell.
-  function count_run_key(target: TextBox, before: Shot, cuts: number, secret: boolean): void {
-    if (secret) return void histories.delete(history_key());
-    const history = history_of(target, before);
+  function count_run_key(target: TextBox, before: Shot, cuts: number, secret: boolean, key: object): void {
+    if (secret) return void histories.delete(key);
+    const history = history_of(target, before, key);
     const last = history.places_[history.at_]!;
     const steps = Math.max(1, cuts);
     if (run_open && history.at_) {
@@ -384,7 +393,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       last.way_.starts_! += Number(before.text_ === history.places_[history.at_ - 1]!.text_);
       Object.assign(last, place_of(shot_of(target), last.way_));
     } else {
-      last.left_ = before.form_;
+      set_form(last, "left_", before.form_);
       add_place(history, shot_of(target), { cap_: steps + 9, starts_: 1 });
     }
     run_open = true;
@@ -392,13 +401,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
 
   // A command that changed the box is one way from the place at its key.
   // `secret` is the box's state when the command began: a focus that already left a password must not let its text in.
-  function record(target: TextBox, before: Shot | undefined, secret: boolean, idle = false, loose = false, cuts_and_types = false): void {
-    if (!before || secret) return void histories.delete(history_key());
+  function record(target: TextBox, before: Shot | undefined, secret: boolean, key: object = history_key(), idle = false, loose = false, cuts_and_types = false): void {
+    if (!before || secret) return void histories.delete(key);
     const after = shot_of(target);
     if (after.text_ === before.text_ && after.form_ === before.form_ && !idle && !cuts_and_types) return;
-    const history = history_of(target, before);
+    const history = history_of(target, before, key);
     run_open = false;
-    history.places_[history.at_]!.left_ = before.form_;
+    set_form(history.places_[history.at_]!, "left_", before.form_);
     const way: Way = loose ? { cap_: 1, loose_: loose } : { cap_: landed + 9, sure_: idle ? 0 : sure, least_: cuts_and_types && !target.own_history_ ? 2 : 1 };
     add_place(history, after, way);
   }
@@ -415,7 +424,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     drawn = range_of(target);
   }
 
-  function apply(target: TextBox, result: VimResult, view: VimView, replay: boolean, before_key: VimState, secret: boolean, payload: PayloadRun | undefined, before_payload: Shot | undefined): Outcome {
+  function apply(target: TextBox, result: VimResult, view: VimView, replay: boolean, before_key: VimState, secret: boolean, payload: PayloadRun | undefined, before_payload: Shot | undefined, key: object): Outcome {
     if (result.status !== "") return DONE;
     // Not from the box, where the put of a payload has landed by now.
     const before = view.text;
@@ -432,7 +441,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       // An edit that changes nothing runs no command of the box, so the count of the edit before it must not stay.
       target.landed_cuts_ = 0;
       const landing = payload?.landing_ ?? land(target, edit);
-      if (payload?.landing_ && target.value !== before) unbar();
+      if (payload?.landing_ && target.value !== before) unbar(key);
       if (!landing.ok) return refuse(landing, target, result, before_key, replay);
       // A landing the page changed does not show that each cut made a step.
       if (!payload?.landing_ && !landing.changed_) sure = Math.max(0, (target.landed_cuts_ ?? 0) - SURE_MARGIN);
@@ -440,7 +449,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       // A changed edit moves what follows it, so the engine's caret holds only up to where the texts agree. Typing goes on where the editor put its caret.
       if (changed && (result.insert || state.replace || !target.value.startsWith(apply_edit(before, edit).slice(0, caret)))) caret = caret_of(target);
       if (in_run && target.value !== before) {
-        count_run_key(target, shot!, target.landed_cuts_ ?? 0, secret);
+        count_run_key(target, shot!, target.landed_cuts_ ?? 0, secret, key);
       }
     }
     if (result.chain_end) run_open = false;
@@ -466,11 +475,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
       // The command goes on until the insert ends, with the typed text and the block copy.
       typed = undefined;
-      insert = { box: target, start: caret_of(target), length: target.value.length, count: result.insert.count, line: opens_line(), secret, fill: result.insert.fill, before: shot || undefined, cut: !!edit, inputs: 0 };
+      insert = { box: target, start: caret_of(target), length: target.value.length, count: result.insert.count, line: opens_line(), secret, fill: result.insert.fill, before: shot || undefined, cut: target.value !== before, inputs: 0 };
       // Compared by the field, because asking for a box ends the undo entry of the typing in one with a virtual caret.
-      insert_field = deps.focused_();
+      insert_field = deps.focused_() as Field & object;
       deps.set_mode_("insert");
-    } else if (!in_run && (secret || shot)) record(target, shot || undefined, secret, !!payload?.landing_);
+    } else if (!in_run && (secret || shot)) record(target, shot || undefined, secret, key, !!payload?.landing_);
     return refused ? refuse(refused, target, result, before_key, replay) : DONE;
   }
 
@@ -517,14 +526,15 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // The engine starts a new run when the box is not as it left it, and the new run is a command of its own.
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
     const before_key = state;
+    const key = history_key();
     const before_payload = deps.payloads_ && !secret ? shot_of(target) : undefined;
     const payload = deps.payloads_?.(deps, target, state, token, view);
-    if (payload?.steps_ && !payload.landing_?.ok) bar_redo(target);
+    if (payload?.steps_ && !payload.landing_?.ok) bar_redo(target, key);
     const result = payload?.result_ ?? vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
     deps.key_read_?.(token, before_key, result, secret);
-    const outcome = result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload, before_payload);
+    const outcome = result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload, before_payload, key);
     // The focus is asked last, because asking for a box with a virtual caret ends the undo entry of its typing.
     if (target.reveal_ && !result.status && !result.leave && focused_box() === target) target.reveal_(state.mode.startsWith("visual") ? ends.caret : caret_of(target));
     return outcome;
@@ -604,6 +614,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         epoch++;
         box = focused_box();
         put(fresh());
+        check_open_insert();
         const began = insert;
         insert = undefined;
         if (box) drop_if_secret(deps.is_secret_(box));
@@ -629,10 +640,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       epoch++;
       put(fresh());
       box = undefined;
+      // A Replace run that the focus left ends here, or the next run would join it, in whatever field that is.
+      run_open = false;
       if (to !== "insert") drop_typed();
     },
     // The focus left the box. An insert of the session ends there as Escape ends it, so its command stays one `u`. The text typed in a password goes with it, even from an insert that never came back to the mode.
     focus_left_: (): void => {
+      check_open_insert();
       if (insert) close_insert(insert);
       drop_typed();
     },
