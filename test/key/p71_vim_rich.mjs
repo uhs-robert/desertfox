@@ -83,6 +83,47 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     });
   }
 
+  // The `late` stand-in draws an edit in a microtask, as Lexical does, so each command has to be drawn before it is judged and before the next one selects. No case may say a word.
+  const toast_of = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
+  const quiet = async (page_id) => {
+    await sleep(200);
+    expect((await toast_of()) === "" && label_of(page_id) === "VIM [N]", `toast "${await toast_of()}", badge ${label_of(page_id)}`);
+  };
+  for (const [name, keys, lines] of [
+    ["x and dd", ["x", "j", "d", "d"], ["ne two", "five"]],
+    ["3J, one command of several cuts,", ["3", "J"], ["one two three four five"]],
+    ["yy p and dd p, which put a new row,", ["y", "y", "p", "j", "d", "d", "p"], ["one two", "one two", "five", "three four"]],
+  ])
+    await run_case(`late: ${name} land in an editor that draws after the edit`, async () => {
+      const page_id = `rich_late_${keys.join("")}`;
+      await enter(page_id);
+      for (const key of keys) await press_keys(key);
+      await wait_lines(lines);
+      await quiet(page_id);
+    });
+
+  for (const [name, keys, typed, lines] of [
+    ["cw", ["c", "w"], ["x", "y"], ["xy two", "three four", "five"]],
+    ["o", ["o"], ["n", "e", "w"], ["one two", "new", "three four", "five"]],
+    ["R", ["R"], ["a", "b", "c", "d"], ["abcdtwo", "three four", "five"]],
+  ])
+    await run_case(`late: the text typed after ${name} lands, and u and Ctrl+R walk it`, async () => {
+      const page_id = `rich_late_${name}`;
+      await enter(page_id);
+      for (const key of keys) await press_keys(key);
+      await wait_label(page_id, name === "R" ? "VIM [R]" : "VIM [I]");
+      for (const key of typed) await press_keys(key);
+      await wait_lines(lines);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      await wait_lines(START);
+      await quiet(page_id);
+      await press_keys(...CTRL("r"));
+      await wait_lines(lines);
+      await quiet(page_id);
+    });
+
   // The last cases of a kind: a line yanked and put, a linewise visual delete over several lines, and an empty line that j and k walk over.
   for (const kind of ["plain", "model"]) {
     await run_case(`${kind}: yy and P put a line above, and V j d deletes two lines`, async () => {

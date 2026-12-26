@@ -1,6 +1,7 @@
 // The /rich page: a contenteditable box for the vim_rich pieces. The id names the host, each as a word of the id:
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
 //   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
+//   late:     a small stand-in for Lexical, with its attribute. It cancels each edit but a text typed at a caret, takes it into its own list of paragraphs and draws that in a microtask, or at once on `__lexicalEditor.update` with `discrete`. It keeps its own history on Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
 //   wrapped: the host is the `.cm-content` of a CodeMirror 6 editor that shows no view, which vim mode leaves alone.
 // More words change either kind:
 //   item:     (bare host) a list whose second item is empty, then a paragraph.
@@ -22,10 +23,11 @@
 export function rich_page(id) {
   const words = id.split("_");
   const model = words.includes("model");
+  const late = words.includes("late");
   const marks = words.includes("marks") && !model;
   const second = words.includes("kinds") ? "h2" : "p";
   const rows = words.includes("scroll") ? Array.from({ length: 12 }, (_, at) => `row ${String(at + 1).padStart(2, "0")} abcdef`) : ["one two", "three four", "five"];
-  const host_html = `<div id="box" ${model ? 'class="ProseMirror" ' : words.includes("wrapped") ? 'class="cm-content" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
+  const host_html = `<div id="box" ${late ? 'data-lexical-editor="true" ' : ""}${model ? 'class="ProseMirror" ' : words.includes("wrapped") ? 'class="cm-content" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   const script = `<script>
     const SHADOW = ${words.includes("shadow")};
     if (SHADOW) document.getElementById("shadow_host").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(host_html)};
@@ -43,9 +45,9 @@ export function rich_page(id) {
       document.body.dataset.kept = [...box.querySelectorAll("a,img")].map((element) => element.id).join(" ");
       document.body.dataset.marks = JSON.stringify([[...box.querySelectorAll("b")].map((bold) => bold.textContent), box.querySelectorAll("[data-chip]").length]);
     };
-    ${model ? STAND_IN : 'window.rich_lines = () => (NL ? box.firstElementChild.textContent.split("\\n") : [...box.children].map((paragraph) => paragraph.textContent)); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
+    ${late ? LATE_STAND_IN : model ? STAND_IN : 'window.rich_lines = () => (NL ? box.firstElementChild.textContent.split("\\n") : [...box.children].map((paragraph) => paragraph.textContent)); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${words.includes("mail") ? `box.innerHTML = ${JSON.stringify(MAIL_ROWS[words[words.indexOf("mail") + 1]])}` : words.includes("inner") ? `box.innerHTML = '${INNER_LIST}'` : words.includes("item") ? `box.innerHTML = '${EMPTY_ITEM}'` : words.includes("breaks") ? `box.innerHTML = '${BREAK_ROWS}'` : words.includes("list") ? `box.innerHTML = '${LIST}'` : marks ? `box.innerHTML = '<p>one <b>two</b></p><${second}>three <span contenteditable="false" data-chip>X</span>four</${second}><p>five</p>'` : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
+      ${words.includes("mail") ? `box.innerHTML = ${JSON.stringify(MAIL_ROWS[words[words.indexOf("mail") + 1]])}` : words.includes("inner") ? `box.innerHTML = '${INNER_LIST}'` : words.includes("item") ? `box.innerHTML = '${EMPTY_ITEM}'` : words.includes("breaks") ? `box.innerHTML = '${BREAK_ROWS}'` : words.includes("list") ? `box.innerHTML = '${LIST}'` : marks ? `box.innerHTML = '<p>one <b>two</b></p><${second}>three <span contenteditable="false" data-chip>X</span>four</${second}><p>five</p>'` : model || late ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
     };
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
@@ -155,5 +157,80 @@ const STAND_IN = `
     last_line = -1;
     render();
     publish();
+  };
+`;
+
+const LATE_STAND_IN = `
+  let doc = [""];
+  const undo_stack = [];
+  const redo_stack = [];
+  // The caret to draw, while a change of the list is not drawn yet.
+  let pending;
+  const flush = () => {
+    if (!pending) return;
+    const [line, offset] = pending;
+    pending = undefined;
+    box.replaceChildren(...doc.map((text) => { const paragraph = document.createElement("p"); if (text) paragraph.textContent = text; else paragraph.append(document.createElement("br")); return paragraph; }));
+    const paragraph = box.children[line];
+    getSelection().collapse(paragraph.firstChild.nodeType === 3 ? paragraph.firstChild : paragraph, offset);
+    publish();
+  };
+  const draw_later = (caret) => {
+    pending = caret;
+    queueMicrotask(flush);
+  };
+  const point_of = (node, offset) => {
+    const paragraph = node === box ? box.children[Math.min(offset, box.children.length - 1)] : (node.nodeType === 3 ? node.parentNode : node).closest("p");
+    const line = Math.min([...box.children].indexOf(paragraph), doc.length - 1);
+    return [line, node.nodeType === 3 ? Math.min(offset, doc[line].length) : offset ? doc[line].length : 0];
+  };
+  box.addEventListener("beforeinput", (event) => {
+    if (event.inputType.startsWith("history")) return event.preventDefault();
+    const selection = getSelection();
+    const [from, to] = [point_of(selection.anchorNode, selection.anchorOffset), point_of(selection.focusNode, selection.focusOffset)].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const collapsed = from[0] === to[0] && from[1] === to[1];
+    undo_stack.push(JSON.stringify(doc));
+    redo_stack.length = 0;
+    // The browser draws this one itself, as Lexical lets it.
+    if (event.inputType === "insertText" && collapsed && !pending) return;
+    event.preventDefault();
+    if (collapsed && event.inputType === "deleteContentBackward") {
+      if (from[1]) from[1]--;
+      else if (from[0]) from.splice(0, 2, from[0] - 1, doc[from[0] - 1].length);
+    }
+    const head = doc[from[0]].slice(0, from[1]);
+    const tail = doc[to[0]].slice(to[1]);
+    const typed = event.inputType === "insertText" ? event.data : "";
+    const split = event.inputType === "insertParagraph";
+    doc.splice(from[0], to[0] - from[0] + 1, ...(split ? [head, tail] : [head + typed + tail]));
+    draw_later(split ? [from[0] + 1, 0] : [from[0], from[1] + typed.length]);
+  });
+  box.addEventListener("input", () => {
+    doc = [...box.children].map((paragraph) => paragraph.textContent.replace(/\\u00a0/g, " "));
+    publish();
+  });
+  box.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    if (!event.ctrlKey || (key !== "z" && key !== "y")) return;
+    const [from, to] = key === "y" || event.shiftKey ? [redo_stack, undo_stack] : [undo_stack, redo_stack];
+    if (!from.length) return;
+    event.preventDefault();
+    to.push(JSON.stringify(doc));
+    doc = JSON.parse(from.pop());
+    draw_later([0, 0]);
+  });
+  box.__lexicalEditor = {
+    update: (change, options) => {
+      change();
+      if (options?.discrete) flush();
+    },
+  };
+  window.rich_lines = () => doc.slice();
+  const set_model = (lines) => {
+    doc = lines.slice();
+    undo_stack.length = 0;
+    redo_stack.length = 0;
+    draw_later([0, 0]);
+    flush();
   };
 `;
