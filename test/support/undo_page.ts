@@ -6,7 +6,7 @@ import { create_session } from "../../src/shared/vim_session/session.ts";
 // `field` is an input or a textarea and `bare` a contenteditable box, both with the browser's history. `editor` is a rich editor that keeps its own and merges edits that follow each other fast. `code` is a code editor: its own history, and no markup to read.
 export type PageKind = "field" | "bare" | "editor" | "code";
 type Field = TextBox & { value: string; selectionStart: number; selectionEnd: number; bolds: number; own_edits: number; history: { done: Step[]; undone: Step[] } };
-type Step = { field: Field; text: string; bolds: number };
+type Step = { field: Field; text: string; bolds: number; tears?: "armed" | "broke" };
 export type VimOutcome = { ok: boolean; message?: string };
 
 // `box` is the field under test and `other` a second one of the same kind. The contenteditable boxes of a page share one history, as in Firefox, and every other field has its own. The edits and the walks below act on the field that has the focus.
@@ -26,6 +26,9 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     is_secret: false,
     // The editor keeps its own history but is none that the box knows by name, until it takes a key.
     is_unlisted: false,
+    // The browser breaks off its undo of the next row split: the rows are one again and it says nothing, but the step stays, and no undo works until a selection is set. Taken again, it puts the end of the text in twice.
+    tears_next_split: false,
+    has_no_selection: false,
     // The page takes no undo and no redo.
     refuses_history: false,
     // What the page does after each step of its history.
@@ -40,7 +43,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
   let marks = 0;
   // The input events in both fields, as the box of a contenteditable host counts them.
   let edits = 0;
-  const count_edit = (field: Field): void => void (edits++, field.own_edits++);
+  const count_edit = (field: Field): void => void (edits++, field.own_edits++, (field.undo_broke_off_ = false));
   const shared = { done: [], undone: [] };
   const make_field = (value: string): Field => {
     let takes_keys = false;
@@ -56,6 +59,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
       own_edits: 0,
       history: kind === "bare" ? shared : { done: [], undone: [] },
       setSelectionRange(start: number, end: number) {
+        page.has_no_selection = false;
         [field.selectionStart, field.selectionEnd] = [Math.min(start, field.value.length), Math.min(end, field.value.length)];
       },
       ...(has_markup && { rich_: true, writable_: (typed: string) => typed }),
@@ -80,8 +84,14 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     const { done } = field.history;
     page.made_step = true;
     count_edit(field);
-    if (!joins || !done.length) done.push(now(field));
+    // The split that will break is a step of its own, as an `insertParagraph` after typing is.
+    const tears = page.tears_next_split && next.split("\n").length > field.value.split("\n").length;
+    if (tears || !joins || !done.length) done.push(now(field));
     else if (done.length === page.mark) page.joined_older = true;
+    if (tears) {
+      done.at(-1)!.tears = "armed";
+      page.tears_next_split = false;
+    }
     field.history.undone = [];
     field.value = next;
   };
@@ -97,7 +107,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     field.setSelectionRange(start + typed.length, start + typed.length);
   };
   const walk = (command: "undo" | "redo"): boolean => {
-    if (page.refuses_history) return false;
+    if (page.refuses_history || page.has_no_selection) return false;
     // The page can move the focus in `on_history`, and the key went to this one.
     const focused_field = here();
     const { history } = focused_field;
@@ -107,9 +117,16 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     page.is_fast = false;
     if (!step) return false;
     const { field } = step;
+    if (step.tears === "armed" && command === "undo") {
+      step.tears = "broke";
+      from.push(step);
+      to.length = 0;
+      [field.value, field.undo_broke_off_, page.has_no_selection] = [step.text, true, true];
+      return false;
+    }
     const was = field.value;
     to.push(now(field));
-    field.value = step.text;
+    field.value = step.tears ? step.text + step.text.slice(-1) : step.text;
     field.bolds = step.bolds;
     count_edit(field);
     if (page.marks_every_step) marks++;
