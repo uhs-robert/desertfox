@@ -26,7 +26,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     is_secret: false,
     // The editor keeps its own history but is none that the box knows by name, until it takes a key.
     is_unlisted: false,
-    // The browser breaks off its undo of the next row split: the rows are one again and it says nothing, but the step stays, and no undo works until a selection is set. Taken again, it puts the end of the text in twice.
+    // The browser breaks off its undo of the next row split: the rows are one again and it says nothing, but the step stays, nothing is left to redo, and no undo works until a selection is set. Taken again, it puts the end of the text in twice.
     tears_next_split: false,
     has_no_selection: false,
     // The page takes no undo and no redo.
