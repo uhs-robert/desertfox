@@ -22,6 +22,8 @@ export type TextBox = {
   readonly form_?: string;
   // Set where the page's editor keeps a history of its own, whose steps can hold any number of edits.
   own_history_?: boolean;
+  // Grows with each edit in another box that shares the browser's undo history with this one. Firefox keeps one for all contenteditable boxes of a page.
+  readonly turn_?: number;
   // Scrolls the caret at an index into view, on a box where the browser does not.
   reveal_?: (index: number) => void;
   // The reason for an edit the box did not take, for the toast. Set by the box's own edit command.

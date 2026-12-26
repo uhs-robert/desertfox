@@ -270,6 +270,36 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_text("abcdef", "g");
   });
 
+  await run_case("rich: after an edit in another box, u of a macro takes one step of the page for each key", async () => {
+    const page = "vu_rich_two";
+    await store_macro("a", [vim("x x x")]);
+    await vim_on(page, '<div id="f" contenteditable="true"></div><div id="g" contenteditable="true">xyz</div>', "abcdef");
+    const go = async (id) => {
+      await in_active_tab(`document.activeElement.blur(); document.getElementById("${id}").focus(); 0`);
+      await enter_vim(page);
+      await press_keys("0");
+    };
+    const u_to = async (text, other) => {
+      await press_keys("u");
+      await wait_text(text);
+      await wait_text(other, "g");
+      await sleep(200);
+      expect((await text_of()) === text && (await text_of("g")) === other, `u went on to ${await text_of()}, ${await text_of("g")}`);
+    };
+    await press_keys("@", "a");
+    await wait_text("def");
+    await sleep(200);
+    await go("g");
+    await press_keys("x", "x");
+    await wait_text("z", "g");
+    await go("f");
+    await u_to("def", "yz");
+    await wait_toast("Nothing to undo");
+    await u_to("def", "xyz");
+    await u_to("cdef", "xyz");
+    await u_to("bcdef", "xyz");
+  });
+
   await run_case("text that the macro typed before vim mode goes with the same u", async () => {
     await store_macro("a", [FOCUS_INPUT, { id: "text.insert", args: { text: "hey " } }, { id: "vim.enter", args: {} }, vim("0 x")]);
     await vim_on("vu_plain_text", TEXTAREA, "");

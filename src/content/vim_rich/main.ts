@@ -9,21 +9,23 @@ const page = window as unknown as RichWindow;
 
 function start(host: PageHostApi): void {
   const boxes = new WeakMap<Element, RichBox>();
-  page.desertfox_rich = {
+  const rich = (page.desertfox_rich = {
     // A box for an editing host, the same object for each call on it. Undefined for anything else, so the `vim` bundle asks the other box providers.
-    box_: (element) => {
+    box_: (element: Element) => {
       if (!(element as HTMLElement).isContentEditable) return undefined;
       let box = boxes.get(element);
       if (!box) boxes.set(element, (box = create_rich_box(window, element as HTMLElement)));
       return box;
     },
     // Undefined when the focus is in no open host, so the `vim` bundle runs the page's own command.
-    exec_: (command, text) => {
+    exec_: (command: RichCommand, text?: string) => {
       const element = host.focused_();
       const box = element && boxes.get(element);
       return box && run_command(window, element as HTMLElement, box, command, text);
     },
-  };
+  });
+  // Also for a box that vim mode never saw, since its edits lie in the same history.
+  window.addEventListener("input", (event) => rich.box_(event.composedPath()[0] as Element)?.count_edit_(), true);
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
   host.register_handler_("vim_rich.ready", () => {});
 }

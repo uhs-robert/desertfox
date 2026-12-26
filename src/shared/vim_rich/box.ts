@@ -25,6 +25,9 @@ export type RichBox = {
   // The markup of the host, and whether an editor keeps the history (see `TextBox`).
   readonly form_: string;
   own_history_: boolean;
+  // Counts the edits in the other boxes of the page (see `TextBox`). `count_edit_` takes each input event in this one.
+  readonly turn_: number;
+  count_edit_: () => void;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
   // How many steps of the browser's undo a command that stopped halfway takes at the least (see `TextBox`).
@@ -41,6 +44,9 @@ const execute = (win: RichWindow, command: string, text?: string): boolean => wi
 
 const select = (win: RichWindow, from: DomPoint, to: DomPoint): void => win.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
 
+// The input events in all contenteditable boxes of the page, with or without vim mode.
+let edits = 0;
+
 export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   let model: RichText | undefined;
   // A mutation record read here, not in the observer's callback, so a text read right after an edit sees the edit.
@@ -48,7 +54,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   observer.observe(host, TEXT_CHANGES);
   let stale = false;
   let cuts_landed = 0;
-  let took_history_key = false;
+  let own_edits = 0;
   const current = (): RichText => {
     if (observer.takeRecords().length) model = undefined;
     return (model ??= build_rich_text(win, host));
@@ -96,11 +102,10 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
     writable_: writable_text,
     rich_: true,
     // An editor that is not on the list shows it when it takes the first undo key.
-    get own_history_() {
-      return took_history_key || has_own_history(host);
-    },
-    set own_history_(is_own) {
-      took_history_key = is_own;
+    own_history_: has_own_history(host),
+    count_edit_: () => (edits++, own_edits++),
+    get turn_() {
+      return edits - own_edits;
     },
     get form_() {
       return host.innerHTML;
@@ -316,6 +321,8 @@ const MAX_JOIN_MS = 1500;
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
+  // The page can put an editor on the host after the box was made.
+  box.own_history_ ||= has_own_history(host);
   if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
   box.sure_steps_ = 0;
   box.landed_cuts_ = 0;
