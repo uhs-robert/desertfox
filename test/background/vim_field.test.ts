@@ -482,6 +482,23 @@ test("a broken record is removed by any clean-up, since no check could reach its
   assert.equal(here.storage.peek(), undefined);
 });
 
+test("a Replace run longer than the count a record may hold goes on, and its undo still takes it whole", async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: "R", text: "abc" }));
+  await here.restart().keys(request({ seq: 2, keys: "x", text: "abc" }));
+  const record = here.storage.peek() as VimFieldRecord;
+  const history = structuredClone(record.session_state.history!);
+  // A run adds to both with each key, and these stand for the many keys before this one.
+  history.places[1]![1][0] = history.places[1]![1][1] = 100_000;
+  here.storage.put({ ...record, session_state: { ...record.session_state, history } });
+  await here.restart().keys(request({ seq: 3, keys: "y", text: "xbc", start: 1, end: 1 }));
+  const answer = parsed(await here.restart().keys(request({ seq: 4, keys: "z", text: "xyc", start: 2, end: 2 })));
+  assert.equal(answer.mode, "vim_replace");
+  assert.deepEqual(answer.edit, [2, 3, "z"]);
+  await here.restart().keys(request({ seq: 5, keys: "<Escape>", text: "xyz", start: 3, end: 3 }));
+  assert.deepEqual(parsed(await here.restart().keys(request({ seq: 6, keys: "u", text: "xyz", start: 2, end: 2 }))).edit, [0, 3, "abc"]);
+});
+
 test("a record over its size drops its undo history before the write", async () => {
   const here = world();
   const text = "w".repeat(1000);

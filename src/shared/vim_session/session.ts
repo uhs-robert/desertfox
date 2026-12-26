@@ -72,6 +72,9 @@ const SURE_MARGIN = 9;
 type Typed = { text: string; secret: boolean };
 type Failed = Extract<Landing, { ok: false }>;
 
+// The most that `save` writes for a count of a way. A walk takes the counts as steps, so the host refuses a record with more, and a Replace run adds to its own with each key.
+export const MAX_WAY_COUNT = 100_000;
+
 // What `save` gives a host that keeps nothing in memory between keys, for the next `create_session`. It leaves out the box, which the insert and the counted text refer to by identity, and the registers, which the store holds. Every part is plain data.
 // The box that saves has no formats and no macros. A way is its `cap_`, `starts_`, `least_`, `exact_`, `sure_` and `loose_`, 0 where it has none.
 export type SavedHistory = { at: number; floor: string | undefined; barred: string | undefined; places: [text: string, way: number[]][] };
@@ -83,7 +86,7 @@ const has_selection = (box: TextBox): boolean => box.selectionEnd !== box.select
 
 const repeated = (text: string, line: boolean, times: number): string => ((line ? "\n" : "") + text).repeat(times);
 
-const saved_history = (history: History | undefined): SavedHistory | undefined => history && { at: history.at_, floor: history.floor_, barred: history.barred_, places: history.places_.map(({ text_, way_ }) => [text_, [way_.cap_, way_.starts_ ?? 0, way_.least_ ?? 0, way_.exact_ ?? 0, way_.sure_ ?? 0, Number(!!way_.loose_)]]) };
+const saved_history = (history: History | undefined): SavedHistory | undefined => history && { at: history.at_, floor: history.floor_, barred: history.barred_, places: history.places_.map(({ text_, way_ }) => [text_, [way_.cap_, way_.starts_ ?? 0, way_.least_ ?? 0, way_.exact_ ?? 0, way_.sure_ ?? 0, Number(!!way_.loose_)].map((count) => Math.min(count, MAX_WAY_COUNT))]) };
 
 let last_failure = "";
 
@@ -263,22 +266,23 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   }
 
   // Types in the text the page left no way to, as one edit over what differs, so the formats around it stay. The step below it is that edit, so `u` stops there.
+  // `key` is the field of the box, which the page can take the focus from while the text goes in.
   // An image or a chip cannot be typed. Its placeholder stays in the edit for each one the page still shows there, so the box edits around it, and the ones past that number are left out.
-  function type_in(target: TextBox, text: string): boolean {
+  function type_in(target: TextBox, text: string, key: object): boolean {
     const edit = edit_between(target.value, text);
     let items_shown = target.value.slice(edit.start, edit.end).split("\ufffc").length - 1;
     const before = target.value;
     const landing = land(target, { ...edit, insert: edit.insert.replace(/\ufffc/g, (item) => (items_shown-- > 0 ? item : writable(target)(item))) });
     place_caret(target, edit.start);
     const history = history_at(target);
-    const floor = histories.get(history_key())?.floor_;
-    history.floor_ = target.value === before ? floor : target.value;
-    histories.set(history_key(), history);
+    history.floor_ = target.value === before ? histories.get(key)?.floor_ : target.value;
+    histories.set(key, history);
     return landing.ok;
   }
 
   function walk(target: TextBox, result: VimResult, secret: boolean): Outcome {
     const { kind, count } = result.request!;
+    const is_undo = kind === "undo";
     const text_before_key = target.value;
     // In a code editor an entry can leave the text as it is, such as a word replaced with itself, and that reads as the end of the history. So the entry after it goes too. At the real end a try does nothing.
     const step: Exec = (command) => {
@@ -295,17 +299,17 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const lost = (goal: string): Outcome | undefined => {
       const history = histories.get(key)!;
       const { places_: places, at_: at } = history;
-      const far = places[kind === "undo" ? at : at + 1];
+      const far = places[is_undo ? at : at + 1];
       walking = undefined;
       strayed ||= focused_box() !== target;
       if (!strayed && !deps.is_secret_(target)) {
         if (target.value === goal) return (histories.set(key, history_at(target)), DONE);
-        if (!target.rich_ && type_in(target, goal)) {
+        if (!target.rich_ && type_in(target, goal, key)) {
           if (far?.way_.replay_) {
             // The text on the other side is one page undo away.
             const near = histories.get(key)!.places_[0]!;
-            const way_: Way = { cap_: 9, exact_: 1, back_: kind === "undo", replay_: true };
-            histories.set(key, kind === "undo" ? { places_: [near, { ...far, way_ }], at_: 0, floor_: goal } : { places_: [places[at]!, { ...near, way_ }], at_: 1, floor_: history.floor_ });
+            const way_: Way = { cap_: 9, exact_: 1, back_: is_undo, replay_: true };
+            histories.set(key, is_undo ? { places_: [near, { ...far, way_ }], at_: 0, floor_: goal } : { places_: [places[at]!, { ...near, way_ }], at_: 1, floor_: history.floor_ });
           }
           return DONE;
         }
@@ -315,9 +319,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       let is_changed = false;
       if (!deps.is_secret_(target) && !shows_own_form(target, goal)) {
         // The steps of a count that went well cannot be redone now, so the text from before the key goes back, not the one the failed step began at.
-        type_in(target, text_before_key);
+        type_in(target, text_before_key, key);
         // Typing it left the page nothing to redo, and an editor that takes such a redo for an undo would take the text out again.
-        if (target.value === text_before_key) bar_redo(target);
+        if (target.value === text_before_key) bar_redo(target, key);
         is_changed = target.value !== text_before_key;
       }
       return { ok: false, message: `The ${kind} went past the change and could not return${is_changed ? ", and the text changed" : ""}` };
@@ -327,13 +331,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       const kept = histories.get(key);
       // A secret field has no texts to walk to, only the steps of its last macro.
       if (secret) {
-        const hidden = kept?.hidden_ ?? 0;
-        const steps = (kind === "undo" ? hidden : -hidden) || 1;
-        histories.delete(key);
+        const hidden = !kept?.undone_ === is_undo && kept?.hidden_;
+        const steps = hidden || (is_undo ? 1 : -1);
         let done = 0;
-        while (done < Math.abs(steps) && step(steps < 0 ? (kind === "undo" ? "redo" : "undo") : kind)) done++;
-        took = done > 0;
-        if (took && hidden) histories.set(key, { ...history_at(target, { text_: "", form_: undefined }), hidden_: -hidden });
+        while (done !== steps && step(steps > 0 ? "undo" : "redo")) done += Math.sign(steps);
+        took = !!done;
+        // The way back is what the page took, which can be less than all of them.
+        if (took) hidden ? histories.set(key, { ...kept!, hidden_: -done, undone_: is_undo }) : histories.delete(key);
       } else took = walk_place(history_of(target), target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
       if (strayed || typeof took === "string") {
         const outcome = lost(took as string);
@@ -401,7 +405,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       last.way_.starts_! += Number(before.text_ === history.places_[history.at_ - 1]!.text_);
       Object.assign(last, place_of(shot_of(target), last.way_));
     } else {
-      set_form(last, "left_", before.form_);
+      set_form(last, true, before.form_);
       add_place(history, shot_of(target), { cap_: steps + 9, starts_: 1 });
     }
     run_open = true;
@@ -415,7 +419,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (after.text_ === before.text_ && after.form_ === before.form_ && !idle && !cuts_and_types) return;
     const history = history_of(target, before, key);
     run_open = false;
-    set_form(history.places_[history.at_]!, "left_", before.form_);
+    set_form(history.places_[history.at_]!, true, before.form_);
     const way: Way = loose ? { cap_: 1, loose_: loose } : { cap_: landed + 9, sure_: idle ? 0 : sure, least_: cuts_and_types && !target.own_history_ ? 2 : 1 };
     add_place(history, after, way);
   }

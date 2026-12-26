@@ -8,6 +8,7 @@ import { create_insert_press } from "../../src/shared/vim_session/vim_insert_rep
 import { create_replay_undo } from "../../src/shared/vim_session/vim_replay_undo.ts";
 import type { ReplayUndo } from "../../src/shared/vim_session/vim_replay_undo.ts";
 import { plain_box } from "../support/plain_box.ts";
+import { open_undo_page } from "../support/undo_page.ts";
 
 type Field = { box: TextBox; exec: Exec; secret?: boolean; type?: (text: string) => void };
 
@@ -481,6 +482,38 @@ test("a secret field goes back in one step and keeps no text, and an edit in bet
   assert.equal(box.value, "t", "one step, the typed character");
 });
 
+test("in a secret field u after the undo of a replay takes the step before it, and does not bring the replay back", async () => {
+  const { box, fields, replay, key } = setup(["abcdefgh"]);
+  fields[0]!.secret = true;
+  key("x", "x");
+  await replay("x x x");
+  assert.equal(key("<C-r>").message, "Nothing to redo");
+  key("u");
+  assert.equal(box.value, "cdefgh");
+  key("u");
+  assert.equal(box.value, "bcdefgh");
+  key("<C-r>");
+  assert.equal(box.value, "cdefgh");
+});
+
+test("in a secret field a walk that the page stops halfway is taken back by its own steps, and one that took none changes nothing", async () => {
+  let steps_left = Infinity;
+  const wrap = (field: Field): Field => ({ ...field, exec: (command, text) => (command === "undo" || command === "redo" ? steps_left-- > 0 : true) && field.exec(command, text) });
+  const { box, fields, replay, key } = setup(["abcdefghij"], { wrap });
+  fields[0]!.secret = true;
+  key("x", "x", "x", "x", "x");
+  await replay("u u u");
+  assert.equal(box.value, "cdefghij");
+  steps_left = 0;
+  assert.equal(key("u").message, "Nothing to undo");
+  steps_left = 1;
+  key("u");
+  assert.equal(box.value, "defghij", "one of the three steps");
+  steps_left = Infinity;
+  key("<C-r>");
+  assert.equal(box.value, "cdefghij", "nothing from before the macro");
+});
+
 test("a field that turns secret during the replay keeps no text either", async () => {
   const { box, fields, play, end, key } = setup(["secret"]);
   await play("x x");
@@ -497,4 +530,49 @@ test("a replay that edits nothing of a box that is gone does not throw", async (
   await play("x");
   Object.defineProperty(fields[0]!.box, "value", { get: () => { throw new Error("the editor is gone"); } });
   assert.doesNotThrow(() => end());
+});
+
+// A replay over the page of `undo_page.ts`, whose boxes have formats and count their steps.
+function replay_on(page: ReturnType<typeof open_undo_page>) {
+  const undo = create_replay_undo({ focused_: () => page.box, as_box_: (field) => field ?? undefined, is_secret_: () => false, session_: () => page.session });
+  page.page.on_edit = () => undo.count_("deleteContentForward");
+  return async (keys: string): Promise<void> => {
+    undo.begin_();
+    undo.before_edit_();
+    await page.press(keys);
+    undo.end_();
+  };
+}
+
+test("the undo of a replay leaves a bold made right before it, and the next u takes the bold", async () => {
+  for (const kind of ["bare", "editor"] as const) {
+    const page = open_undo_page(kind, "abcdef");
+    const replay = replay_on(page);
+    await page.press("x");
+    page.bold();
+    await replay("xx");
+    for (const _ of [1, 2]) {
+      await page.press("u");
+      assert.deepEqual([page.box.value, page.bolds()], ["bcdef", 1], kind);
+      await page.press("<C-r>");
+      assert.deepEqual([page.box.value, page.bolds()], ["def", 1], kind);
+    }
+    await page.press("u");
+    await page.press("u");
+    assert.deepEqual([page.box.value, page.bolds()], ["bcdef", 0], kind);
+  }
+});
+
+test("replays one after the other keep the last 20 commands and the limit on large markup", async () => {
+  const many = open_undo_page("field", "a".repeat(60));
+  const replay = replay_on(many);
+  for (let count = 0; count < 25; count++) await replay("xx");
+  assert.equal(many.session.history_(many.box)!.places_.length, 21);
+  await many.press("u");
+  assert.equal(many.depth(), 48);
+
+  const large = open_undo_page("bare", "a".repeat(1_500_000));
+  const replay_large = replay_on(large);
+  for (let count = 0; count < 5; count++) await replay_large("xx");
+  assert.equal(large.session.history_(large.box)!.places_.length, 2, "three million characters each, with the markup");
 });

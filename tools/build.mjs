@@ -45,11 +45,11 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
-  "vim.js": 62 * 1024,
+  "vim.js": 62.5 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
   // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.
-  "vim_rich.js": 9.25 * 1024,
+  "vim_rich.js": 9.5 * 1024,
   // Block visual mode of vim mode: the block operations and the drawn rectangle. Loads on the first Ctrl-V.
   "vim_block.js": 14 * 1024,
   // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters. Loads on entry to the mode in such an editor.

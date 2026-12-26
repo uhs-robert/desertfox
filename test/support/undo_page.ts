@@ -98,7 +98,9 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
   };
   const walk = (command: "undo" | "redo"): boolean => {
     if (page.refuses_history) return false;
-    const { history } = here();
+    // The page can move the focus in `on_history`, and the key went to this one.
+    const focused_field = here();
+    const { history } = focused_field;
     const [from, to] = command === "undo" ? [history.done, history.undone] : [history.undone, history.done];
     const step = from.pop();
     typing_end = -1;
@@ -112,7 +114,7 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     count_edit(field);
     if (page.marks_every_step) marks++;
     page.on_history();
-    if (!is_browser) here().own_history_ = true;
+    if (!is_browser) focused_field.own_history_ = true;
     // A code editor answers by its text alone.
     return kind !== "code" || field.value !== was;
   };
