@@ -15,6 +15,8 @@ export type RichBox = {
   // True when the last `setSelectionRange` found no DOM point, so the selection is not where the edit was meant to land.
   readonly stale_: boolean;
   readonly host_: HTMLElement;
+  // True when the DOM of the host changed since the text was last read or this was last asked.
+  changed_: () => boolean;
   // The DOM point of a flat index, for drawing a part of the text. Undefined when it has none.
   edge_at_: (index: number) => DomPoint | undefined;
   // Scrolls the caret at a flat index into view (see `TextBox`).
@@ -44,20 +46,20 @@ type LexicalEditor = { update: (change: unknown, options: unknown) => void };
 declare const exportFunction: (run: () => void, target: unknown) => unknown;
 declare const cloneInto: (value: unknown, target: unknown) => unknown;
 
-// Lexical takes an edit into its state at once and draws it in a microtask, after this code. An empty update marked `discrete` makes it draw now. False in any other editor.
+// Lexical takes an edit into its state at once and draws it in a microtask, after this code. An empty update marked `discrete` makes it draw now. True where the page then shows a change, and false in any other editor.
 const draw_nothing = (_win: RichWindow): boolean => false;
 let draw_if_lexical = draw_nothing;
-const lexical_draw_in = (host: HTMLElement) => (win: RichWindow): boolean => {
+const lexical_draw_in = (host: HTMLElement, box: RichBox) => (win: RichWindow): boolean => {
   const editor = (host as unknown as { wrappedJSObject?: { __lexicalEditor?: LexicalEditor } }).wrappedJSObject?.__lexicalEditor;
   try {
     editor?.update(exportFunction(() => {}, win), cloneInto({ discrete: true }, win));
   } catch {
     // A listener of the page threw. The edit is drawn all the same.
   }
-  return !!editor;
+  return !!editor && box.changed_();
 };
 
-// Lexical cancels the event of each edit it takes, and `delete` and `insertParagraph` then answer false.
+// Lexical cancels the event of each edit it takes, and `delete` and `insertParagraph` then answer false. So does an edit that it refuses, which changes nothing.
 const execute = (win: RichWindow, command: string, text?: string): boolean => {
   const answer = win.document.execCommand(command, false, text);
   return draw_if_lexical(win) || answer;
@@ -76,8 +78,9 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   let stale = false;
   let cuts_landed = 0;
   let own_edits = 0;
+  const changed = (): boolean => observer.takeRecords().length > 0 && !(model = undefined);
   const current = (): RichText => {
-    if (observer.takeRecords().length) model = undefined;
+    changed();
     return (model ??= build_rich_text(win, host));
   };
   // The page can move the selection by itself after an edit, so it is read at each access.
@@ -118,6 +121,7 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
       return stale;
     },
     host_: host,
+    changed_: changed,
     edge_at_: (index) => current().edge_at_(index),
     reveal_: (index) => reveal(win, host, current(), index),
     writable_: writable_text,
@@ -341,7 +345,7 @@ const MAX_JOIN_MS = 1500;
 
 // One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one command. A placeholder that no cut could go around is left out of the typed text.
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
-  draw_if_lexical = lexical_draw_in(host);
+  draw_if_lexical = lexical_draw_in(host, box);
   try {
     return run_in_host(win, host, box, command, text);
   } finally {

@@ -2,6 +2,7 @@
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
 //   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
 //   late:     a small stand-in for Lexical, with its attribute. It cancels each edit but a text typed at a caret, takes it into its own list of paragraphs and draws that in a microtask, or at once on `__lexicalEditor.update` with `discrete`. It keeps its own history on Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
+//   nobreak:  (with late) it refuses a new paragraph, as a one-line Lexical editor does, and keeps no history, so nothing takes back a part that landed.
 //   wrapped: the host is the `.cm-content` of a CodeMirror 6 editor that shows no view, which vim mode leaves alone.
 // More words change either kind:
 //   item:     (bare host) a list whose second item is empty, then a paragraph.
@@ -36,6 +37,7 @@ export function rich_page(id) {
     const PM = ${words.includes("pm")};
     const KEYCODE = ${words.includes("keycode")};
     const NL = ${words.includes("nl")};
+    const NOBREAK = ${words.includes("nobreak")};
     document.body.dataset.undoKeys = "0";
     document.body.dataset.nativeUndo = "0";
     const count = (name) => (document.body.dataset[name] = String(Number(document.body.dataset[name]) + 1));
@@ -186,10 +188,11 @@ const LATE_STAND_IN = `
   };
   box.addEventListener("beforeinput", (event) => {
     if (event.inputType.startsWith("history")) return event.preventDefault();
+    if (NOBREAK && event.inputType === "insertParagraph") return event.preventDefault();
     const selection = getSelection();
     const [from, to] = [point_of(selection.anchorNode, selection.anchorOffset), point_of(selection.focusNode, selection.focusOffset)].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const collapsed = from[0] === to[0] && from[1] === to[1];
-    undo_stack.push(JSON.stringify(doc));
+    if (!NOBREAK) undo_stack.push(JSON.stringify(doc));
     redo_stack.length = 0;
     // The browser draws this one itself, as Lexical lets it.
     if (event.inputType === "insertText" && collapsed && !pending) return;

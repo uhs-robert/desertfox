@@ -124,6 +124,14 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await quiet(page_id);
     });
 
+  await run_case("late: yy p in an editor that refuses a new row says so and types no part of the put", async () => {
+    await enter("rich_late_nobreak");
+    await press_keys("y", "y", "p");
+    await poll_until("a toast", async () => (await toast_of()) !== "");
+    expect((await lines_of()) === JSON.stringify(START), `the text changed: ${await lines_of()}`);
+    expect((await toast_of()).includes("did not take"), `toast "${await toast_of()}"`);
+  });
+
   // The last cases of a kind: a line yanked and put, a linewise visual delete over several lines, and an empty line that j and k walk over.
   for (const kind of ["plain", "model"]) {
     await run_case(`${kind}: yy and P put a line above, and V j d deletes two lines`, async () => {
