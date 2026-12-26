@@ -60,6 +60,28 @@ test("after an undo of a row split that the browser broke off, one u gives the r
   }
 });
 
+test("a count whose later command begins at the row split that breaks off still brings its text back", async () => {
+  // Undone, the split of the `s` leaves its character deleted, and that of the `A` shows the old text.
+  for (const keys of ["s\n<Escape>", "A\n<Escape>"]) {
+    const page = open_undo_page("bare", "abcd\nkeep me");
+    page.page.tears_next_split = true;
+    await page.press(`${keys}G0x`);
+    await walks(page, [["2u", "abcd\nkeep me"]], keys);
+    assert.equal((await page.press("u")).message, "Nothing to undo", keys);
+    assert.equal((await page.press("<C-r>")).message, "Nothing to redo", keys);
+    assert.equal(page.box.value, "abcd\nkeep me");
+  }
+});
+
+test("a row split with no command of its own that breaks off is not taken twice", async () => {
+  const page = open_undo_page("bare", "abcd");
+  page.page.tears_next_split = true;
+  page.paste("top\n");
+  await walks(page, [["u", "abcd"]]);
+  assert.equal((await page.press("u")).message, "Nothing to undo");
+  assert.equal(page.box.value, "abcd");
+});
+
 test("u and Ctrl+R of a bold are steps of their own and say nothing", async () => {
   for (const kind of ["bare", "editor"] as const) {
     const page = open_undo_page(kind, "abc");

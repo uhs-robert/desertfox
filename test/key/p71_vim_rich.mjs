@@ -321,27 +321,43 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await poll_until(`the markup back after ${name}`, async () => (await html()) === before);
     });
 
-  // With the spell checker on, Firefox breaks off its undo of the first Enter of these runs: before the text is back over "xyzw", and right as it shows over "ab". It does not do so every time, so each case takes three pages.
-  for (const row of ["xyzw", "ab"])
-    await run_case(`plain: one u takes back a 3R with an Enter that used up the row ${row}, and the next one has nothing to undo`, async () => {
+  // With the spell checker on, Firefox breaks off its undo of the first Enter of these runs: before the text is back over "xyzw", and right as it shows over "ab". A count takes that Enter as the first step of its second command. It does not do so every time, so each case takes three pages, and at least one of them has to meet the break.
+  const RUN = ["3", "R", "a", "-k", "Return", "b", "-k", "Escape"];
+  const APPEND = ["A", "a", "-k", "Return", "b", "a", "-k", "Return", "b", "-k", "Escape"];
+  for (const [name, row, keys, rows, undo] of [
+    ["one u takes back a 3R with an Enter that used up the row xyzw", "xyzw", RUN, ["a", "ba", "ba", "b"], ["u"]],
+    ["one u takes back a 3R with an Enter that used up the row ab", "ab", RUN, ["a", "ba", "ba", "b"], ["u"]],
+    ["2u over an R with an Enter and an append of rows brings the row xyzw back", "xyzw", ["R", "a", "-k", "Return", "-k", "Escape", ...APPEND], ["a", "yzwa", "ba", "b"], ["2", "u"]],
+    ["2u over an Enter typed inside the row ab and an append of rows brings it back", "ab", ["l", "i", "-k", "Return", "-k", "Escape", ...APPEND], ["a", "ba", "ba", "b"], ["2", "u"]],
+  ])
+    await run_case(`plain: ${name}, and then neither u nor Ctrl+R has anything to take`, async () => {
       const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const toast = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
       const before = `<p>${row}</p><p>keep <u>me</u></p>`;
+      let broken = 0;
       for (const round of [1, 2, 3]) {
-        const page_id = `rich_plain_used_${row}_${round}`;
+        const page_id = `rich_plain_used_${row}_${undo.join("")}_${round}`;
         await enter(page_id);
         await in_active_tab(`document.getElementById("box").innerHTML = ${JSON.stringify(before)}; getSelection().collapse(document.querySelector("#box p").firstChild, 0); 0`);
-        await press_keys("3", "R", "a", "-k", "Return", "b");
-        await escape();
+        // A broken-off undo is the one that fires `beforeinput` and no `input`.
+        await in_active_tab(`window.eval("window.unfinished_undos = 0; for (const [type, by] of [['beforeinput', 1], ['input', -1]]) document.getElementById('box').addEventListener(type, (event) => event.inputType === 'historyUndo' && (window.unfinished_undos += by))"); 0`);
+        await press_keys(...keys);
         await wait_label(page_id, "VIM [N]");
-        await wait_lines(["a", "ba", "ba", "b", "keep me"]);
-        await press_keys("u");
+        await wait_lines([...rows, "keep me"]);
+        await press_keys(...undo);
         await poll_until("the rows back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
-        const mark = events.length;
+        const is_broken = await in_active_tab(`window.eval("window.unfinished_undos > 0")`);
         await press_keys("u");
-        await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the second u");
-        const toast = await in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
-        expect(toast.includes("Nothing to undo") && (await html()) === before, `toast ${toast}, markup ${await html()}`);
+        await poll_until("Nothing to undo", async () => (await toast()).includes("Nothing to undo")).catch(async (error) => { throw new Error(`${error.message}: toast ${await toast()}, markup ${await html()}`); });
+        expect((await html()) === before, `the markup after the last u: ${await html()}`);
+        // Where Firefox did not break, Ctrl+R has the run to bring back, as after any undo.
+        if (!is_broken) continue;
+        broken++;
+        await press_keys(...CTRL("r"));
+        await poll_until("Nothing to redo", async () => (await toast()).includes("Nothing to redo")).catch(async (error) => { throw new Error(`${error.message}: toast ${await toast()}, markup ${await html()}`); });
+        expect((await html()) === before, `the markup after Ctrl+R: ${await html()}`);
       }
+      expect(broken > 0, "Firefox broke off no undo on any of the pages, so the case tested nothing");
     });
 
   await run_case("plain: J over rows of text with line breaks keeps the link and the image between them, and one u and one Ctrl+R walk it", async () => {
