@@ -623,7 +623,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     peek_: () => state,
     feed_key_: (key: string, reads: string | undefined, puts: boolean) => load_then([key], reads, puts),
     // For the undo of a macro replay: the history of the focused field as an edit of the replay finds it, and the replay as one way from there. An insert it left open goes on as the user's own.
-    history_: (target: TextBox): History | undefined => (deps.is_secret_(target) ? undefined : history_of(target)),
+    // A field that became a password since its last vim key loses its texts here, because a replay with no step leaves the history as it is.
+    history_: (target: TextBox): History | undefined => {
+      const secret = deps.is_secret_(target);
+      drop_if_secret(secret);
+      return secret ? undefined : history_of(target);
+    },
     history_key_: history_key,
     // With no `history` the one of the field stands.
     end_replay_: (field: object, history: History | undefined): void => {

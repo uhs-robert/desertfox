@@ -34,7 +34,7 @@ export function create_replay_undo<Field extends object>(deps: ReplayUndoDeps<Fi
       const field = deps.focused_()!;
       const box = open && !open.has(field) && deps.as_box_(field);
       if (!box) return;
-      const history = deps.is_secret_(field) ? undefined : deps.session_().history_(box);
+      const history = deps.session_().history_(box);
       const older = history && { ...history, places_: history.places_.slice(0, history.at_ + 1).map((place) => ({ ...place })) };
       // A format made since the last command is no part of the replay.
       if (older) set_form(older.places_[older.at_]!, true, box.form_);
