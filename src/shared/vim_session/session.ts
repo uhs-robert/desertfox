@@ -625,13 +625,14 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // For the undo of a macro replay: the history of the focused field as an edit of the replay finds it, and the replay as one way from there. An insert it left open goes on as the user's own.
     history_: (target: TextBox): History | undefined => (deps.is_secret_(target) ? undefined : history_of(target)),
     history_key_: history_key,
+    // With no `history` the one of the field stands.
     end_replay_: (field: object, history: History | undefined): void => {
       run_open = false;
       if (history) {
         // The page can still redo an edit refused in the replay. A secret field keeps no text.
         history.barred_ = history.hidden_ === undefined ? histories.get(field)?.barred_ : undefined;
         histories.set(field, history);
-      } else histories.delete(field);
+      }
       if (insert) Object.assign(insert, { before: insert.secret ? undefined : shot_of(insert.box), moved: false, cut: false, inputs: 0 });
     },
     // An edit in a secret field that no command made: the steps kept for it no longer fit.

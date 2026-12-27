@@ -647,3 +647,67 @@ test("a field that turns into a password in the replay keeps no text of an edit 
   undo.end_();
   assert.equal(ended!.barred_, undefined);
 });
+
+test("a replay that made no undo step leaves the edits to redo, and one that did clears them", async () => {
+  let cancels = false;
+  // Firefox runs no command whose `beforeinput` the page cancels.
+  const wrap = (field: Field): Field => ({ ...field, exec: (command, text) => !(cancels && /insert|delete/.test(command)) && field.exec(command, text) });
+  for (const [name, first_redo, last] of [["u at the oldest text", "defgh", "efgh"], ["a canceled edit", "defgh", "efgh"], ["motions, with before_edit_ at every key", "defgh", "efgh"], ["an edit", "", ""], ["an edit and its undo", "bcdefgh", "cdefgh"]] as const) {
+    const { box, undo, session, replay, key } = setup(["abcdefgh"], { wrap });
+    await replay("x x x");
+    key("x");
+    key("u", "u");
+    assert.equal(box.value, "abcdefgh", name);
+    if (name === "u at the oldest text") await replay("u");
+    else if (name === "a canceled edit") {
+      cancels = true;
+      await replay("x");
+      cancels = false;
+    } else if (name === "an edit") await replay("$ x");
+    else if (name === "an edit and its undo") await replay("x u");
+    else {
+      undo.begin_();
+      for (const motion of ["l", "l", "0"]) {
+        undo.before_edit_();
+        session.run([motion], undefined, undefined);
+      }
+      undo.end_();
+    }
+    if (name === "an edit") {
+      assert.equal(key("<C-r>").message, "Nothing to redo", name);
+      assert.equal(box.value, "abcdefg", name);
+      continue;
+    }
+    key("<C-r>");
+    assert.equal(box.value, first_redo, name);
+    if (name === "an edit and its undo") continue;
+    key("<C-r>");
+    assert.equal(box.value, last, name);
+    key("u", "u");
+    assert.equal(box.value, "abcdefgh", name);
+  }
+});
+
+test("a replay with no undo step in a password box leaves the one u of the replay before it", async () => {
+  const { box, fields, undo, replay, key } = setup(["abcdef"]);
+  fields[0]!.secret = true;
+  await replay("x x x");
+  undo.begin_();
+  undo.before_edit_();
+  undo.end_();
+  key("u");
+  assert.equal(box.value, "abcdef");
+});
+
+test("a . after a replay with no undo step is a command of its own and clears the edits to redo", async () => {
+  const { box, replay, key } = setup(["abcdefgh"]);
+  await replay("x x x");
+  key("u");
+  await replay("u");
+  key(".");
+  assert.equal(box.value, "bcdefgh");
+  assert.equal(key("<C-r>").message, "Nothing to redo");
+  key("u");
+  assert.equal(box.value, "abcdefgh");
+  assert.equal(key("u").message, "Nothing to undo");
+});
