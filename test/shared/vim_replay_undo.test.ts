@@ -536,6 +536,7 @@ test("a replay that edits nothing of a box that is gone does not throw", async (
 function replay_on(page: ReturnType<typeof open_undo_page>) {
   const undo = create_replay_undo({ focused_: () => page.box, as_box_: (field) => field ?? undefined, is_secret_: () => false, session_: () => page.session });
   page.page.on_edit = () => undo.count_("deleteContentForward");
+  page.page.on_history = () => undo.count_("historyUndo");
   return async (keys: string): Promise<void> => {
     undo.begin_();
     undo.before_edit_();
@@ -575,4 +576,74 @@ test("replays one after the other keep the last 20 commands and the limit on lar
   const replay_large = replay_on(large);
   for (let count = 0; count < 5; count++) await replay_large("xx");
   assert.equal(large.session.history_(large.box)!.places_.length, 2, "three million characters each, with the markup");
+});
+
+// The page writes into the text after the edit with this number, so vim mode takes that edit back and refuses it.
+function rewrite_edit(page: ReturnType<typeof open_undo_page>, number: number): void {
+  const count_edit = page.page.on_edit;
+  page.page.on_edit = () => {
+    count_edit();
+    if (--number === 0) page.box.value += "?";
+  };
+}
+
+test("Ctrl+R after a replay does not land an edit that was refused in it", async () => {
+  for (const kind of ["bare", "editor"] as const)
+    for (const [refused_edit, left] of [[1, "bcdef"], [2, "cdef"], [4, "ef"]] as const) {
+      const page = open_undo_page(kind, "abcdef");
+      const replay = replay_on(page);
+      await page.press("x");
+      rewrite_edit(page, refused_edit);
+      await replay("x".repeat(refused_edit));
+      const label = `${kind}, edit ${refused_edit}`;
+      assert.equal(page.box.value, left, label);
+      assert.equal((await page.press("<C-r>")).message, "Nothing to redo", label);
+      assert.equal(page.box.value, left, label);
+      // The way back over the replay stays, and it stops at the refused edit again.
+      if (refused_edit > 1) {
+        await page.press("u");
+        assert.equal(page.box.value, "bcdef", label);
+        await page.press("<C-r>");
+        assert.equal(page.box.value, left, label);
+        assert.equal((await page.press("<C-r>")).message, "Nothing to redo", label);
+      }
+    }
+});
+
+test("the block on an edit refused before or in a replay lasts to the next edit, by hand, by . or by a replay", async () => {
+  for (const refused_in of ["hand", "replay"])
+    for (const next of ["x", ".", "replay"]) {
+      const page = open_undo_page("bare", "abcdef");
+      const replay = replay_on(page);
+      const label = `${refused_in}, then ${next}`;
+      await page.press("x");
+      rewrite_edit(page, 1);
+      await (refused_in === "hand" ? page.press("x") : replay("x"));
+      await replay("l0");
+      assert.equal((await page.press("<C-r>")).message, "Nothing to redo", label);
+      await (next === "replay" ? replay("x") : page.press(next));
+      assert.equal(page.box.value, "cdef", label);
+      await page.press("u");
+      assert.equal(page.box.value, "bcdef", label);
+      await page.press("<C-r>");
+      assert.equal(page.box.value, "cdef", label);
+    }
+});
+
+test("a field that turns into a password in the replay keeps no text of an edit refused in it", async () => {
+  const page = open_undo_page("bare", "abcdef");
+  const undo = create_replay_undo({ focused_: () => page.box, as_box_: (field) => field ?? undefined, is_secret_: () => page.page.is_secret, session_: () => page.session });
+  page.page.on_edit = () => undo.count_("deleteContentForward");
+  rewrite_edit(page, 1);
+  undo.begin_();
+  undo.before_edit_();
+  await page.press("x");
+  const history = page.session.history_(page.box)!;
+  assert.equal(history.barred_, "abcdef");
+  let ended: typeof history | undefined;
+  const { end_replay_ } = page.session;
+  page.session.end_replay_ = (field, kept) => end_replay_(field, (ended = kept));
+  page.page.is_secret = true;
+  undo.end_();
+  assert.equal(ended!.barred_, undefined);
 });

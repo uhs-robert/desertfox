@@ -299,6 +299,33 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       await wait_html("<p>abcdef</p>");
     });
 
+  // `yyjVjp` over `two` and `x` is a put that Firefox lands otherwise, so vim mode takes it back. The count and the outer macro never get to their next round.
+  for (const [name, steps, keys] of [["a macro", [vim("x y y j V j p")], ["@", "a"]], ["a counted macro", [vim("x y y j V j p")], ["3", "@", "a"]], ["a nested macro", [vim("x"), play("b", 1), vim("x")], ["@", "a"]]])
+    await run_case(`rich: Ctrl+R after ${name} does not land a put that was refused in it, and one u takes the rest back`, async () => {
+      const page = `vu_rich_refused_${name.split(" ")[1]}`;
+      const start = "<p>one<br>two</p><p>x</p><p>y</p>";
+      const made = "<p>ne<br>two</p><p>x</p><p>y</p>";
+      const html = () => in_active_tab(`document.getElementById("f").innerHTML`);
+      const wait_html = (expected) => poll_until(expected, async () => (await html()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await html()}, toast ${await toast_text()}`); });
+      await store_macro("a", steps);
+      await store_macro("b", [vim("y y j V j p")]);
+      await vim_on(page, '<div id="f" contenteditable="true"></div>', start);
+      await press_keys(...keys);
+      await wait_toast("The field changed the edit");
+      await wait_html(made);
+      await sleep(200);
+      await redo();
+      await wait_toast("Nothing to redo");
+      await wait_html(made);
+      await press_keys("u");
+      await wait_html(start);
+      await redo();
+      await wait_html(made);
+      await redo();
+      await sleep(200);
+      await wait_html(made);
+    });
+
   await run_case("rich: after an edit in another box, u of a macro takes one step of the page for each key", async () => {
     const page = "vu_rich_two";
     await store_macro("a", [vim("x x x")]);
