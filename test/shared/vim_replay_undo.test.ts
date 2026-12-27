@@ -699,6 +699,19 @@ test("a replay with no undo step in a password box leaves the one u of the repla
   assert.equal(box.value, "abcdef");
 });
 
+test("a field that turned into a password before a replay with no undo step keeps no text", async () => {
+  const { box, fields, undo, session, key } = setup(["abcdef"]);
+  key("x", "x");
+  fields[0]!.secret = true;
+  // An edit with no vim key before it, which the page cancels.
+  undo.begin_();
+  undo.before_edit_();
+  undo.end_();
+  // The session answers for a secret field with no history at all, so the field shows as a plain one again.
+  fields[0]!.secret = false;
+  assert.deepEqual(session.history_(box)!.places_.map(({ text_ }) => text_), ["cdef"]);
+});
+
 test("a . after a replay with no undo step is a command of its own and clears the edits to redo", async () => {
   const { box, replay, key } = setup(["abcdefgh"]);
   await replay("x x x");
