@@ -627,8 +627,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     history_key_: history_key,
     end_replay_: (field: object, history: History | undefined): void => {
       run_open = false;
-      if (history) histories.set(field, history);
-      else histories.delete(field);
+      if (history) {
+        // The page can still redo an edit refused in the replay. A secret field keeps no text.
+        history.barred_ = history.hidden_ === undefined ? histories.get(field)?.barred_ : undefined;
+        histories.set(field, history);
+      } else histories.delete(field);
       if (insert) Object.assign(insert, { before: insert.secret ? undefined : shot_of(insert.box), moved: false, cut: false, inputs: 0 });
     },
     // An edit in a secret field that no command made: the steps kept for it no longer fit.
