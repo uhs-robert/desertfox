@@ -54,6 +54,16 @@ test("a key inside a table and a dotted key are refused", () => {
   refused(() => set_top_level_key("a = 1\n", "newtab.theme", "c"), /top-level keys only/);
 });
 
+test("a per-site setting's column in a site_rules row does not stop the write of its global value", () => {
+  const rules = '[[site_rules]]\nsite = "*://x/*"\nvim_on_escape = true\n[site_rules.bind]\nj = "scroll.down"\n';
+  assert.equal(set_top_level_key(rules, "vim_on_escape", false), `vim_on_escape = false\n${rules}`);
+  assert.equal(set_top_level_key(`vim_on_escape = false\n${rules}`, "vim_on_escape", true), `vim_on_escape = true\n${rules}`);
+  assert.equal(remove_top_level_key(`vim_on_escape = true\n${rules}`, "vim_on_escape"), rules);
+  // Any other table, and a setting that is no column, still point at a line in the wrong place.
+  refused(() => set_top_level_key("[newtab]\nvim_on_escape = true\n", "vim_on_escape", false), /inside a table/);
+  refused(() => set_top_level_key(`${rules}[[site_rules]]\nsite = "y"\ntheme = "x"\n`, "theme", "c"), /inside a table/);
+});
+
 test("a value this editor does not rewrite is refused and the text is never half changed", () => {
   refused(() => set_top_level_key('theme = """\nx"""\n', "theme", "c"), /does not rewrite/);
   refused(() => set_top_level_key("theme = {a = 1}\n", "theme", "c"), /does not rewrite/);
