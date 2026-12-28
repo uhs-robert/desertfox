@@ -136,7 +136,7 @@ export const area_rules = [
   // The `vim_editor` bundle: vim mode in a code editor.
   { globs: ["src/content/vim_editor/**"], areas: ["keys", "bundles", "vim"] },
   // The web caret bundle, the browser module's visual feature and the vim engine of the command line all run the shared motions.
-  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles", "cmdline"] },
+  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles", "cmdline", "vim"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
   { globs: ["src/content/leaf_for_page.ts"], areas: ["keys", "whichkey"] },
   { globs: ["src/content/whichkey/**", "src/content/which_key_timer.ts"], areas: ["whichkey"] },
@@ -155,7 +155,7 @@ export const area_rules = [
   // DesertFox page code on a locked page (the PDF viewer, Reader View): the keys, hints and caret mode run there.
   { globs: ["src/content/locked_shim.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // The text bundles read it too.
-  { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles"] },
+  { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles", "vim"] },
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
   { globs: ["src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys"] },
