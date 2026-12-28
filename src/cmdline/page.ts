@@ -49,7 +49,7 @@ declare const browser: MessagingBrowser;
 
 // The browser module's panel shows this page top-level.
 const in_panel = window.parent === window;
-const VIM_UNAVAILABLE = "vim mode unavailable";
+const VIM_UNAVAILABLE = "Vim editing unavailable";
 
 // Where the line opens, from the record that holds its look. Read once and before the look, so the page never draws in the wrong place and an
 // open line keeps its place until it opens again, as it keeps its look. The panel over a locked page reads nothing: the background names the place the module used.

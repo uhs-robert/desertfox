@@ -192,7 +192,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await page_with_fields("vm_no_field");
     await store_macro("i", [vim_keys("d w")]);
     await press_keys("@", "i");
-    await poll_until("the refusal", async () => (await toast_text()).includes("Macro needs vim mode in a field"));
+    await poll_until("the refusal", async () => (await toast_text()).includes("Macro needs Vim editing in a field"));
   });
 
   await run_case("keys pressed with no pause all reach the macro in order, a put that waits for its register too", async () => {
@@ -222,7 +222,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await store_macro("m", [vim_keys("x x x"), vim_keys("x")]);
     await in_active_tab(`document.getElementById("ta").addEventListener("input", () => document.getElementById("other").focus(), { once: true }); document.getElementById("other").value = "zzzz"; 0`);
     await press_keys("@", "m");
-    await poll_until("the refusal", async () => (await toast_text()).includes("Macro needs vim mode in a field"));
+    await poll_until("the refusal", async () => (await toast_text()).includes("Macro needs Vim editing in a field"));
     expect((await value_of("ta")) === "bcdef" && (await value_of("other")) === "zzzz", `${await value_of("ta")} and ${await value_of("other")}`);
 
     await vim_on("vm_leave", "abcdef");

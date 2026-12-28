@@ -57,8 +57,8 @@ export type LinePort = { sender?: PanelSender | undefined; disconnect: () => voi
 // The surface holds its keys until the line's page holds its port, so a line that never loads must not hold them longer than this.
 export const SURFACE_LINE_CONNECT_MS = 3000;
 const MAX_LINE_ID_CHARS = 64;
-export const NO_VIM_NEEDS_MODULE = "Vim mode here needs a newer browser module";
-export const NO_VIM_IN_FIND_LINE = "Vim mode does not work in the search of a panel or the tab strip";
+export const NO_VIM_NEEDS_MODULE = "Vim editing here needs a newer browser module";
+export const NO_VIM_IN_FIND_LINE = "Vim editing does not work in the search of a panel or the tab strip";
 const MAX_PREFILL_CHARS = 1024;
 
 // The module's reply to `cmdline_panel.open`, foreign input: the key of the page it loads and, from a module without `cmdline_keys`, the text typed while the line opened.

@@ -297,7 +297,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
       const before = await text_of(id);
       const mark = events.length;
       await alt_n();
-      await poll_until("the toast", async () => (await toast_of()).includes("Field has no vim mode"));
+      await poll_until("the toast", async () => (await toast_of()).includes("No Vim editing in this field"));
       await press_keys("q");
       await poll_until(`the typed letter in ${id}`, async () => (await text_of(id)).length === before.length + 1);
       expect(!labels_since(mark, page_id).includes("VIM [N]"), `${id} entered vim mode`);

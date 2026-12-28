@@ -194,7 +194,7 @@ test("a key that finds nothing ends the replay with no message, and live typing 
 });
 
 test("a replay with no field, or whose edit takes the focus or the mode away, stops with a message", async () => {
-  const refusal = { ok: false, message: "Macro needs vim mode in a field" };
+  const refusal = { ok: false, message: "Macro needs Vim editing in a field" };
   const none = setup("one");
   none.page.field = undefined;
   assert.deepEqual(await none.macro.replay_("x"), refusal);
@@ -231,7 +231,7 @@ test("q and @ in visual mode go back to the keymap with their count, and stay ar
 
 test("insert keys run in the open insert only, and Escape gives `.` the text they typed", async () => {
   const { box, page, session, macro } = setup("one two");
-  assert.deepEqual(await macro.replay_("x", true), { ok: false, message: "Macro needs vim mode in a field" });
+  assert.deepEqual(await macro.replay_("x", true), { ok: false, message: "Macro needs Vim editing in a field" });
   assert.equal(box.value, "one two");
   await macro.replay_("c w");
   assert.deepEqual(await macro.replay_("a b c <Backspace> d", true), { ok: true });
@@ -249,7 +249,7 @@ test("an insert key with no effect, or whose edit takes the field away, stops th
   assert.equal(stopped.box.value, "aone");
   const gone = setup("one", { on_input: () => void (gone.page.field = undefined) });
   await gone.macro.replay_("i");
-  assert.deepEqual(await gone.macro.replay_("a b", true), { ok: false, message: "Macro needs vim mode in a field" });
+  assert.deepEqual(await gone.macro.replay_("a b", true), { ok: false, message: "Macro needs Vim editing in a field" });
   assert.equal(gone.box.value, "aone");
 });
 

@@ -283,7 +283,7 @@ const GROUP_TITLES: Record<string, string> = {
   tabgroup: "Tab groups",
   text: "Text fields",
   url: "Web addresses",
-  vim: "Vim mode",
+  vim: "Vim editing",
   visual: "Visual mode",
   window: "Windows",
   workspace: "Workspaces",

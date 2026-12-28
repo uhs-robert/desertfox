@@ -33,8 +33,8 @@ const KEY_BUNDLES: readonly BundleName[] = ["vim", "hints", "caret"];
 
 const NO_CONTEXT_TAB = { ok: false as const, refusal: { id: "desertfox", message: "The chatbot's window shows no tab" } };
 
-export const NOTICE_WITHOUT_MODULE = "Vim mode and hints need the DesertFox browser module in this sidebar";
-export const NOTICE_OLD_MODULE = "Vim mode and hints need a newer DesertFox browser module in this sidebar. Run :browser_module.update, then restart Firefox";
+export const NOTICE_WITHOUT_MODULE = "Vim editing and hints need the DesertFox browser module in this sidebar";
+export const NOTICE_OLD_MODULE = "Vim editing and hints need a newer DesertFox browser module in this sidebar. Run :browser_module.update, then restart Firefox";
 
 // What the chatbot's page may send. A type that is `refuse` in a panel's table answers the refusal here, `silent` gets no answer. Four types differ from a panel's: the page reads its own keymap and key list, and loads its own bundles and hides its own caret, through this file.
 const CHAT_ROUTES: Record<keyof typeof SURFACE_ROUTES, SurfaceRoute> = { ...SURFACE_ROUTES, read_keymap: "handle", list_keys: "handle", load_bundle: "handle", field_caret: "handle", read_keymap_state: "silent" };

@@ -592,7 +592,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<ArrowDown>": { id: "cmdline.history", args: { direction: "next" } },
     "<C-u>": { id: "cmdline.clear" },
     "<C-h>": { id: "cmdline.help" },
-    "<A-n>": { id: "vim.enter", label: "Vim mode" },
+    "<A-n>": { id: "vim.enter", label: "Start Vim editing" },
   },
   caret: {
     "<A-?>": { id: "help.whichkey", label: "Show the keys" },
@@ -623,7 +623,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<C-r>": { id: "register.paste", label: "Paste register" },
     "<C-o>": { id: "text.edit_external", label: "Edit the field in the external editor" },
     "<A-Escape>": { id: "page.send_key", args: { key: "Escape", key_code: 27 }, label: "Send Escape to the page" },
-    "<A-n>": { id: "vim.enter", label: "Vim mode" },
+    "<A-n>": { id: "vim.enter", label: "Start Vim editing" },
   },
   // Normal mode inside a text box: the first key of each command. The keys after an operator, a text object and the digits after it go to the vim bundle's sink. Every other key does nothing: key_flow.ts cancels it, so none types.
   vim: {
