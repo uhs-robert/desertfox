@@ -251,10 +251,10 @@ test("debug port comes from the Firefox command line", () => {
   assert.equal(parse_debug_port("firefox\0-no-remote"), null);
 });
 
-test("seed drops the two page prefs and the notification line, keeps the rest", () => {
+test("seed drops the two page prefs, the notification line and the password line, keeps the rest", () => {
   const base = readFileSync(join(import.meta.dirname, "key", "user.js"), "utf8");
   const seeded = seed_user_js(base);
-  for (const name of ["browser.newtabpage.enabled", "alerts.useSystemBackend"]) assert.ok(!seeded.includes(`"${name}"`), name);
+  for (const name of ["browser.newtabpage.enabled", "alerts.useSystemBackend", "signon.rememberSignons"]) assert.ok(!seeded.includes(`"${name}"`), name);
   assert.ok(seeded.includes('"extensions.autoDisableScopes", 0'));
   assert.ok(seeded.includes('"browser.aboutwelcome.enabled"'));
   assert.ok(seeded.includes('"browser.cache.disk.enable", false'));
