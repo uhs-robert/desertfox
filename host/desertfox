@@ -82,8 +82,8 @@ The mail writes need --app thunderbird and `bridge`. They print short lines and 
                                        envelope the sender, every recipient, subject, attachment names and sizes and the body
   desertfox --app thunderbird mail send <id> --revision R       needs bridge_allow_send
                                        send the draft that `mail draft-show` printed at that revision, after a y in Thunderbird,
-                                       which it waits up to 110 s for. It prints `sent`, or `sent, but no copy was saved to
-                                       Sent: ...`, or `not sent: <reason>` (exit 1), or `may have been sent: ...` (exit 4). It
+                                       which it waits up to 110 s for. It prints `sent`, or `sent, but no copy in Sent was
+                                       confirmed: ...`, or `not sent: <reason>` (exit 1), or `may have been sent: ...` (exit 4). It
                                        never tries again. After exit 4, look in Sent and Outbox before anything else.
 
 Outside text (folder names and paths, from, to, subject, content type, the body, link text, hosts and addresses, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
@@ -1469,7 +1469,7 @@ def mail_send(words):
     if ok is True and outcome == "sent":
         print("sent")
     elif ok is True and outcome == "sent_no_copy":
-        print("sent, but no copy was saved to Sent: a dialog in Thunderbird is waiting")
+        print("sent, but no copy in Sent was confirmed: look at the window Thunderbird shows, and do not send it again")
     elif ok is False and outcome == "not_sent":
         return fail("not sent: %s" % (message or "the bridge did not say why"))
     elif ok is False and outcome is None and message == "unknown verb":
