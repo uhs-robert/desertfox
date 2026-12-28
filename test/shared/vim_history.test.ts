@@ -293,29 +293,53 @@ test("a Replace run that the focus leaves ends there, and takes no run of anothe
   await walks(page, [["u", "Qbcd"], ["u", "abcd"]]);
 });
 
-// What each edit in the other contenteditable box takes off the page's history, one step for each `u`.
-const EDITS_ELSEWHERE: [name: string, edit: (page: Page) => Promise<unknown> | void, texts: string[]][] = [
-  ["vim commands", (page) => page.press("xxx"), ["wxyz", "vwxyz", "uvwxyz"]],
-  ["a vim change", (page) => page.press("cwnew<Escape>"), ["", "uvwxyz"]],
-  ["a paste", (page) => page.paste("new"), ["uvwxyz"]],
-  ["typing without vim mode", (page) => page.exec("insertText", "new"), ["uvwxyz"]],
+const EDITS_ELSEWHERE: [name: string, edit: (page: Page) => Promise<unknown> | void][] = [
+  ["vim commands", (page) => page.press("xxx")],
+  ["a vim change", (page) => page.press("cwnew<Escape>")],
+  ["a paste", (page) => page.paste("new")],
+  ["typing without vim mode", (page) => page.exec("insertText", "new")],
 ];
-for (const [name, edit, texts] of EDITS_ELSEWHERE)
-  test(`${name} in another contenteditable box: u then takes one step of the page for each key, also with a count`, async () => {
-    for (const count of [1, 5]) {
-      const page = open_undo_page("bare", "abc def", "uvwxyz");
-      const u = async () => [await page.session.run(["u"], undefined, count), page.box.value, page.other.value];
-      await page.press("cwxy<Escape>");
-      page.focus("other");
-      await edit(page);
-      page.focus("box");
-      for (const text of texts) assert.deepEqual(await u(), [{ ok: false, message: "Nothing to undo" }, "xy def", text]);
-      page.focus("box");
-      await page.press("u");
-      assert.equal(page.box.value, " def", "the command is forgotten, so its two steps are two");
-      assert.equal(page.other.value, "uvwxyz");
-    }
+for (const [name, edit] of EDITS_ELSEWHERE)
+  test(`${name} in another contenteditable box: u and Ctrl+R refuse while those edits are next, and the command here stays whole`, async () => {
+    const page = open_undo_page("bare", "abc def", "uvwxyz");
+    page.page.knows_order = true;
+    const refused = { ok: false, message: "Edits in another box are in the way" };
+    const seen = () => [page.box.value, page.other.value];
+    await page.press("cwxy<Escape>");
+    page.focus("other");
+    await edit(page);
+    const edited = page.other.value;
+    page.focus("box");
+    for (const count of [1, 5]) assert.deepEqual([await page.session.run(["u"], undefined, count), ...seen()], [refused, "xy def", edited]);
+    page.focus("other");
+    while (page.other.value !== "uvwxyz") assert.equal((await page.press("u")).ok, true);
+    assert.deepEqual([await page.press("u"), ...seen()], [{ ok: false, message: "Nothing to undo" }, "xy def", "uvwxyz"]);
+    page.focus("box");
+    await walks(page, [["u", "abc def"], ["<C-r>", "xy def"]]);
+    assert.deepEqual([await page.press("<C-r>"), ...seen()], [{ ok: false, message: "Nothing to redo" }, "xy def", "uvwxyz"]);
+    await walks(page, [["u", "abc def"]]);
+    page.focus("other");
+    assert.deepEqual([await page.press("<C-r>"), ...seen()], [refused, "abc def", "uvwxyz"]);
   });
+
+test("a count that comes to the edits of another box takes the commands above them and says why it stopped", async () => {
+  const page = open_undo_page("bare", "abcdef", "uvwxyz");
+  page.page.knows_order = true;
+  await page.press("x");
+  page.focus("other");
+  await page.press("x");
+  page.focus("box");
+  await page.press("xx");
+  assert.deepEqual(await page.session.run(["u"], undefined, 5), { ok: false, message: "Edits in another box are in the way" });
+  assert.deepEqual([page.box.value, page.other.value], ["bcdef", "vwxyz"]);
+  await walks(page, [["<C-r>", "cdef"], ["<C-r>", "def"], ["u", "cdef"], ["u", "bcdef"]]);
+});
+
+test("the reason of an edit that the box refused is no reason of the undo after it", async () => {
+  const page = open_undo_page("bare", "abc");
+  page.box.refusal_ = "Cannot join these rows";
+  assert.deepEqual(await page.press("u"), { ok: false, message: "Nothing to undo" });
+});
 
 test("commands made after the edits in another box are whole, and the walk of the first of them never comes back through the other box", async () => {
   const page = open_undo_page("bare", "abc def", "uvwxyz");

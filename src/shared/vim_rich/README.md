@@ -4,6 +4,7 @@ The contenteditable box of vim mode, shared so a host other than a web page can 
 The measured Firefox behavior is in `docs/firefox-behavior.md`, "Edits and undo in contenteditable boxes".
 
 - `box.ts`: the box the `vim` bundle edits through: flat text, selection, caret scroll and edit commands (`execCommand`, Ctrl+Z or Ctrl+Y `keydown` for undo). `cuts_of` picks what an edit replaces.
+- `edit_order.ts`: the order in which the boxes of a page were edited, which says whose the next undo step is. Open it for a `u` that is refused or lands in another box.
 - `text.ts`: the flat text of one editing host, the map between a flat boundary and a DOM point, and `writable_text`. The caret bundle's `text_model.ts` is another model: it drops editable text.
 
 Rules across files:
@@ -19,8 +20,9 @@ For a host with a box of its own in place of `create_rich_box`:
 - Return the point of `edge_at_` as `build_rich_text` gives it: `J` reads its `block`.
 - Every line of `build_rich_text` has a point. It leaves out the line feed that ends a `pre` before another block, so do not take that one out again.
 - Keep the text model until the DOM changes. `run_command` asks for every point before its first edit.
-- `run_command` writes `refusal_` on the box, the reason when it refuses a join or gives one up.
+- `run_command` writes `refusal_` on the box, the reason when it refuses a join or gives one up, or an undo step that is another box's.
 - It also writes `sure_steps_`, the browser's undo steps that surely take back the joins it made. The session reads it at each step, so hand it the live value.
 - It writes `landed_cuts_` too, the cuts of the last command. The session's undo reads it (see the design, "Vim mode").
+- With several boxes in one window, call `before_edit` and `after_edit` of `edit_order.ts` for each `beforeinput` and `input` event. Without them every step passes for the box's own.
 - Set `writable_: writable_text` on the box, and on each box that shares its registers, such as a subject line.
 - Set `rich_: true` on the box too, but not on a plain box that shares its registers.

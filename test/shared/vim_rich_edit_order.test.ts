@@ -1,0 +1,266 @@
+// The order of the edits in the contenteditable boxes of a page, over a modeled history of the browser: one for all boxes, whose undo takes the newest step wherever it lies.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { RichBox } from "../../src/shared/vim_rich/box.ts";
+
+type Order = typeof import("../../src/shared/vim_rich/edit_order.ts");
+type Command = "undo" | "redo";
+type Node_ = { isConnected: boolean };
+type Box = { form_: string; undo_broke_off_: boolean; count_edit_: () => void; host_: Node_ & { contains: () => boolean } };
+type Step = { box: Box; node: Node_; before: string; after: string; is_typing: boolean };
+const IN_THE_WAY = "Edits in another box are in the way";
+
+let pages = 0;
+// The module keeps the one history of its page, so each page gets a module of its own.
+async function open_page() {
+  const order = (await import(`../../src/shared/vim_rich/edit_order.ts?${pages++}`)) as Order;
+  const done: Step[] = [];
+  const undone: Step[] = [];
+  let can_join = false;
+  const real = (box: Box) => box as unknown as RichBox;
+  const box = (form_: string): Box => ({ form_, undo_broke_off_: false, count_edit_: () => {}, host_: { isConnected: true, contains: () => true } });
+  const edit = (target: Box, after: string, { type = "insertText", node = { isConnected: true }, is_own = true, is_seen = true, is_heard_before = true } = {}): void => {
+    order.own_edit.is_on_ = is_own;
+    if (is_seen && is_heard_before) order.before_edit(real(target));
+    const is_typing = !is_own && type === "insertText";
+    const last = done.at(-1);
+    if (is_typing && can_join && last?.box === target && last.is_typing && last.node.isConnected) last.after = after;
+    else done.push({ box: target, node, before: target.form_, after, is_typing });
+    undone.length = 0;
+    can_join = true;
+    target.form_ = after;
+    if (is_seen) order.after_edit(real(target), type, node as unknown as Node);
+    order.own_edit.is_on_ = false;
+  };
+  // The browser's own undo or redo. A step on a node that is gone changes nothing and sends no event. `caret` is where it leaves the caret, if not at its own node.
+  const step = (command: Command, caret?: Node_): Step | undefined => {
+    const [from, to] = command === "undo" ? [done, undone] : [undone, done];
+    const taken = from.pop();
+    if (!taken) return undefined;
+    to.push(taken);
+    if (!taken.node.isConnected) return step(command);
+    taken.box.form_ = command === "undo" ? taken.before : taken.after;
+    order.after_edit(real(taken.box), command === "undo" ? "historyUndo" : "historyRedo", (caret ?? taken.node) as unknown as Node);
+    return taken;
+  };
+  const refusal = (target: Box, command: Command): string | undefined => order.step_refusal(real(target), command);
+  // One key of vim mode: the reason it was refused, or the box whose step it took.
+  const press = (target: Box, command: Command = "undo"): string | Box | undefined => refusal(target, command) ?? step(command)?.box;
+  const next = (command: Command): Step | undefined => (command === "undo" ? done : undone).findLast(({ node }) => node.isConnected);
+  return { order, box, real, edit, step, press, refusal, next };
+}
+
+test("A, B, A: each box takes its own steps only, and only when they are next, down and up again", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1");
+  edit(b, "b2");
+  edit(a, "a2");
+  assert.equal(press(b), IN_THE_WAY);
+  assert.equal(press(a), a);
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY, "one step of the other box is left");
+  assert.equal(press(b), b);
+  assert.equal(press(b), "", "nothing of its own is left");
+  assert.equal(press(a), a);
+  assert.deepEqual([a.form_, b.form_], ["a0", "b0"]);
+  assert.equal(press(b, "redo"), IN_THE_WAY);
+  assert.equal(press(a, "redo"), a);
+  assert.equal(press(a, "redo"), IN_THE_WAY);
+  assert.equal(press(b, "redo"), b);
+  assert.equal(press(a, "redo"), IN_THE_WAY);
+  assert.equal(press(b, "redo"), b);
+  assert.equal(press(b, "redo"), "");
+  assert.equal(press(a, "redo"), a);
+  assert.deepEqual([a.form_, b.form_], ["a2", "b2"]);
+});
+
+test("markup that looks restored before the last step ends no run, in both directions", async () => {
+  for (const is_own of [true, false]) {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box("a0"), box("uvw")];
+    edit(a, "a1");
+    edit(b, "vw", { type: "deleteContentForward", is_own });
+    edit(b, "uvw", { is_own: false });
+    edit(b, "vw", { type: "deleteContentForward", is_own });
+    edit(a, "a2");
+    assert.equal(press(a), a);
+    assert.equal(press(b), b);
+    assert.equal(b.form_, "uvw");
+    assert.equal(press(a), IN_THE_WAY);
+    assert.equal(press(b), b);
+    assert.equal(press(b), b);
+    assert.equal(press(a), a);
+    assert.equal(press(a, "redo"), a);
+    assert.equal(press(b, "redo"), b);
+    assert.equal(b.form_, "vw", "as after the last step");
+    assert.equal(press(a, "redo"), IN_THE_WAY);
+    assert.equal(press(b, "redo"), b);
+    assert.equal(press(b, "redo"), b);
+    assert.equal(press(a, "redo"), a);
+  }
+});
+
+test("an editor that undoes with a history of its own shows the old markup, and its steps still lie in the way", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", { is_own: false });
+  b.form_ = "b0";
+  assert.equal(press(a), IN_THE_WAY);
+});
+
+test("the edits of a box that the page removed or cleared are passed, and block again once their nodes are back", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  const node = { isConnected: true };
+  edit(a, "a1");
+  edit(b, "b1", { node });
+  node.isConnected = false;
+  assert.equal(press(b), "");
+  node.isConnected = true;
+  assert.equal(press(a), IN_THE_WAY);
+  node.isConnected = false;
+  assert.equal(press(a), a);
+  assert.equal(press(a, "redo"), a);
+});
+
+test("a box that is edited again after the page cleared it takes back the new edits and leaves the other box alone", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  const sent = { isConnected: true };
+  edit(a, "a1");
+  edit(b, "b1", { node: sent, is_own: false });
+  sent.isConnected = false;
+  b.form_ = "empty";
+  edit(b, "b2", { is_own: false });
+  assert.equal(press(b), b);
+  assert.equal(b.form_, "empty");
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+});
+
+test("an undo that takes the node of the last edit away leaves the rest of the run in the way", async () => {
+  const { box, edit, step, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  const [first_row, second_row] = [{ isConnected: true }, { isConnected: true }];
+  edit(a, "a1");
+  edit(b, "b1", { node: first_row });
+  edit(b, "b2", { node: second_row });
+  step("undo", first_row);
+  second_row.isConnected = false;
+  assert.equal(press(a), IN_THE_WAY);
+});
+
+test("a new edit after half an undone run goes on with that run", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1");
+  edit(b, "b2");
+  assert.equal(press(b), b);
+  edit(b, "b3");
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(b), b);
+  assert.equal(press(a), a);
+});
+
+test("two new rows at one caret are one step, so the run ends with the markup before it", async () => {
+  const { box, order, real, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", { type: "insertParagraph" });
+  // The second Enter joins the first.
+  order.own_edit.is_on_ = true;
+  order.before_edit(real(b));
+  order.after_edit(real(b), "insertParagraph", undefined);
+  order.own_edit.is_on_ = false;
+  assert.equal(press(b), b);
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+});
+
+test("an edit from before the script loaded is known from its first step on", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(b, "b1", { is_seen: false });
+  edit(b, "b2", { is_seen: false });
+  edit(a, "a1");
+  assert.equal(press(a), a);
+  assert.equal(press(a), b, "nobody can know this one");
+  assert.equal(press(a), "");
+  assert.equal(press(b), b);
+});
+
+test("a run whose markup nobody read ends once another box takes a step", async () => {
+  const { box, edit, step, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(a, "a2");
+  edit(b, "b1", { is_heard_before: false });
+  step("undo");
+  assert.equal(press(a), IN_THE_WAY);
+  step("undo");
+  assert.equal(press(a), a);
+});
+
+test("a broken-off undo keeps its step in the way, with its node gone and the old markup back", async () => {
+  const { box, order, real, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  const row = { isConnected: true };
+  edit(b, "b1");
+  edit(a, "a1", { node: row });
+  a.form_ = "a0";
+  row.isConnected = false;
+  assert.equal(press(b), b, "without the call the step looks gone");
+  edit(b, "b2");
+  const second_row = { isConnected: true };
+  edit(a, "a2", { node: second_row });
+  second_row.isConnected = false;
+  order.keep_broken_step(real(a));
+  assert.equal(press(b), IN_THE_WAY);
+});
+
+test("the oldest runs are dropped over a limit, and what lay there is refused from then on", async () => {
+  for (const [rounds, size] of [[60, 1], [3, 3_000_000]] as const) {
+    const { box, edit, press, next } = await open_page();
+    const [a, b] = [box("a".repeat(size)), box("b".repeat(size))];
+    for (let round = 0; round < rounds; round++) for (const target of [a, b]) edit(target, `${target.form_.slice(0, size)}${round}`);
+    let taken = 0;
+    while (typeof press(next("undo")!.box) !== "string") taken++;
+    assert.ok(taken >= 2 && taken < rounds * 2, `${taken} steps`);
+    assert.deepEqual([press(a), press(b)], [IN_THE_WAY, IN_THE_WAY]);
+  }
+});
+
+// Typing after an undo is not counted for sure, so over far more rounds a box can still get a step of another one.
+test("random edits in three boxes: no key ever takes a step of another box, and no box is refused its own", async () => {
+  let state = 7;
+  const below = (count: number): number => (state = (state * 48271) % 2147483647) % count;
+  let steps = 0;
+  for (let round = 0; round < 1500; round++) {
+    const { box, edit, press, next } = await open_page();
+    const boxes = [box("x"), box("x"), box("x")];
+    for (let turn = 0; turn < 40; turn++) {
+      const target = boxes[below(3)]!;
+      if (below(5) < 2) {
+        // Few texts, so the markup of a box often looks restored.
+        const is_own = !below(2);
+        for (let count = 1 + below(3); count > 0; count--) target.form_.length > 1 ? edit(target, target.form_.slice(1), { type: "deleteContentForward", is_own }) : edit(target, `x${target.form_}`, { is_own });
+        continue;
+      }
+      const command = below(3) ? "undo" : "redo";
+      const own = next(command)?.box;
+      const answer = press(target, command);
+      const what = `round ${round}, turn ${turn}, ${command}`;
+      if (own === target) assert.equal(answer, target, what);
+      else assert.ok(typeof answer === "string" || answer === undefined, what);
+      steps += Number(answer === target);
+    }
+  }
+  assert.ok(steps > 5_000, `only ${steps} steps`);
+});

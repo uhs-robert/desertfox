@@ -503,3 +503,45 @@ test("an undo is broken off where it changes a bare box, fires no input event an
     win.getSelection = getSelection;
   }
 });
+
+test("a step on nodes that the page took out is passed, with the selection set again, and an undo that belongs to another box runs no command", async () => {
+  const { after_edit, before_edit } = await import("../../src/shared/vim_rich/edit_order.ts");
+  const document_ = win.document as unknown as { execCommand: (name: string) => boolean };
+  const { execCommand } = document_;
+  const { getSelection } = win;
+  const [here, there] = ["ab", "cd"].map((text) => {
+    const { host } = host_with(text);
+    Object.assign(host, { isConnected: true, innerHTML: text, closest: () => null, dispatchEvent: () => true });
+    return { host, box: create_rich_box(win, host) };
+  }) as [{ host: HTMLElement; box: ReturnType<typeof create_rich_box> }, { host: HTMLElement; box: ReturnType<typeof create_rich_box> }];
+  const edit = ({ box }: typeof here, node: { isConnected: boolean }) => (before_edit(box), after_edit(box, "deleteContentForward", node as unknown as Node));
+  const sent = { isConnected: true };
+  const caret = { node: "caret" };
+  let has_selection = true;
+  let steps: ("dead" | "live")[] = [];
+  let taken = 0;
+  win.getSelection = () => ({ ...getSelection.call(win)!, anchorNode: has_selection ? caret : null, anchorOffset: 1, get rangeCount() { return Number(has_selection); }, collapse: (node: unknown) => (has_selection = node === caret) }) as unknown as Selection;
+  document_.execCommand = () => {
+    if (!has_selection || !steps.length) return false;
+    taken++;
+    if (steps.pop() === "dead") return !(has_selection = false);
+    changes.push({ type: "childList", target: {} });
+    after_edit(here.box, "historyUndo", null);
+    return true;
+  };
+  try {
+    edit(here, { isConnected: true });
+    edit(there, sent);
+    steps = ["live", "dead", "dead"];
+    assert.equal(run_command(win, here.host, here.box, "undo"), false);
+    assert.deepEqual([here.box.refusal_, taken], ["Edits in another box are in the way", 0]);
+    sent.isConnected = false;
+    assert.equal(run_command(win, there.host, there.box, "undo"), false);
+    assert.deepEqual([there.box.refusal_, taken], ["", 0]);
+    assert.equal(run_command(win, here.host, here.box, "undo"), true);
+    assert.deepEqual([taken, has_selection, here.box.undo_broke_off_], [3, true, false]);
+  } finally {
+    Object.assign(document_, { execCommand });
+    win.getSelection = getSelection;
+  }
+});
