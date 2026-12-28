@@ -1059,7 +1059,8 @@ ACT_ACTIONS = ("archive", "trash", "move")
 COMPOSE_SET_TIMEOUT_S = 20
 COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
 COMPOSE_SET_FIELDS = ("verb", "revision", "body", "to", "cc", "subject", "format")
-# The add-on gives up saving a draft after 30 s and answers "timed out", which comes back inside this wait.
+# The add-on gives up saving a draft after 30 s and answers "timed out". After a save it takes up to 5 s more to find the
+# saved draft's id. Both come back inside this wait.
 DRAFT_TIMEOUT_S = 40
 # The add-on's confirm prompt gives up after 30 s, so its "timed out" comes back well inside this wait.
 ACT_TIMEOUT_S = 70
