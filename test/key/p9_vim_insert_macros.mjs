@@ -411,7 +411,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await vim_on("vi_gone2", TEXTAREA, "", `document.getElementById("f").addEventListener("input", (event) => { const next = document.createElement("textarea"); next.id = "f"; event.target.replaceWith(next); next.focus(); }, { once: true })`);
     await store_macro("m", [vim("i"), insert("a b c"), ESCAPE]);
     await press_keys("@", "m");
-    await wait_toast("Macro needs vim mode in a field");
+    await wait_toast("Macro needs Vim editing in a field");
     expect((await text_of()) === "", `the new field got ${await text_of()}`);
   });
 

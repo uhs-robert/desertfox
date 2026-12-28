@@ -729,7 +729,7 @@ A blob: page in its tab (Firefox 161, same key piece):
 
 The caret sheet and contenteditable boxes (Firefox 162.0.1, key pieces `p54_browser_module_page_code`, `p54_browser_module_page_kinds`, `p59_addon_panel`, `p59_addon_popup`, `p59_addon_tab_pages`):
 - A user sheet that the module's frame script loads with `windowUtils.loadSheetUsingURIString` sets the computed `caret-color` of a focused email or number input to `rgba(0, 0, 0, 0)`, and `removeSheetUsingURIString` brings the page's own color back. This holds in the PDF viewer's page number box, on a blob: page, on a blob: page whose maker's policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'none'` (the blob: document keeps that policy), for a field inside an open shadow root there, and in another add-on's tab page, a tab page with `default-src 'self'`, a sidebar panel and a toolbar popup.
-- Vim mode edits a contenteditable box on a blob: page and pdf.js's text annotation box (the Text tool): `x`, `.`, `u`, `<C-r>` and `cw` with typing. `u` leaves the annotation in place, so pdf.js's own undo does not act on the same key. An edited PDF asks before its tab closes.
+- Vim editing works on a contenteditable box on a blob: page and pdf.js's text annotation box (the Text tool): `x`, `.`, `u`, `<C-r>` and `cw` with typing. `u` leaves the annotation in place, so pdf.js's own undo does not act on the same key. An edited PDF asks before its tab closes.
 
 The AI chatbot's page (Firefox 162.0.1, key piece `p54_browser_module_chat_page`, a local page as the provider):
 - `executeScript` of the selected tab's wrapper, with the chatbot's browsing context in place of the tab's, runs a bundle in Firefox's own content script of that page, so `<A-n>`, `x` and `u` edit a text area there.

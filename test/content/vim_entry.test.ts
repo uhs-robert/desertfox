@@ -174,7 +174,7 @@ test("vim.enter in a field that cannot take the mode refuses with a message and 
   focus(new FakeInput("date"));
   const outcome = vim_enter.run({}, false) as { ok: boolean; message: string };
   assert.equal(outcome.ok, false);
-  assert.match(outcome.message, /Field has no vim mode/);
+  assert.match(outcome.message, /No Vim editing in this field/);
   assert.equal(page_mode.get_mode_(), "insert");
 });
 

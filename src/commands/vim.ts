@@ -12,8 +12,8 @@ const COUNT_PARAM = { name: "count", type: "int", default: 0, min: 0, descriptio
 const IN_VIM = { bridge: false, runs_in: "content", repeatable: false, modes: ["vim"], bundle: "vim" } as const;
 
 define("vim.enter", {
-  label: "Vim mode",
-  intent: "Stop typing in the text box and keep the cursor there. This is normal mode inside the box, as in vim. It works in a text area, in a text, search, url, tel, password, email or number box, and in a rich text editing area other than a Draft.js or Slate editor, and does nothing in any other field. Escape leaves the box. In the command line it starts the same mode on the line, and Escape there closes the line.",
+  label: "Start Vim editing",
+  intent: "Start Vim editing: stop typing and keep the cursor in the text box, in normal mode as in vim. It works in a text area, in a text, search, url, tel, password, email or number box, and in a rich text editing area other than a Draft.js or Slate editor, and does nothing in any other field. Escape leaves the box. In the command line it starts Vim editing on the line, and Escape there closes the line.",
   bridge: false,
   runs_in: "content",
   repeatable: false,
@@ -24,9 +24,9 @@ define("vim.enter", {
 define("vim.keys", {
   completion: "hidden",
   label: "Vim keys",
-  intent: "Run recorded keys of vim mode in the focused text box. A key that finds nothing to act on stops the macro.",
+  intent: "Run recorded Vim editing keys in the focused text box. A key that finds nothing to act on stops the macro.",
   params: [
-    { name: "mode", type: "enum", values: ["vim", "insert"], description: { vim: "Run them as keys of vim mode, not as typed text.", insert: "Type them in the insert mode of a vim mode session." } },
+    { name: "mode", type: "enum", values: ["vim", "insert"], description: { vim: "Run them as Vim keys, not as typed text.", insert: "Type them in insert mode, as part of Vim editing." } },
     { name: "keys", type: "string", main: true, blank: true, pattern: `^(?=[^]{1,${MAX_VIM_KEYS_CHARS}}$)[^ ]+(?: [^ ]+)*$`, pattern_message: `must be key names with one space between them, at most ${MAX_VIM_KEYS_CHARS} characters`, description: "Run these keys, with one space between them." },
   ],
   ...IN_VIM,

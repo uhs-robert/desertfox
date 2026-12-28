@@ -23,4 +23,4 @@ export const enter_vim_mode = (back?: 1, refused?: () => void): boolean => {
 };
 
 // A field that cannot take the mode says so: the chord is bound, so the page never sees it.
-export const vim_enter: ContentHandler = { run: () => (enter_vim_mode() ? undefined : { ok: false, message: "Field has no vim mode" }) };
+export const vim_enter: ContentHandler = { run: () => (enter_vim_mode() ? undefined : { ok: false, message: "No Vim editing in this field" }) };

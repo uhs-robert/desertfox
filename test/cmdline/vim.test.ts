@@ -10,10 +10,9 @@ import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
 import { compiled_default_keymap } from "../support/default_keymap_tree.ts";
 import { plain_box } from "../support/plain_box.ts";
 
-const NOT_HERE = "Vim mode does not work in this line yet";
-const NEEDS_MODULE = "Vim mode here needs a newer browser module";
-const NO_FIND = "Vim mode does not work in the search of a panel or the tab strip";
-const UNAVAILABLE = "vim mode unavailable";
+const NEEDS_MODULE = "Vim editing here needs a newer browser module";
+const NO_FIND = "Vim editing does not work in the search of a panel or the tab strip";
+const UNAVAILABLE = "Vim editing unavailable";
 const TAB_COMMAND = { id: "tab.switch", name: "tab", label: "Switch tab", intent: "Switch tab.", params: [{ name: "tab", type: "string", rest: true, main: true, values: { from: "tabs" } }] };
 const TAB_ROW = { id: 1, window_id: 10, index: 0, title: "Alpha", url: "https://a.example/", last_accessed: 1, active: false, pinned: false, audible: false, muted: false, discarded: false, hidden: false };
 
