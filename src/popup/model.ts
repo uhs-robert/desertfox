@@ -1,7 +1,7 @@
 // The rows of the toolbar popup. No DOM, so tests read the rows.
 
-import type { SiteState } from "../shared/site/site_state.ts";
-import { matches_pattern, resolve_site_columns, site_row_columns, type SiteRuleRow } from "../shared/match_pattern.ts";
+import { columns_at, type SiteState } from "../shared/site/site_state.ts";
+import type { SiteRuleRow } from "../shared/match_pattern.ts";
 import { PAGES } from "../shared/page/help_route.ts";
 import { BUILT_IN_THEME_NAMES } from "../shared/theme_names.ts";
 import { REPO } from "../shared/native_host.ts";
@@ -35,9 +35,7 @@ export function theme_options(current: string, extra_names: readonly string[]): 
 
 // Read from the address and not from `SiteState`, because a rule can reach a page that has no site to disable, such as a file.
 export function site_rule_sets_vim_on_escape(url: string | undefined, rules: readonly SiteRuleRow[]): boolean {
-  if (url === undefined) return false;
-  const matching = rules.filter((row) => matches_pattern(row.site, url)).map(site_row_columns);
-  return resolve_site_columns(matching).values.vim_on_escape !== undefined;
+  return url !== undefined && columns_at(rules, url).values.vim_on_escape !== undefined;
 }
 
 export type HostDot = { connected: boolean; label: string };
