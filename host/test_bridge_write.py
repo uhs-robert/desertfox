@@ -324,7 +324,7 @@ class DraftShowTest(WriteTestCase):
         broken += [{name: value for name, value in SHOWN.items() if name != missing} for missing in SHOWN]
         broken += [dict(SHOWN, **change) for change in (
             {"id": "1840"}, {"revision": "abc"}, {"from": None}, {"to": "dana@example.org"}, {"cc": [1]}, {"bcc": [None]},
-            {"attachments": [{"name": "a"}]}, {"attachments": [{"name": "a", "size": 1}, "b"]}, {"truncated": 0}, {"untrusted": False}, {"blocker": 1},
+            {"attachments": [{"name": "a"}]}, {"attachments": [{"name": "a", "size": -1}]}, {"attachments": [{"name": "a", "size": 1}, "b"]}, {"truncated": 0}, {"untrusted": False}, {"blocker": 1},
         )]
         refusal = {"ok": False, "message": "the extension sent a draft that is not valid"}
         for index, draft in enumerate(broken):
@@ -564,6 +564,17 @@ class SendLifecycleTest(unittest.TestCase):
         self.assertEqual(self.answer(), not_sent("the extension is not connected"))
         self.assertEqual(self.sink.frames()[1:], [])
         self.assert_slot_free()
+
+    def test_a_draft_show_waits_as_long_as_an_attachment(self):
+        self.module.REQUEST_TIMEOUT_S, self.module.ATTACHMENT_TIMEOUT_S = 0.05, 5
+        results = []
+        thread = threading.Thread(target=lambda: results.append(self.module.answer(dict(DRAFT_SHOW), self.state, self.link, self.limiter)), daemon=True)
+        thread.start()
+        asked = self.sink.wait_for(1)[0]
+        time.sleep(0.3)
+        self.link.answered({"verb": "reply", "request_id": asked["request_id"], "ok": True, "draft": SHOWN})
+        thread.join(liveness_s())
+        self.assertEqual(results, [{"ok": True, "draft": SHOWN}])
 
     def test_the_wait_outlasts_the_prompt_the_window_and_the_send(self):
         self.assertGreater(self.module.SEND_TIMEOUT_S, 30 + 10 + 60)

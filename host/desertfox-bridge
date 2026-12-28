@@ -967,7 +967,8 @@ TAB_VERBS = ("tabs", "activate", "clear_preface", "close", "capture")
 # whose answer passes 1 MiB fails as unanswered. Only `attachment`, which carries a whole file, may answer with more.
 # `linked_document` answers with the address of one linked document. The caller fetches it: this host makes no request.
 MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "attachment", "linked_document", "contacts", "compose")
-# Thunderbird may first fetch the message from the mail server, so this read waits longer than the others.
+# Thunderbird may first fetch the whole message from the mail server, so an attachment or a draft_show waits longer than
+# the other reads.
 ATTACHMENT_TIMEOUT_S = 40
 MAX_PART_CHARS = 64
 PART_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
@@ -1226,7 +1227,7 @@ def reviewed_draft(draft):
     if not all(isinstance(draft.get(name), list) and all(isinstance(item, str) for item in draft[name]) for name in DRAFT_ADDRESS_FIELDS):
         return None
     attachments = draft.get("attachments")
-    if not (isinstance(attachments, list) and all(isinstance(part, dict) and isinstance(part.get("name"), str) and is_int(part.get("size")) for part in attachments)):
+    if not (isinstance(attachments, list) and all(isinstance(part, dict) and isinstance(part.get("name"), str) and is_int(part.get("size")) and part["size"] >= 0 for part in attachments)):
         return None
     if not (isinstance(draft.get("truncated"), bool) and draft.get("untrusted") is True):
         return None
@@ -1311,7 +1312,7 @@ def answer_mail_write(verb, request, state, link, limiter, client_left):
     if verb == "compose_set":
         return compose_set_result(link.ask("compose_set", fields, COMPOSE_SET_TIMEOUT_S))
     if verb == "draft_show":
-        return draft_show_result(link.ask("draft_show", fields, REQUEST_TIMEOUT_S))
+        return draft_show_result(link.wait(link.start("draft_show", fields), ATTACHMENT_TIMEOUT_S, client_left))
     if verb == "send":
         return answer_send(fields, link, client_left)
     return answer_act(fields, link, client_left)

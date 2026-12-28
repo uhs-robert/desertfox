@@ -132,7 +132,7 @@ TIMEOUT_S = 15
 DRAFT_TIMEOUT_S = 45
 # The host waits COMPOSE_SET_TIMEOUT_S, 20 s, for the add-on to set the compose window.
 COMPOSE_SET_TIMEOUT_S = 25
-# The host waits ATTACHMENT_TIMEOUT_S, 40 s, for the add-on to read an attachment.
+# The host waits ATTACHMENT_TIMEOUT_S, 40 s, for the add-on to read an attachment or a draft to review.
 ATTACHMENT_TIMEOUT_S = 45
 # The host waits ACT_TIMEOUT_S, 70 s, for an act, which a person may have to answer.
 ACT_TIMEOUT_S = 75
@@ -1425,7 +1425,7 @@ def draft_text(draft):
 
 def mail_draft_show(words):
     message_id, as_json = taken_message_id(words, "draft-show")
-    reply = ask({"verb": "draft_show", "id": message_id})
+    reply = ask({"verb": "draft_show", "id": message_id}, ATTACHMENT_TIMEOUT_S)
     if reply.get("ok") is not True:
         message = reply.get("message")
         if message == NO_ANSWER:

@@ -1331,6 +1331,11 @@ class SendCliTest(MailCliCase):
     def test_the_waits_and_the_revision_pattern_match_the_host_and_help_names_the_verbs(self):
         cli, host = load_script("desertfox"), load_script("desertfox-bridge")
         self.assertEqual((host.SEND_TIMEOUT_S, cli.SEND_TIMEOUT_S), (110, 115))
+        # draft_show waits as an attachment does, on both sides.
+        with mock.patch.object(cli, "ask", return_value={"ok": False}) as asked, mock.patch.object(sys, "stderr", io.StringIO()):
+            cli.mail_draft_show(["1"])
+        asked.assert_called_once_with({"verb": "draft_show", "id": 1}, cli.ATTACHMENT_TIMEOUT_S)
+        self.assertGreater(cli.ATTACHMENT_TIMEOUT_S, host.ATTACHMENT_TIMEOUT_S)
         self.assertEqual(cli.DRAFT_REVISION_PATTERN.pattern, host.DRAFT_REVISION_PATTERN.pattern)
         done = self.mail("send", "--help")
         for text in ("draft-show", "mail send <id> --revision R", "bridge_allow_send"):
