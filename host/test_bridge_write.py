@@ -1,5 +1,5 @@
-"""Tests of the bridge host's mail writes, `draft` and `act`: the field checks, the Firefox refusal, the reply cut, the
-one pending act and its long wait, against a real Thunderbird host and, where a clock must be short, in process."""
+"""Tests of the bridge host's mail writes, `draft`, `compose_set`, `act`, `draft_show` and `send`: the field checks, the
+Firefox refusal, the reply cuts, the one pending send and act and their long waits, against a real Thunderbird host and, where a clock must be short, in process."""
 import io
 import json
 import os
@@ -16,6 +16,22 @@ from test_bridge import FIREFOX_ARGV, THUNDERBIRD_ARGV, BridgeTestCase, Client, 
 DRAFT = {"verb": "draft", "to": ["ann@example.org"], "subject": "Lunch", "body": "Hi,\nlunch at noon?"}
 ACT = {"verb": "act", "action": "archive", "ids": [4, 5]}
 RATE_LIMITED = {"ok": False, "message": "rate limit: too many requests, slow down"}
+REVISION = "0123456789abcdef" * 2
+DRAFT_SHOW = {"verb": "draft_show", "id": 1840}
+SEND = {"verb": "send", "id": 1840, "revision": REVISION}
+SHOWN = {
+    "id": 1840, "revision": REVISION, "from": "Me <me@example.org>", "to": ["dana@example.org"], "cc": [], "bcc": ["audit@example.org"],
+    "reply_to": [], "subject": "Meeting", "attachments": [{"name": "agenda.pdf", "size": 49152}], "body": "See you.",
+    "truncated": False, "untrusted": True,
+}
+
+
+def not_sent(message):
+    return {"ok": False, "outcome": "not_sent", "message": message}
+
+
+def unknown(message):
+    return {"ok": False, "outcome": "unknown", "message": message}
 
 
 class WriteTestCase(BridgeTestCase):
@@ -42,7 +58,7 @@ class WriteTestCase(BridgeTestCase):
 
 
 class DraftTest(WriteTestCase):
-    def test_a_draft_goes_to_the_add_on_with_only_its_fields_and_the_reply_carries_no_draft_id(self):
+    def test_a_draft_goes_to_the_add_on_with_only_its_fields_and_the_reply_keeps_no_other_field(self):
         host = self.start_bird()
         request = dict(DRAFT, cc=["bob@example.org"], to=["Ann <ann@example.org>", "cy@example.org"], extra="x", account="a2")
         request["from"] = "me@example.org"
@@ -50,6 +66,15 @@ class DraftTest(WriteTestCase):
         fields = {name: request[name] for name in ("to", "cc", "from", "subject", "body")}
         self.assertEqual(sent, dict(fields, verb="draft", request_id=sent["request_id"]))
         self.assertEqual(result, {"ok": True, "message": "saved"})
+
+    def test_the_saved_draft_id_and_revision_pass_together_and_only_in_their_shape(self):
+        host = self.start_bird()
+        _, result = self.answer(host, DRAFT, {"ok": True, "id": 1840, "revision": REVISION, "message_id": "leak"})
+        self.assertEqual(result, {"ok": True, "id": 1840, "revision": REVISION})
+        for reply in ({"id": 1840}, {"revision": REVISION}, {"id": True, "revision": REVISION}, {"id": "1840", "revision": REVISION}, {"id": 1840, "revision": "A" * 32}):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.answer(host, DRAFT, dict(reply, ok=True))[1], {"ok": True})
+        self.assertEqual(self.answer(host, DRAFT, {"ok": False, "id": 1, "revision": REVISION, "message": "no"})[1], {"ok": False, "message": "no"})
 
     def test_a_markdown_format_is_forwarded_and_without_it_the_frame_has_no_format(self):
         host = self.start_bird()
@@ -285,6 +310,105 @@ class ActTest(WriteTestCase):
         self.assert_nothing_sent(host)
 
 
+class DraftShowTest(WriteTestCase):
+    def test_the_frame_holds_the_id_and_the_reply_keeps_only_the_contract_fields(self):
+        host = self.start_bird()
+        draft = dict(SHOWN, blocker="it is encrypted", message_id="<leak@x>", attachments=[dict(SHOWN["attachments"][0], path="/leak")])
+        sent, result = self.answer(host, DRAFT_SHOW, {"ok": True, "draft": draft, "raw": "leak", "message": "leak"})
+        self.assertEqual(sent, dict(DRAFT_SHOW, request_id=sent["request_id"]))
+        self.assertEqual(result, {"ok": True, "draft": dict(SHOWN, blocker="it is encrypted")})
+
+    def test_a_draft_with_a_missing_or_mistyped_field_is_refused_whole(self):
+        host = self.start_bird()
+        broken = [None, "draft"]
+        broken += [{name: value for name, value in SHOWN.items() if name != missing} for missing in SHOWN]
+        broken += [dict(SHOWN, **change) for change in (
+            {"id": "1840"}, {"revision": "abc"}, {"from": None}, {"to": "dana@example.org"}, {"cc": [1]}, {"bcc": [None]},
+            {"attachments": [{"name": "a"}]}, {"attachments": [{"name": "a", "size": 1}, "b"]}, {"truncated": 0}, {"untrusted": False}, {"blocker": 1},
+        )]
+        refusal = {"ok": False, "message": "the extension sent a draft that is not valid"}
+        for index, draft in enumerate(broken):
+            with self.subTest(draft=draft):
+                # A pause keeps the run under the rate limit.
+                if index % 8 == 7:
+                    time.sleep(1.1)
+                self.assertEqual(self.answer(host, DRAFT_SHOW, {"ok": True, "draft": draft})[1], refusal)
+
+    def test_a_refusal_keeps_its_message_and_no_draft(self):
+        host = self.start_bird()
+        _, result = self.answer(host, DRAFT_SHOW, {"ok": False, "message": "sending is off", "draft": SHOWN})
+        self.assertEqual(result, {"ok": False, "message": "sending is off"})
+
+    def test_a_request_of_the_wrong_shape_is_refused_and_never_reaches_the_add_on(self):
+        host = self.start_bird()
+        for request in ({"verb": "draft_show"}, dict(DRAFT_SHOW, id="1840"), dict(DRAFT_SHOW, id=True), dict(DRAFT_SHOW, id=1.5), dict(DRAFT_SHOW, extra=1)):
+            with self.subTest(request=request):
+                self.assertIs(self.ask_bird(request)["ok"], False)
+        self.assert_nothing_sent(host)
+
+
+class SendTest(WriteTestCase):
+    def test_the_frame_holds_the_id_and_revision_and_each_outcome_passes_with_only_its_fields(self):
+        host = self.start_bird()
+        for reply, expected in (
+            ({"ok": True, "outcome": "sent", "message": "leak", "message_id": "leak"}, {"ok": True, "outcome": "sent"}),
+            ({"ok": True, "outcome": "sent_no_copy"}, {"ok": True, "outcome": "sent_no_copy"}),
+            ({"ok": False, "outcome": "not_sent", "message": "denied", "extra": "leak"}, not_sent("denied")),
+            ({"ok": False, "outcome": "unknown", "message": "asking for a password"}, unknown("asking for a password")),
+        ):
+            with self.subTest(reply=reply):
+                sent, result = self.answer(host, SEND, reply)
+                self.assertEqual(sent, dict(SEND, request_id=sent["request_id"]))
+                self.assertEqual(result, expected)
+
+    def test_a_reply_that_is_not_clearly_sent_or_not_sent_is_unknown(self):
+        host = self.start_bird()
+        invalid = "the extension sent a reply that is not valid"
+        for reply in ({"ok": True}, {"ok": False}, {"ok": True, "outcome": "not_sent"}, {"ok": False, "outcome": "sent"},
+                      {"ok": "yes", "outcome": "sent"}, {"ok": 0, "outcome": "not_sent"}, {"ok": True, "outcome": ["sent"]}):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.answer(host, SEND, reply)[1], unknown(invalid))
+        self.assertEqual(self.answer(host, SEND, {"ok": False, "message": "boom"})[1], unknown("boom"))
+
+    def test_a_request_of_the_wrong_shape_is_not_sent_and_never_reaches_the_add_on(self):
+        host = self.start_bird()
+        for request in ({"verb": "send", "id": 1}, {"verb": "send", "revision": REVISION}, dict(SEND, id="1"), dict(SEND, id=True),
+                        dict(SEND, revision="A" * 32), dict(SEND, revision=REVISION + "0"), dict(SEND, revision=None), dict(SEND, to=["a@b"])):
+            with self.subTest(request=request):
+                reply = self.ask_bird(request)
+                self.assertEqual((reply["ok"], reply["outcome"]), (False, "not_sent"))
+        self.assert_nothing_sent(host)
+
+    def test_a_second_send_is_busy_while_one_waits_and_an_act_does_not_hold_its_slot(self):
+        host = self.start_bird()
+        act = Client(self.bird_socket, ACT)
+        asked_act = host.read_request(what="the act")
+        first = Client(self.bird_socket, SEND)
+        asked = host.read_request(what="the first send")
+        self.assertEqual(self.ask_bird(dict(SEND, id=2)), not_sent("busy"))
+        self.assert_nothing_sent(host)
+        host.send({"verb": "reply", "request_id": asked["request_id"], "ok": True, "outcome": "sent"})
+        self.assertEqual(first.result(), {"ok": True, "outcome": "sent"})
+        self.assertEqual(self.answer(host, SEND, {"ok": True, "outcome": "sent"})[1], {"ok": True, "outcome": "sent"})
+        host.send({"verb": "reply", "request_id": asked_act["request_id"], "ok": True, "count": 2})
+        self.assertEqual(act.result(), {"ok": True, "count": 2})
+
+    def test_the_firefox_socket_refuses_both_verbs(self):
+        host = self.start(argv=FIREFOX_ARGV)
+        self.assertEqual(self.ask(DRAFT_SHOW), {"ok": False, "message": "mail writes need --app thunderbird"})
+        self.assertEqual(self.ask(SEND), not_sent("mail writes need --app thunderbird"))
+        self.assert_nothing_sent(host)
+
+    def test_both_share_the_host_rate_limit(self):
+        host = self.start_bird()
+        for _ in range(5):
+            self.answer(host, DRAFT_SHOW, {"ok": True, "draft": SHOWN})
+            self.answer(host, SEND, {"ok": True, "outcome": "sent"})
+        self.assertEqual(self.ask_bird(DRAFT_SHOW), RATE_LIMITED)
+        self.assertEqual(self.ask_bird(SEND), not_sent(RATE_LIMITED["message"]))
+        self.assert_nothing_sent(host)
+
+
 class FrameSink(io.RawIOBase):
     """The link's stdout in process: keeps each frame the host sends to the extension."""
 
@@ -391,6 +515,58 @@ class ActLifecycleTest(unittest.TestCase):
         thread.join(liveness_s())
         self.assertEqual(results, [{"ok": True, "count": 2}])
         self.link.close()
+
+
+class SendLifecycleTest(unittest.TestCase):
+    """The send slot and its wait, with short clocks, in process."""
+
+    def setUp(self):
+        self.module = load_host("desertfox-bridge")
+        self.sink = FrameSink()
+        self.link = self.module.ExtensionLink(self.sink, serves_tabs=False)
+        self.link.say_ready()
+        self.state = self.module.BridgeState("/nonexistent/state.json", os.getpid(), "1", "thunderbird")
+        self.limiter = self.module.RateLimiter(100, 1.0)
+
+    def answer(self, client_left=None):
+        return self.module.answer(dict(SEND), self.state, self.link, self.limiter, client_left)
+
+    def send_in_thread(self):
+        results = []
+        thread = threading.Thread(target=lambda: results.append(self.answer()), daemon=True)
+        thread.start()
+        self.sink.wait_for(1)
+        return thread, results
+
+    def assert_slot_free(self):
+        self.assertFalse(self.link.send_slot.locked())
+        self.assertEqual(self.link.pending, {})
+
+    def test_a_timeout_is_unknown_and_frees_the_slot(self):
+        self.module.SEND_TIMEOUT_S = 0.3
+        self.assertEqual(self.answer(), unknown("the extension did not answer in time"))
+        self.assert_slot_free()
+
+    def test_a_port_that_closes_after_the_request_left_is_unknown(self):
+        thread, results = self.send_in_thread()
+        self.link.close()
+        thread.join(liveness_s())
+        self.assertEqual(results, [unknown("the extension disconnected")])
+        self.assert_slot_free()
+
+    def test_a_client_that_left_ends_the_wait(self):
+        self.module.PEER_CHECK_S = 0.05
+        self.assertEqual(self.answer(lambda: True), unknown("the client left"))
+        self.assert_slot_free()
+
+    def test_a_request_that_never_went_out_is_not_sent(self):
+        self.link.close()
+        self.assertEqual(self.answer(), not_sent("the extension is not connected"))
+        self.assertEqual(self.sink.frames()[1:], [])
+        self.assert_slot_free()
+
+    def test_the_wait_outlasts_the_prompt_the_window_and_the_send(self):
+        self.assertGreater(self.module.SEND_TIMEOUT_S, 30 + 10 + 60)
 
 
 class ActConnectionTest(unittest.TestCase):
