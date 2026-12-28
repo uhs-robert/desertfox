@@ -29,7 +29,7 @@ By default a window runs the worktree's own `host/desertfox-host` against a scra
 - `process_guard.ts`: a recorded pid counts only while its start ticks (field 22 of `/proc/<pid>/stat`) still match, so a recycled pid is never signalled.
 - `close.ts`: stops the processes, then deletes the profile, private HOME and scratch config only when the state names the exact folders its own worktree maps to under the owner-test cache root.
 - `host_env.ts`: the private HOME manifest (same name, description and extension id as `host/install.sh`), the scratch config copy (links are followed, so a host write never reaches a linked real file), the env the window gets, and the status report of the host in use.
-- `profile.ts`: the profile `user.js`, seeded from `test/key/user.js` with the new tab, start page and notification lines dropped.
+- `profile.ts`: the profile `user.js`, seeded from `test/key/user.js` with the new tab, start page, notification and password lines dropped.
 - `hints.ts`: checks each `:set` hint against the settings table, so a typo fails at open time.
 - `web_ext.ts`: the web-ext arguments and the manifest stamp. `--verbose` makes the web-ext log say why Firefox closed.
 - `probe.ts`: judges the debugger's answer. The system policy pins a signed beta under the same add-on id, so only a temporary install with this build's stamp counts.
