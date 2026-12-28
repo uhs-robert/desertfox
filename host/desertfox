@@ -202,7 +202,11 @@ class BridgeDown(Exception):
     pass
 
 
-class NoListener(BridgeDown):
+class NotConnected(BridgeDown):
+    """No connection was made, so nothing of the request left."""
+
+
+class NoListener(NotConnected):
     """Nothing listens at the socket: the host is not running, or is about to start."""
 
 
@@ -249,20 +253,25 @@ def request_line(request):
 
 
 def connected(request, timeout_s):
-    """A new connection that has sent the request. Raises BridgeDown when nothing listens."""
+    """A new connection that has sent the request. Raises NotConnected when there is no connection, and a plain
+    BridgeDown when part of the request may have left."""
     path = socket_path()
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         connection.settimeout(timeout_s)
         connection.connect(path)
-        connection.sendall(request_line(request))
-        return connection
     except (FileNotFoundError, ConnectionRefusedError):
         connection.close()
         raise NoListener("the bridge is not running (no listener at %s). Turn on the bridge setting in %s." % (path, "DesertBird" if app == "thunderbird" else "DesertFox"))
     except OSError as error:
         connection.close()
+        raise NotConnected("cannot talk to the bridge: %s" % error)
+    try:
+        connection.sendall(request_line(request))
+    except OSError as error:
+        connection.close()
         raise BridgeDown("cannot talk to the bridge: %s" % error)
+    return connection
 
 
 def read_line(connection, data):
@@ -1461,9 +1470,11 @@ def mail_send(words):
         raise Usage("--revision is the 32 lowercase hex digits that mail draft-show printed")
     request = {"verb": "send", "id": whole_number(words[0], "the message id"), "revision": revision}
     try:
-        reply = sent_once(request, SEND_TIMEOUT_S)
+        reply = sent_once(request, SEND_TIMEOUT_S, unsent=NotConnected)
     except SentUnknown as error:
         return sent_unknown("%s; %s" % (error, UPDATE_HINT))
+    except KeyboardInterrupt:
+        return sent_unknown("interrupted while waiting for the answer")
     ok, outcome, message = reply.get("ok"), reply.get("outcome"), reply.get("message")
     message = one_line(message) if isinstance(message, str) else ""
     if ok is True and outcome == "sent":
@@ -1520,13 +1531,14 @@ def compose_set_reply_problem(reply):
     return None
 
 
-def sent_once(request, timeout_s):
+def sent_once(request, timeout_s, unsent=NoListener):
     """The decoded reply to a request that changes something for good. Any failure after the request left raises
-    SentUnknown, because the change may have happened, and the caller must not say that nothing did. Never retried."""
+    SentUnknown, because the change may have happened, and the caller must not say that nothing did. A failure of the
+    `unsent` kind is raised as it is. Never retried."""
     socket_path()
     try:
         connection = connected(request, timeout_s)
-    except NoListener:
+    except unsent:
         raise
     except BridgeDown as error:
         raise SentUnknown(str(error))
