@@ -159,9 +159,10 @@ export async function run_cases(context) {
   const TOASTS = `[...win.document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")).filter(Boolean)`;
   // Call before the stop key, or the wait below passes on an earlier recording's toast.
   const clear_toasts = () => in_selected_page(`(win) => { for (const toast of ${TOASTS}) toast.textContent = ""; return true; }`);
-  // The toast comes after the register is written. One that finds its tab closed becomes a notification window, which takes the next case's keys.
+  // The toast comes after the register is written. One that finds its tab closed becomes a notification window, which takes the next case's keys. With the toast wait alone one still opened, hence the 200 ms.
+  // Call right after the keys that stop: the toast leaves the page after a few seconds, which other waits can use up.
   const wait_recorded_toast = async () => {
-    await poll_until("the toast of the recording", () => in_selected_page(`(win) => ${TOASTS}.some((toast) => toast.textContent.includes("Recorded"))`));
+    await poll_until("the toast of the recording", () => in_selected_page(`(win) => ${TOASTS}.some((toast) => toast.textContent.includes("Recorded"))`), { timeout_ms: 10000 });
     await sleep(200);
   };
 
@@ -188,9 +189,9 @@ export async function run_cases(context) {
     await sleep(200);
     await clear_toasts();
     await press_keys("q");
+    await wait_recorded_toast();
     await poll_until("q to end the recording", async () => (await recorded()) === null);
     await poll_until("the macro in register a", async () => Array.isArray(await macro_a()));
-    await wait_recorded_toast();
     return macro_a();
   };
 
@@ -248,11 +249,11 @@ export async function run_cases(context) {
       await in_background(`browser.storage.local.remove("desertfox_register_a")`);
       await clear_toasts();
       await press_keys("qa0xq");
+      await wait_recorded_toast();
       await poll_until("the macro in register a", async () => Array.isArray(await macro_a()));
       expect(JSON.stringify((await macro_a()).map(({ id, args }) => ({ id, args }))) === JSON.stringify([vim("0 x")]), `the macro holds ${JSON.stringify(await macro_a())}`);
       expect((await recorded()) === null, "the recording is still on");
       await wait_text("bcdefgh", "qa0xq");
-      await wait_recorded_toast();
     }
     await close_selected_tab();
   });
