@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -1301,6 +1302,41 @@ class SendCliTest(MailCliCase):
         self.assertEqual(code, 4)
         self.assertTrue(err.getvalue().startswith(MAY_HAVE_BEEN_SENT))
         self.assertIn("is DesertBird up to date?", err.getvalue())
+
+    def send_in_process(self, cli):
+        """(exit code, stderr) of one send run in this process, so a socket call can be made to fail."""
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(sys, "stderr", err):
+            try:
+                code = cli.main(["--app", "thunderbird", "mail", "send", "1", "--revision", self.REVISION])
+            except KeyboardInterrupt:
+                self.fail("the interrupt left the command")
+        return code, err.getvalue()
+
+    def test_ctrl_c_while_waiting_for_the_answer_exits_four_after_one_request(self):
+        cli = load_script("desertfox")
+        bridge = self.serve(None)
+        with mock.patch.object(cli, "read_line", side_effect=KeyboardInterrupt):
+            code, stderr = self.send_in_process(cli)
+        self.assertEqual(code, 4)
+        self.assertTrue(stderr.startswith(MAY_HAVE_BEEN_SENT), stderr)
+        deadline = time.monotonic() + 5
+        while not bridge.requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(bridge.requests), 1)
+
+    def test_a_connect_that_fails_is_a_bridge_failure_and_a_failed_write_is_unknown(self):
+        cli = load_script("desertfox")
+        self.serve()
+        with mock.patch.object(socket.socket, "connect", side_effect=PermissionError("denied")):
+            code, stderr = self.send_in_process(cli)
+        self.assertEqual(code, 3)
+        self.assertIn("cannot talk to the bridge", stderr)
+        self.assertNotIn("may have been sent", stderr)
+        with mock.patch.object(socket.socket, "sendall", side_effect=BrokenPipeError("gone")):
+            code, stderr = self.send_in_process(cli)
+        self.assertEqual(code, 4)
+        self.assertTrue(stderr.startswith(MAY_HAVE_BEEN_SENT), stderr)
 
     def test_a_host_too_old_to_send_is_not_sent(self):
         self.serve({"ok": False, "message": "unknown verb"})
