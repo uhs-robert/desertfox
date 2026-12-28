@@ -7,7 +7,7 @@ import { HELP_PAGE_FILE, plan_help_tab } from "../shared/page/help_route.ts";
 import { follow_theme } from "../shared/theme/apply.ts";
 import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
 import { DISABLED_STORAGE_KEY, HOST_CONNECTED_STORAGE_KEY, read_warnings } from "../shared/config/storage_keys.ts";
-import { build_rows, create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, theme_options, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SUPPORT_URL, SITE_RULES_HASH, WARNINGS_HASH, site_keys_hash } from "./model.ts";
+import { build_rows, create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, site_rule_sets_vim_on_escape, theme_options, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SUPPORT_URL, SITE_RULES_HASH, WARNINGS_HASH, site_keys_hash } from "./model.ts";
 import type { HostDot, PopupRow } from "./model.ts";
 
 declare const browser: MessagingBrowser;
@@ -74,7 +74,7 @@ async function act(row: PopupRow): Promise<void> {
 }
 
 // The settings page's own request, so the one validator checks the value and `desktop` passes like any theme. Layer `file` writes settings.toml, so the pick lasts and the file stays the one source.
-async function pick_setting(name: "ui_style" | "theme", value: string): Promise<void> {
+async function write_setting(name: "ui_style" | "theme" | "vim_on_escape", value: string | boolean): Promise<void> {
   show_notice(await browser.runtime.sendMessage({ type: "change_setting", name, action: "set", layer: "file", value } satisfies ChangeSetting));
   await draw();
 }
@@ -157,22 +157,46 @@ function header_element(version: string, disabled: boolean, dot: HostDot): HTMLE
   return header;
 }
 
-function power_element(row: PopupRow): HTMLElement {
-  const group = element("fieldset", "desertfox-popup-segments");
-  group.append(element("legend", "desertfox-popup-legend", "DesertFox"));
-  for (const [name, is_on] of [["On", true], ["Off", false]] as const) {
+// The On and Off segments of a switch row. The chosen one is the current state, so only the other one fires a change.
+function segment_elements(row: PopupRow, changed: (on: boolean) => void): HTMLElement[] {
+  return ([["On", true], ["Off", false]] as const).map(([name, is_on]) => {
     const label = element("label", "desertfox-popup-segment");
     const radio = document.createElement("input");
     radio.type = "radio";
-    radio.name = "power";
-    radio.dataset.focusKey = "power";
+    radio.name = row.id;
+    radio.dataset.focusKey = row.id;
     radio.checked = row.on === is_on;
-    // The chosen segment is the current state, so only the other one fires a change.
-    radio.addEventListener("change", () => void act(row));
+    radio.addEventListener("change", () => void changed(is_on));
     label.append(radio, element("span", "desertfox-popup-segment-text", name));
-    group.append(label);
-  }
+    return label;
+  });
+}
+
+function power_element(row: PopupRow): HTMLElement {
+  const group = element("fieldset", "desertfox-popup-segments");
+  group.append(element("legend", "desertfox-popup-legend", "DesertFox"), ...segment_elements(row, () => void act(row)));
   return group;
+}
+
+// The label shows beside the segments, where a fieldset's legend cannot be laid out, so the group is a labelled div.
+function setting_switch_element(row: PopupRow): HTMLElement {
+  const container = element("div", "desertfox-popup-switch");
+  const text = element("span", "desertfox-popup-text");
+  const name = element("span", "desertfox-popup-switch-name", row.label);
+  name.id = `desertfox-popup-${row.id}-name`;
+  text.append(name);
+  const group = element("div", "desertfox-popup-segments");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-labelledby", name.id);
+  if (row.detail !== undefined) {
+    const detail = element("span", "desertfox-popup-detail", row.detail);
+    detail.id = `desertfox-popup-${row.id}-detail`;
+    group.setAttribute("aria-describedby", detail.id);
+    text.append(detail);
+  }
+  group.append(...segment_elements(row, (on) => void write_setting("vim_on_escape", on)));
+  container.append(text, group);
+  return container;
 }
 
 // The popup itself stays Reticle whatever the style pick, so the style row changes the other surfaces only.
@@ -189,7 +213,7 @@ function picker_element(setting: "ui_style" | "theme", text: string, names: read
     option.selected = name === current;
     select.append(option);
   }
-  select.addEventListener("change", () => void pick_setting(setting, select.value));
+  select.addEventListener("change", () => void write_setting(setting, select.value));
   label.append(element("span", "desertfox-popup-pick-text", text), select);
   return label;
 }
@@ -227,20 +251,23 @@ async function draw(): Promise<void> {
     has_native_host: host,
     theme: settings.theme,
     extra_theme_names: Object.keys(loaded.config.local_themes ?? {}),
+    vim_on_escape: settings.vim_on_escape,
+    site_rule_sets_vim_on_escape: site_rule_sets_vim_on_escape(tab?.url, settings.site_rules),
   };
   const rows = build_rows(inputs);
   const by_id = (id: PopupRow["id"]) => rows.find((row) => row.id === id)!;
   const elements = [header_element(inputs.version, inputs.disabled, host_dot(inputs.has_native_host, host_flag.get())), power_element(by_id("power")), card_element(rows, inputs)];
   if (rows.some((row) => row.id === "warnings")) elements.push(row_button(by_id("warnings"), "desertfox-popup-link"));
+  elements.push(setting_switch_element(by_id("vim_on_escape")));
   const pair = element("div", "desertfox-popup-pair");
   pair.append(icon_button(by_id("settings"), "settings", "desertfox-popup-half"), icon_button(by_id("home"), "home", "desertfox-popup-half"), icon_button(by_id("keys"), "keys", "desertfox-popup-half"));
   const pages = element("div", "desertfox-popup-pages");
   pages.append(icon_button(by_id("reload_config"), "reload", "desertfox-popup-action"), pair);
   elements.push(picker_element("ui_style", "Style", UI_STYLE_NAMES, settings.ui_style), picker_element("theme", "Theme", theme_options(inputs.theme, inputs.extra_theme_names), inputs.theme), notice_line, pages, icon_button(by_id("support"), "support", "desertfox-popup-support"));
-  // A redraw replaces every control, so the one that had focus gets it back by its key. The power radios share a key, and the checked one takes it.
+  // A redraw replaces every control, so the one that had focus gets it back by its key. The two radios of a switch share a key, and the checked one takes it.
   const focus_key = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
   root.replaceChildren(...elements);
-  if (focus_key !== undefined) root.querySelector<HTMLElement>(focus_key === "power" ? "input[data-focus-key=power]:checked" : `[data-focus-key="${focus_key}"]`)?.focus();
+  if (focus_key !== undefined) (root.querySelector<HTMLElement>(`input[data-focus-key="${focus_key}"]:checked`) ?? root.querySelector<HTMLElement>(`[data-focus-key="${focus_key}"]`))?.focus();
 }
 
 // The bridge flips the flag while the popup is open. The listener keeps the latest value and repaints the dot in place. A draw reads that value when it paints, so a change during a draw is never lost.

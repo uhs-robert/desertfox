@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, theme_options, NOTICE_MS, SUPPORT_URL, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SITE_RULES_HASH, WARNINGS_HASH, build_rows, site_keys_hash } from "../../src/popup/model.ts";
+import { create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, theme_options, NOTICE_MS, SUPPORT_URL, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SITE_RULES_HASH, WARNINGS_HASH, build_rows, site_keys_hash, site_rule_sets_vim_on_escape } from "../../src/popup/model.ts";
 import type { PopupInputs } from "../../src/popup/model.ts";
 import { parse_route } from "../../src/shared/page/help_route.ts";
 
-const base: PopupInputs = { disabled: false, site: { kind: "enabled", pattern: "*://*.a.test/*" }, warning_count: 2, version: "1.2.3", has_native_host: true, extra_theme_names: [], theme: "oasis_moonlight" };
+const base: PopupInputs = { disabled: false, site: { kind: "enabled", pattern: "*://*.a.test/*" }, warning_count: 2, version: "1.2.3", has_native_host: true, extra_theme_names: [], theme: "oasis_moonlight", vim_on_escape: false, site_rule_sets_vim_on_escape: false };
 const ids = (inputs: PopupInputs) => build_rows(inputs).map((row) => row.id);
 const row = (inputs: PopupInputs, id: string) => build_rows(inputs).find((candidate) => candidate.id === id)!;
 
 test("the first row is the switch and the rows follow the layout: switch, site card, links", () => {
-  assert.deepEqual(ids(base), ["power", "site", "keys_for_site", "warnings", "reload_config", "settings", "home", "keys", "support"]);
+  assert.deepEqual(ids(base), ["power", "site", "keys_for_site", "warnings", "vim_on_escape", "reload_config", "settings", "home", "keys", "support"]);
   assert.ok(!ids({ ...base, warning_count: 0 }).includes("warnings"), "no Warnings row without warnings");
   assert.equal(ids({ ...base, warning_count: 0 }).at(-1), "support");
   assert.deepEqual(row(base, "power"), { id: "power", kind: "switch", label: "DesertFox is on", enabled: true, on: true });
@@ -191,4 +191,24 @@ test("the keys-for-site link lands on the site rules section with the pattern as
   }
   assert.deepEqual(parse_route(`${SITE_RULES_HASH}?site=`), { page: "settings", section: "site-rules" });
   assert.deepEqual(parse_route(`${SITE_RULES_HASH}?site=%E0%A4%A`), { page: "settings", section: "site-rules" });
+});
+
+test("the Vim editing row shows the global value and says when a site rule decides it", () => {
+  const off = { id: "vim_on_escape", kind: "switch", label: "Escape starts Vim editing", enabled: true, on: false } as const;
+  assert.deepEqual(row(base, "vim_on_escape"), off);
+  assert.deepEqual(row({ ...base, vim_on_escape: true }, "vim_on_escape"), { ...off, on: true });
+  // The switch still shows and writes the global value under a rule.
+  assert.deepEqual(row({ ...base, site_rule_sets_vim_on_escape: true }, "vim_on_escape"), { ...off, detail: "A site rule decides it here" });
+  // A page with no site and a turned off DesertFox leave it live, as the style and theme rows are.
+  assert.deepEqual(row({ ...base, site: { kind: "unavailable" } }, "vim_on_escape"), off);
+  assert.deepEqual(row({ ...base, disabled: true }, "vim_on_escape"), off);
+});
+
+test("a site rule decides Vim editing where a matching row sets it, to either value", () => {
+  const rules = [{ site: "*://*.a.test/*", vim_on_escape: false }, { site: "*://*.b.test/*", off: true }, { site: "file:///*", vim_on_escape: true }];
+  assert.equal(site_rule_sets_vim_on_escape("https://www.a.test/x", rules), true);
+  assert.equal(site_rule_sets_vim_on_escape("https://b.test/", rules), false, "a row that sets other columns leaves the global value");
+  assert.equal(site_rule_sets_vim_on_escape("file:///tmp/x.html", rules), true, "a file has no site to disable and a rule still reaches it");
+  assert.equal(site_rule_sets_vim_on_escape("about:addons", rules), false);
+  assert.equal(site_rule_sets_vim_on_escape(undefined, rules), false);
 });

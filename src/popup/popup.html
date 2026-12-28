@@ -31,6 +31,9 @@
   .desertfox-popup-segment input:checked { cursor: default; }
   .desertfox-popup-segment input:not(:checked):hover + .desertfox-popup-segment-text { color: var(--desertfox-fg-core); }
   .desertfox-popup-segment input:focus-visible + .desertfox-popup-segment-text { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
+  .desertfox-popup-switch { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: 0 .2em; }
+  .desertfox-popup-switch .desertfox-popup-segments { flex: none; }
+  .desertfox-popup-switch .desertfox-popup-segment-text { padding: .25em .55em; font-size: .85em; }
   /* The card's frame and corner brackets come from the box rules in the Reticle sheet. */
   .desertfox-popup-card { display: flex; flex-direction: column; gap: .25em; padding: .6em .7em; }
   .desertfox-popup-host { font-weight: bold; overflow-wrap: anywhere; }

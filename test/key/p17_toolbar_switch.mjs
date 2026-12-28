@@ -1,6 +1,6 @@
 // The toolbar on/off switch: the Ctrl+Alt+D shortcut, the popup's messages, and what turning off does to open modes and to a restarted background.
 // Every case ends with DesertFox on again, because later pieces on the same Firefox need its keys.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -167,7 +167,7 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
       // The popup reads the active tab, which here is the popup itself, so the test hands it the rule page's address.
       await popup_eval(`(popup_browser.tabs.query = async () => [{ id: 1, url: ${JSON.stringify(page_url)} }], true)`);
       const checked = () => popup_eval(`document.querySelector("input[name=power]:checked").parentElement.textContent`);
-      const group_names = () => popup_eval(`[...document.querySelectorAll("input[type=radio]")].map((input) => input.name).join()`);
+      const group_names = () => popup_eval(`[...document.querySelectorAll(".desertfox-popup > fieldset input[type=radio]")].map((input) => input.name).join()`);
       const names = await group_names(); expect(names === "power,power", `the On and Off radios share one name, got ${JSON.stringify(names)}`);
       expect((await popup_eval(`document.querySelector(".desertfox-popup-segments legend").textContent`)) === "DesertFox", "the group label is neutral");
       // An arrow key on the focused radio moves the selection to Off, which a redraw then shows with the host.
@@ -196,7 +196,7 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
       };
       // Top to bottom: the site card, the style, the theme, the notice, one section with Reload config and the page row, then the Support footer.
       const layout = await popup_eval(`[...document.querySelector(".desertfox-popup").children].map((node) => node.className.split(" ").find((name) => name.startsWith("desertfox-popup-") && name !== "desertfox-popup-row") ?? node.className).join()`);
-      expect(layout === "desertfox-popup-header,desertfox-popup-segments,desertfox-popup-card,desertfox-popup-style,desertfox-popup-theme,desertfox-popup-notice,desertfox-popup-pages,desertfox-popup-support", `the popup layout is ${layout}`);
+      expect(layout === "desertfox-popup-header,desertfox-popup-segments,desertfox-popup-card,desertfox-popup-switch,desertfox-popup-style,desertfox-popup-theme,desertfox-popup-notice,desertfox-popup-pages,desertfox-popup-support", `the popup layout is ${layout}`);
       const section = await popup_eval(`[...document.querySelector(".desertfox-popup-pages").querySelectorAll("button")].map((button) => button.textContent).join("|")`);
       expect(section === "Reload config|Settings|Help|Keys", `the bottom section holds ${section}`);
       // The Warnings row is absent while the page has no warnings, and Reload config is a button.
@@ -261,6 +261,62 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
     } finally {
       await turn_on();
       await close_popup();
+      await load_config_dir(config_dir);
+    }
+  });
+
+  // The popup opens as the active tab, so real keys reach its radios. Off is checked at the start, and Left moves the choice to On.
+  const press_vim_switch_on = async () => {
+    await close_popup();
+    await in_background(`browser.tabs.create({ url: browser.runtime.getURL("popup.html"), active: true })`);
+    await poll_until("the popup page to draw", () => in_background(`${POPUP_VIEW}?.document.querySelector(".desertfox-popup-switch") != null`).catch(() => false));
+    await popup_eval(`document.querySelector("input[name=vim_on_escape]:checked").focus()`);
+    // The first key after the tab opens can land before the page takes keys.
+    await sleep(500);
+    await press_keys("-k", "Left");
+  };
+  const vim_switch_state = () => popup_eval(`(() => { const group = document.querySelector(".desertfox-popup-switch [role=radiogroup]"); const checked = group.querySelector("input:checked"); return [document.getElementById(group.getAttribute("aria-labelledby")).textContent, checked.parentElement.textContent, document.activeElement === checked].join("|"); })()`);
+  const popup_notice = () => popup_eval(`document.querySelector(".desertfox-popup-notice")?.textContent ?? ""`);
+
+  await run_case("the popup's Vim editing switch, moved by the keyboard, makes Escape start Vim editing in a tab that was already open", async () => {
+    const written_dir = config_copy();
+    const badge = () => events.filter((event) => event.type === "indicator" && event.page_id === "sw_vim").at(-1)?.label;
+    try {
+      // The copy loads with ,r, which needs a test page active.
+      await open_page("page", "sw_vim_load", { new_tab: true });
+      await load_config_dir(written_dir);
+      await open_page("field", "sw_vim", { new_tab: true });
+      await poll_until("INSERT in the focused field", async () => badge() === "INSERT");
+      const field_tab = await in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab.id)`);
+      await press_vim_switch_on();
+      await poll_until("the notice to say the file was written", async () => (await popup_notice()) === "vim_on_escape = true, saved to settings.toml", { timeout_ms: 8000 });
+      await poll_until("On to be checked and focused", async () => (await vim_switch_state()) === "Escape starts Vim editing|On|true");
+      expect(readFileSync(join(written_dir, "settings.toml"), "utf8").includes("vim_on_escape = true"), "settings.toml does not hold the setting");
+      await close_popup();
+      await in_background(`browser.tabs.update(${field_tab}, { active: true }).then(() => true)`);
+      await poll_until("VIM [I] in the field of the open tab", async () => badge() === "VIM [I]", { timeout_ms: 8000 });
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to start Vim editing", async () => badge() === "VIM [N]");
+    } finally {
+      await close_popup();
+      await open_page("page", "sw_vim_done", { new_tab: true });
+      await load_config_dir(config_dir);
+    }
+  });
+
+  await run_case("a settings.d file that sets vim_on_escape refuses the popup's switch: the notice names the file and the switch stays off", async () => {
+    const held_dir = config_copy();
+    mkdirSync(join(held_dir, "settings.d"), { recursive: true });
+    writeFileSync(join(held_dir, "settings.d", "50-vim.toml"), "vim_on_escape = false\n");
+    try {
+      await open_page("page", "sw_held", { new_tab: true });
+      await load_config_dir(held_dir);
+      await press_vim_switch_on();
+      await poll_until("the refusal to name the file", async () => (await popup_notice()).includes("50-vim.toml"), { timeout_ms: 8000 });
+      await poll_until("Off to be checked and focused again", async () => (await vim_switch_state()) === "Escape starts Vim editing|Off|true");
+    } finally {
+      await close_popup();
+      await open_page("page", "sw_held_done", { new_tab: true });
       await load_config_dir(config_dir);
     }
   });
