@@ -5,7 +5,7 @@ import { button } from "./transfer_page.ts";
 import { actions_of, create_keys_session, is_read_only, matches_filter, READ_ONLY_ROW_NOTE, RESERVED_CHORDS_NOTE, freed_keys, window_key_runs, window_table_note, WINDOW_KEY_RUNS_NOTE } from "./keys_model.ts";
 import type { CheckView, Editor, KeysDeps, KeysSession } from "./keys_model.ts";
 import type { BindingRow } from "../shared/messages/page.ts";
-import type { KeymapMode } from "../shared/keymap.ts";
+import { mode_in_sentence, type KeymapMode } from "../shared/keymap.ts";
 import { LISTED_KEYMAP_MODES } from "./model.ts";
 import { event_to_token } from "../shared/keys/token.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
@@ -178,7 +178,7 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
 
   function row_node(row: BindingRow): HTMLElement {
     const open = button("Edit", () => session.open_row(row));
-    open.setAttribute("aria-label", `Edit ${row.keys} in ${row.mode} mode`);
+    open.setAttribute("aria-label", `Edit ${row.keys} in ${mode_in_sentence(row.mode)}`);
     open.className = "desertfox-settings-reset";
     const text = row.text === "" ? el("span", "desertfox-help-muted", "(unbound)") : el("code", undefined, row.text);
     const tag = el("span", "desertfox-help-badge", origin_label(row));
@@ -201,7 +201,7 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
       if (open?.original && open.mode === mode && open.original.keys === row.keys) body.push(editor_row);
     }
     const add = button("Add a key", () => session.open_new(mode));
-    add.setAttribute("aria-label", `Add a key in ${mode} mode`);
+    add.setAttribute("aria-label", `Add a key in ${mode_in_sentence(mode)}`);
     const heading = el("h3", undefined, mode, " ", el("span", "desertfox-help-muted", `(${rows.length})`));
     const note = mode === "window" ? [el("p", "desertfox-help-muted", window_table_note(window_keys_taken, window_keys_in_devtools))] : [];
     const section = el("div", "desertfox-keys-mode", heading, ...note, add, body.length === 0 ? el("p", "desertfox-help-muted", "No keys match.") : el("table", "desertfox-keys-table", ...body));

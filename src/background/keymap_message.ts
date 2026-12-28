@@ -2,7 +2,7 @@
 
 import type { MergedConfig } from "../shared/config.ts";
 import type { KeyBinding, BoundInvocation } from "../shared/invocation.ts";
-import type { KeymapConfig, KeymapMode } from "../shared/keymap.ts";
+import { mode_in_sentence, type KeymapConfig, type KeymapMode } from "../shared/keymap.ts";
 import { KEYMAP_TABLES } from "../shared/window_table.ts";
 import { STALE_MOVE_REFUSAL } from "../shared/messages/page.ts";
 import type { BindingRow, ChangeKeymap, ChangeKeymapAnswer, CheckBinding, CheckBindingAnswer, ListBindingsAnswer } from "../shared/messages/page.ts";
@@ -312,7 +312,8 @@ export function create_keymap_messages(deps: KeymapMessageDeps) {
       if (refused) return refused;
       // A key only a generator binds (`search_keys` and the like), or bound nowhere, has nothing here to change.
       if (!changed) return { ok: false, message: `Nothing to change: ${{ set: "it already runs that text", remove: already_unbound ? "it is already unbound" : "no file or default binding to remove", reset: "no edit to reset" }[action]} on ${mode} "${keys}".` };
-      const done = { set: old_keys === undefined ? `Bound ${keys} in ${mode} mode` : `Moved ${old_keys} to ${keys} in ${mode} mode`, remove: `Unbound ${keys} in ${mode} mode`, reset: `Reset ${keys} in ${mode} mode` }[action];
+      const where = mode_in_sentence(mode);
+      const done = { set: old_keys === undefined ? `Bound ${keys} in ${where}` : `Moved ${old_keys} to ${keys} in ${where}`, remove: `Unbound ${keys} in ${where}`, reset: `Reset ${keys} in ${where}` }[action];
       return { ok: true, ...(row && { row }), message: done };
     } catch (error) {
       return failure(error);

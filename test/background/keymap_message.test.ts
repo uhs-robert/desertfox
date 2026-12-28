@@ -194,6 +194,10 @@ test("set, remove and reset change the layer, and a set the check refuses change
   const set = await messages.change({ type: "change_keymap", mode: "normal", keys: "<A-J>", action: "set", text: "tab.close" });
   assert.deepEqual(set, { ok: true, row: { mode: "normal", keys: "<A-j>", text: "tab.close", origin: "edit" }, message: "Bound <A-j> in normal mode" });
 
+  // The `vim` table is named by its feature, not by its mode id.
+  const in_vim = await messages_over(config_with({}), { edits: {} }).change({ type: "change_keymap", mode: "vim", keys: "<A-j>", action: "set", text: "vim.undo" });
+  assert.equal(in_vim.ok && in_vim.message, "Bound <A-j> in Vim editing");
+
   const refused = await messages.change({ type: "change_keymap", mode: "normal", keys: "J", action: "set", text: "caret.move" });
   assert.equal(refused.ok, false);
   assert.deepEqual(stored.edits, { normal: { "<A-j>": "tab.close" } });
