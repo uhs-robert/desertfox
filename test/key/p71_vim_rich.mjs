@@ -765,7 +765,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await sleep(150);
       await wait();
     };
-    return { go, press };
+    return { go, press, read };
   }
   const p = (text) => `<p>${text}</p>`;
 
@@ -803,6 +803,56 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await go("b");
       await press(CTRL("r"), [p("abc def"), p("uvwxyz")], IN_THE_WAY);
     });
+
+  // Firefox makes one step of some of these edits, such as an x and the Backspace after it. Each ends in an insert.
+  const [BACKSPACE, DELETE, ENTER, ESCAPE] = [["-k", "BackSpace"], ["-k", "Delete"], ["-k", "Return"], ["-k", "Escape"]];
+  for (const [name, keys] of [
+    ["x and Backspace", ["w", "x", "i", ...BACKSPACE]],
+    ["x and Delete", ["w", "x", "i", ...DELETE, ...DELETE]],
+    ["cw and Backspace", ["w", "c", "w", ...BACKSPACE]],
+    ["cw, Backspace and typing", ["w", "c", "w", ...BACKSPACE, "n", "e", "w"]],
+    ["dw and Ctrl+Backspace", ["w", "d", "w", "i", "-M", "ctrl", "-k", "BackSpace", "-m", "ctrl"]],
+    ["dw and Ctrl+Delete", ["w", "d", "w", "i", "-M", "ctrl", "-k", "Delete", "-m", "ctrl"]],
+    ["typing, Backspace and Delete", ["i", "a", "b", ...BACKSPACE, ...DELETE]],
+    ["r and Backspace", ["w", "r", "z", "a", ...BACKSPACE, ...BACKSPACE]],
+    ["r and typing", ["w", "r", "z", "a", "n", "e"]],
+    ["a put and typing", ["y", "w", "P", "a", "n", "e", ...BACKSPACE]],
+    ["Enter and Backspace", ["w", "i", ...ENTER, ...BACKSPACE, "n"]],
+    ["o and Enter", ["o", ...ENTER, "n", ...BACKSPACE, ...BACKSPACE]],
+    ["an x after a Backspace", ["w", "i", ...BACKSPACE, ...ESCAPE, "x", "i"]],
+  ])
+    await run_case(`two boxes: ${name} in the other box, undone there, leave nothing in the way of u here, and u too often there takes no step of this box`, async () => {
+      const { go, press, read } = await two_boxes(`rich_two_boxes_joined_${name.replace(/\W/g, "_")}`, p("abc def"), p("one uvw xyz"));
+      await go("a");
+      await press(["c", "w", "x", "y", ...ESCAPE], [p("xy def"), p("one uvw xyz")]);
+      await go("b");
+      await press_keys(...keys, ...ESCAPE);
+      await poll_until("a change", async () => (await read())[1] !== p("one uvw xyz"));
+      await sleep(200);
+      for (let presses = 0; (await read())[1] !== p("one uvw xyz"); presses++) {
+        expect(presses < 8, `the text is not back: ${await read()}`);
+        await press_keys("u");
+        await sleep(150);
+      }
+      await press(["u"], [p("xy def"), p("one uvw xyz")], "Nothing to undo");
+      await go("a");
+      await press(["u"], [p("abc def"), p("one uvw xyz")]);
+    });
+
+  await run_case("two boxes: a page that draws a placeholder with a class leaves nothing in the way once the other box is empty again", async () => {
+    const empty = '<p class="is-empty"><br></p>';
+    const { go, press } = await two_boxes("rich_two_boxes_placeholder", p("abc def"), empty);
+    await in_active_tab(`document.getElementById("b").addEventListener("input", (event) => { const row = event.currentTarget.firstElementChild; if (row.textContent) row.removeAttribute("class"); else row.className = "is-empty"; }); 0`);
+    await go("a");
+    await press(["c", "w", "x", "y", ...ESCAPE], [p("xy def"), empty]);
+    await in_active_tab(`document.activeElement.blur(); { const box = document.getElementById("b"); box.focus(); getSelection().collapse(box.firstChild, 0); } 0`);
+    await press_keys(...ALT("n"));
+    await press(["i", "h", "i", ...ESCAPE], [p("xy def"), p("hi")]);
+    await press(["u"], [p("xy def"), empty]);
+    await press(["u"], [p("xy def"), empty], "Nothing to undo");
+    await go("a");
+    await press(["u"], [p("abc def"), empty]);
+  });
 
   for (const [name, script, other] of [
     ["clears", `document.getElementById("b").innerHTML = "<p><br></p>"`, "<p><br></p>"],

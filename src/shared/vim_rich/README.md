@@ -23,6 +23,6 @@ For a host with a box of its own in place of `create_rich_box`:
 - `run_command` writes `refusal_` on the box, the reason when it refuses a join or gives one up, or an undo step that is another box's.
 - It also writes `sure_steps_`, the browser's undo steps that surely take back the joins it made. The session reads it at each step, so hand it the live value.
 - It writes `landed_cuts_` too, the cuts of the last command. The session's undo reads it (see the design, "Vim mode").
-- With several boxes in one window, call `before_edit` and `after_edit` of `edit_order.ts` for each `beforeinput` and `input` event. Without them every step passes for the box's own.
+- `edit_order.ts` holds one order for its whole script, so feed it the boxes of one window only. With several boxes there, call `before_edit` and `after_edit` of `edit_order.ts` for each `beforeinput` and `input` event. Without them every step passes for the box's own.
 - Set `writable_: writable_text` on the box, and on each box that shares its registers, such as a subject line.
 - Set `rich_: true` on the box too, but not on a plain box that shares its registers.

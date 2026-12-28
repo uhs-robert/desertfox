@@ -32,8 +32,7 @@ function start(host: PageHostApi): void {
     const field = event.composedPath()[0] as Element;
     const box = event.isTrusted && !/^(input|textarea|select)$/.test(field.localName) && rich.box_(field);
     if (!box) return;
-    const { type, inputType } = event as InputEvent;
-    if (type === "input") after_edit(box, inputType, getSelection()?.focusNode);
+    if (event.type === "input") after_edit(box, (event as InputEvent).inputType, getSelection()?.focusNode);
     else before_edit(box);
   };
   window.addEventListener("beforeinput", heard, true);

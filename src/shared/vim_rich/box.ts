@@ -65,9 +65,13 @@ const lexical_draw_in = (host: HTMLElement, box: RichBox) => (win: RichWindow): 
 // Lexical cancels the event of each edit it takes, and `delete` and `insertParagraph` then answer false. So does an edit that it refuses, which changes nothing.
 const execute = (win: RichWindow, command: string, text?: string): boolean => {
   own_edit.is_on_ = true;
-  const answer = win.document.execCommand(command, false, text);
-  own_edit.is_on_ = false;
-  return draw_if_lexical(win) || answer;
+  try {
+    const answer = win.document.execCommand(command, false, text);
+    return draw_if_lexical(win) || answer;
+  } finally {
+    // In an XHTML page the command throws.
+    own_edit.is_on_ = false;
+  }
 };
 
 const select = (win: RichWindow, from: DomPoint, to: DomPoint): void => win.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);

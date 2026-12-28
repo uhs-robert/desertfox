@@ -8,7 +8,7 @@ type Order = typeof import("../../src/shared/vim_rich/edit_order.ts");
 type Command = "undo" | "redo";
 type Node_ = { isConnected: boolean };
 type Box = { form_: string; undo_broke_off_: boolean; count_edit_: () => void; host_: Node_ & { contains: () => boolean } };
-type Step = { box: Box; node: Node_; before: string; after: string; is_typing: boolean };
+type Step = { box: Box; node: Node_; before: string; after: string; joins: "insertText" | "delete" | undefined };
 const IN_THE_WAY = "Edits in another box are in the way";
 
 let pages = 0;
@@ -23,10 +23,11 @@ async function open_page() {
   const edit = (target: Box, after: string, { type = "insertText", node = { isConnected: true }, is_own = true, is_seen = true, is_heard_before = true } = {}): void => {
     order.own_edit.is_on_ = is_own;
     if (is_seen && is_heard_before) order.before_edit(real(target));
-    const is_typing = !is_own && type === "insertText";
+    // Typing joins typing, and a Backspace or Delete joins any deletion, also one of vim mode.
+    const kind = type.startsWith("delete") ? "delete" : "insertText";
     const last = done.at(-1);
-    if (is_typing && can_join && last?.box === target && last.is_typing && last.node.isConnected) last.after = after;
-    else done.push({ box: target, node, before: target.form_, after, is_typing });
+    if (!is_own && can_join && last?.box === target && last.joins === kind && last.node.isConnected) last.after = after;
+    else done.push({ box: target, node, before: target.form_, after, joins: is_own && kind === "insertText" ? undefined : kind });
     undone.length = 0;
     can_join = true;
     target.form_ = after;
@@ -169,6 +170,34 @@ test("a new edit after half an undone run goes on with that run", async () => {
   assert.equal(press(a), a);
 });
 
+test("a Backspace right after a deletion of vim mode is one step with it", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("uvw")];
+  edit(a, "a1");
+  edit(b, "uw", { type: "deleteContentForward" });
+  edit(b, "w", { type: "deleteContentBackward", is_own: false });
+  assert.equal(press(b), b);
+  assert.equal(b.form_, "uvw");
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+});
+
+test("markup that the page puts back after the undo ends the run too", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1");
+  assert.equal(press(b), b);
+  b.form_ = "b0 with no class yet";
+  assert.equal(press(a), IN_THE_WAY);
+  b.form_ = "b0";
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+  assert.equal(press(a, "redo"), a);
+  assert.equal(press(b, "redo"), b);
+  assert.equal(press(a), IN_THE_WAY);
+});
+
 test("two new rows at one caret are one step, so the run ends with the markup before it", async () => {
   const { box, order, real, edit, press } = await open_page();
   const [a, b] = [box("a0"), box("b0")];
@@ -221,6 +250,10 @@ test("a broken-off undo keeps its step in the way, with its node gone and the ol
   const second_row = { isConnected: true };
   edit(a, "a2", { node: second_row });
   second_row.isConnected = false;
+  // A box edited last and then removed is no reason to keep its step in place of the broken one.
+  const removed = { isConnected: true };
+  edit(box("c0"), "c1", { node: removed });
+  removed.isConnected = false;
   order.keep_broken_step(real(a));
   assert.equal(press(b), IN_THE_WAY);
 });

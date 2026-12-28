@@ -545,3 +545,21 @@ test("a step on nodes that the page took out is passed, with the selection set a
     win.getSelection = getSelection;
   }
 });
+
+test("a command that throws, as in an XHTML page, leaves the next typing to the user", async () => {
+  const { own_edit } = await import("../../src/shared/vim_rich/edit_order.ts");
+  const document_ = win.document as unknown as { execCommand: () => boolean };
+  const { execCommand } = document_;
+  const { host } = host_with("ab");
+  Object.assign(host, { closest: () => null, dispatchEvent: () => true });
+  document_.execCommand = () => {
+    assert.ok(own_edit.is_on_);
+    throw new Error("InvalidStateError");
+  };
+  try {
+    assert.throws(() => run_command(win, host, create_rich_box(win, host), "undo"), /InvalidStateError/);
+    assert.equal(own_edit.is_on_, false);
+  } finally {
+    document_.execCommand = execCommand;
+  }
+});
