@@ -33,6 +33,8 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     break_rewraps: false,
     // The page takes no undo and no redo.
     refuses_history: false,
+    // The boxes refuse a step of the other one, as those of `vim_rich` do for every edit since they loaded.
+    knows_order: false,
     // What the page does after each step of its history.
     on_history: (): void => {},
     // What the page does after each edit.
@@ -114,6 +116,10 @@ export function open_undo_page(kind: PageKind, text: string, other_text = "other
     const focused_field = here();
     const { history } = focused_field;
     const [from, to] = command === "undo" ? [history.done, history.undone] : [history.undone, history.done];
+    if (page.knows_order && from.length && from.at(-1)!.field !== focused_field) {
+      focused_field.refusal_ = from.some(({ field }) => field === focused_field) ? "Edits in another box are in the way" : "";
+      return false;
+    }
     const step = from.pop();
     typing_end = -1;
     page.is_fast = false;

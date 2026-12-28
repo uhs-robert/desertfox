@@ -326,7 +326,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       await wait_html(made);
     });
 
-  await run_case("rich: after an edit in another box, u of a macro takes one step of the page for each key", async () => {
+  await run_case("rich: after an edit in another box, u of a macro refuses until that edit is undone there, and then takes the whole macro", async () => {
     const page = "vu_rich_two";
     await store_macro("a", [vim("x x x")]);
     await vim_on(page, '<div id="f" contenteditable="true"></div><div id="g" contenteditable="true">xyz</div>', "abcdef");
@@ -349,11 +349,46 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("x", "x");
     await wait_text("z", "g");
     await go("f");
+    await u_to("def", "z");
+    await wait_toast("Edits in another box are in the way");
+    await go("g");
     await u_to("def", "yz");
-    await wait_toast("Nothing to undo");
     await u_to("def", "xyz");
-    await u_to("cdef", "xyz");
-    await u_to("bcdef", "xyz");
+    await go("f");
+    await u_to("abcdef", "xyz");
+    await redo();
+    await wait_text("def");
+  });
+
+  await run_case("rich: a macro over two boxes is one u in each, in the order the macro edited them", async () => {
+    const page = "vu_rich_over_two";
+    // `page.focus_input` takes the first field, so the page puts the other one first as the macro leaves this one.
+    await store_macro("a", [vim("x x"), ESCAPE, FOCUS_INPUT, { id: "vim.enter", args: {} }, vim("0 x x x")]);
+    await vim_on(page, '<div id="f" contenteditable="true"></div><div id="g" contenteditable="true">uvwxyz</div>', "abcdef", `document.getElementById("f").addEventListener("blur", () => document.body.prepend(document.getElementById("g")), { once: true })`);
+    const go = async (id) => {
+      await in_active_tab(`document.activeElement.blur(); document.getElementById("${id}").focus(); 0`);
+      await enter_vim(page);
+    };
+    const texts = async (f, g) => {
+      await wait_text(f);
+      await wait_text(g, "g");
+      await sleep(200);
+      expect((await text_of()) === f && (await text_of("g")) === g, `the key went on to ${await text_of()}, ${await text_of("g")}`);
+    };
+    await press_keys("@", "a");
+    await texts("cdef", "xyz");
+    await go("f");
+    await press_keys("u");
+    await wait_toast("Edits in another box are in the way");
+    await texts("cdef", "xyz");
+    await go("g");
+    await press_keys("u");
+    await texts("cdef", "uvwxyz");
+    await go("f");
+    await press_keys("u");
+    await texts("abcdef", "uvwxyz");
+    await redo();
+    await texts("cdef", "uvwxyz");
   });
 
   await run_case("text that the macro typed before vim mode goes with the same u", async () => {

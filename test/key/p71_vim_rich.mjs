@@ -769,28 +769,142 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   }
   const p = (text) => `<p>${text}</p>`;
 
-  // The text of the other box after each `u`. Its commands are forgotten too, so a change is two steps.
+  const IN_THE_WAY = "Edits in another box are in the way";
+
+  // The text of the other box after the edit and after each `u` there.
   for (const [name, edit, texts] of [
     ["vim commands", ["x", "x", "x"], [p("xyz"), p("wxyz"), p("vwxyz"), p("uvwxyz")]],
-    ["a vim change", ["c", "w", "n", "-k", "Escape"], [p("n"), "<p><br></p>", p("uvwxyz")]],
+    ["a vim change", ["c", "w", "n", "-k", "Escape"], [p("n"), p("uvwxyz")]],
     ["typing in insert mode", ["n", "e", "w"], [p("newuvwxyz"), p("uvwxyz")]],
     ["text typed by the page", [], [p("newuvwxyz"), p("uvwxyz")]],
     ["a bold by the page", [], ["<p><b>uvwxyz</b></p>", p("uvwxyz")]],
   ])
-    await run_case(`two boxes: after ${name} in the other box, u takes one step of the page for each key, also with a count, and then the command here`, async () => {
-      const { go, press } = await two_boxes(`rich_two_boxes_${name.replaceAll(" ", "_")}`, p("abcdef"), p("uvwxyz"));
+    await run_case(`two boxes: after ${name} in the other box, u here refuses until those edits are undone there, and then takes the whole command`, async () => {
+      const { go, press } = await two_boxes(`rich_two_boxes_${name.replaceAll(" ", "_")}`, p("abc def"), p("uvwxyz"));
+      const changed = p("xy def");
       await go("a");
-      await press(["x"], [p("bcdef"), p("uvwxyz")]);
-      const is_vim = name.includes("vim");
-      await go("b", is_vim);
+      await press(["c", "w", "x", "y", "-k", "Escape"], [changed, p("uvwxyz")]);
+      await go("b", name.includes("vim"));
       // The commands of a page script, as a toolbar gives them. Firefox binds no key to bold here.
       if (name === "text typed by the page") await in_active_tab(`document.execCommand("insertText", false, "new"); 0`);
       if (name === "a bold by the page") await in_active_tab(`getSelection().selectAllChildren(document.getElementById("b").firstChild); document.execCommand("bold"); 0`);
-      await press(edit, [p("bcdef"), texts[0]]);
+      await press(edit, [changed, texts[0]]);
       await go("a");
-      for (const [nth, text] of texts.slice(1).entries()) await press(nth ? ["3", "u"] : ["u"], [p("bcdef"), text], "Nothing to undo");
+      await press(["u"], [changed, texts[0]], IN_THE_WAY);
+      await press(["3", "u"], [changed, texts[0]], IN_THE_WAY);
+      await go("b");
+      for (const text of texts.slice(1)) await press(["u"], [changed, text]);
+      await press(["u"], [changed, p("uvwxyz")], "Nothing to undo");
       await go("a");
-      await press(["u"], [p("abcdef"), p("uvwxyz")]);
+      await press(["u"], [p("abc def"), p("uvwxyz")]);
+      await press(CTRL("r"), [changed, p("uvwxyz")]);
+      await press(CTRL("r"), [changed, p("uvwxyz")], "Nothing to redo");
+      await press(["u"], [p("abc def"), p("uvwxyz")]);
+      await go("b");
+      await press(CTRL("r"), [p("abc def"), p("uvwxyz")], IN_THE_WAY);
+    });
+
+  for (const [name, script, other] of [
+    ["clears", `document.getElementById("b").innerHTML = "<p><br></p>"`, "<p><br></p>"],
+    ["replaces", `{ const box = document.getElementById("b"); box.replaceWith(box.cloneNode(true)); }`, p("newuvwxyz")],
+    // An empty box stands in, so the case can still read one.
+    ["removes", `{ const box = document.getElementById("b"); const stand_in = document.createElement("div"); stand_in.id = "b"; box.replaceWith(stand_in); }`, ""],
+  ])
+    await run_case(`two boxes: after the page ${name} the box that was typed in, one u here takes the whole command, and Ctrl+R brings it back`, async () => {
+      const { go, press } = await two_boxes(`rich_two_boxes_${name}`, p("abc def"), p("uvwxyz"));
+      await go("a");
+      await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+      await go("b", false);
+      await press(["n", "e", "w"], [p("xy def"), p("newuvwxyz")]);
+      await in_active_tab(`${script}; 0`);
+      await go("a");
+      await press(["u"], [p("abc def"), other]);
+      await press(CTRL("r"), [p("xy def"), other]);
+    });
+
+  await run_case("two boxes: a box typed in again after the page cleared it takes back only the new text, and u too often there leaves the other box alone", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_sent_twice", p("abc def"), p("uvwxyz"));
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
+    await go("b", false);
+    await press(["n", "e", "w"], [p("xy def"), p("newuvwxyz")]);
+    await in_active_tab(`document.getElementById("b").innerHTML = "<p>hi</p>"; 0`);
+    await go("b", false);
+    await press(["m", "s", "g"], [p("xy def"), p("msghi")]);
+    await go("b");
+    await press(["u"], [p("xy def"), p("hi")]);
+    await press(["u"], [p("xy def"), p("hi")], "Nothing to undo");
+    await press(["u"], [p("xy def"), p("hi")], "Nothing to undo");
+    await go("a");
+    await press(["u"], [p("abc def"), p("hi")]);
+  });
+
+  // In the other box an x, its letter typed back and an x again: the first u there shows the text from before all three.
+  await run_case("two boxes: edits here, there and here again go back and come back in order, also where the other box looks restored too early", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_order", p("abcdef"), p("uvwxyz"));
+    await go("a");
+    await press(["x"], [p("bcdef"), p("uvwxyz")]);
+    await go("b");
+    await press(["x"], [p("bcdef"), p("vwxyz")]);
+    await press(["i", "u", "-k", "Escape"], [p("bcdef"), p("uvwxyz")]);
+    await press(["x"], [p("bcdef"), p("vwxyz")]);
+    await go("a");
+    await press(["x"], [p("cdef"), p("vwxyz")]);
+    await press(["5", "u"], [p("bcdef"), p("vwxyz")], IN_THE_WAY);
+    await go("b");
+    await press(["u"], [p("bcdef"), p("uvwxyz")]);
+    await go("a");
+    await press(["u"], [p("bcdef"), p("uvwxyz")], IN_THE_WAY);
+    await go("b");
+    await press(["2", "u"], [p("bcdef"), p("uvwxyz")]);
+    await go("a");
+    await press(["u"], [p("abcdef"), p("uvwxyz")]);
+    await press(["5", ...CTRL("r")], [p("bcdef"), p("uvwxyz")], IN_THE_WAY);
+    await go("b");
+    await press(CTRL("r"), [p("bcdef"), p("vwxyz")]);
+    await go("a");
+    await press(CTRL("r"), [p("bcdef"), p("vwxyz")], IN_THE_WAY);
+    await go("b");
+    await press(["2", ...CTRL("r")], [p("bcdef"), p("vwxyz")]);
+    await go("a");
+    await press(CTRL("r"), [p("cdef"), p("vwxyz")]);
+  });
+
+  await run_case("two boxes: a page that moves the focus at each undo gets no step of the other box taken", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_moves", p("abcdef"), p("uvwxyz"));
+    await go("b");
+    await press(["x"], [p("abcdef"), p("vwxyz")]);
+    await go("a");
+    await press(["x", "x"], [p("cdef"), p("vwxyz")]);
+    await in_active_tab(`document.addEventListener("input", (event) => { if (event.inputType === "historyUndo") document.getElementById("b").focus(); }); 0`);
+    await press(["2", "u"], [p("bcdef"), p("vwxyz")], "The focus left the field during the undo");
+    await go("b");
+    await press(["u"], [p("bcdef"), p("vwxyz")], IN_THE_WAY);
+  });
+
+  // The rows of RUN above. Over "ab" the text is right as Firefox breaks off, so nothing is typed on top of the broken step.
+  for (const row of ["xyzw", "ab"])
+    await run_case(`two boxes: after an undo that Firefox broke off over the row ${row}, u in the other box doubles no text`, async () => {
+      const before = `<p>${row}</p><p>keep <u>me</u></p>`;
+      let broken = false;
+      for (let round = 1; !broken && round <= 8; round++) {
+        const { go, press } = await two_boxes(`rich_two_boxes_broken_${row}_${round}`, before, p("uvwxyz"));
+        await in_active_tab(`window.eval("window.unfinished_undos = 0; for (const [type, by] of [['beforeinput', 1], ['input', -1]]) document.getElementById('a').addEventListener(type, (event) => event.inputType === 'historyUndo' && (window.unfinished_undos += by))"); 0`);
+        await go("b");
+        await press(["x"], [before, p("vwxyz")]);
+        await go("a");
+        await press(RUN, ["<p>a</p><p>ba</p><p>ba</p><p>b</p><p>keep <u>me</u></p>", p("vwxyz")]);
+        await press(["u"], [before, p("vwxyz")]);
+        broken = await in_active_tab(`window.eval("window.unfinished_undos > 0")`);
+        if (!broken) continue;
+        await go("b");
+        await press(["u"], [before, p("vwxyz")], IN_THE_WAY);
+        await press(["x"], [before, p("wxyz")]);
+        await press(["u"], [before, p("vwxyz")]);
+        await press(["u"], [before, p("vwxyz")], IN_THE_WAY);
+        await press(["u"], [before, p("vwxyz")], IN_THE_WAY);
+      }
+      expect(broken, "Firefox broke off no undo on any of the pages, so the case tested nothing");
     });
 
   await run_case("two boxes: a box that only had the focus takes no command away, and a command made after the edits elsewhere is one u", async () => {
@@ -807,7 +921,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await go("a");
     await press(["c", "w", "n", "-k", "Escape"], [p("n def"), p("vwxyz")]);
     await press(["u"], [p("xy def"), p("vwxyz")]);
-    await press(["u"], [p("xy def"), p("uvwxyz")], "Nothing to undo");
+    await press(["u"], [p("xy def"), p("vwxyz")], IN_THE_WAY);
   });
 
   await run_case("two boxes: input events that a page script sends are no edits, and u still takes the whole command", async () => {
@@ -820,15 +934,15 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(CTRL("r"), [p("xy def"), p("uvwxyz")]);
   });
 
-  await run_case("two boxes: after a u that took back typing in the other box, the next insert types in the box with the focus", async () => {
+  await run_case("two boxes: after a u that typing in the other box stopped, the next insert types in the box with the focus", async () => {
     const { go, press } = await two_boxes("rich_two_boxes_caret", p("abc def"), p("uvwxyz"));
     await go("a");
     await press(["c", "w", "x", "y", "-k", "Escape"], [p("xy def"), p("uvwxyz")]);
     await go("b", false);
     await press(["n", "e", "w"], [p("xy def"), p("newuvwxyz")]);
     await go("a");
-    await press(["u"], [p("xy def"), p("uvwxyz")], "Nothing to undo");
-    await press(["i", "Z", "-k", "Escape"], [p("Zxy def"), p("uvwxyz")]);
+    await press(["u"], [p("xy def"), p("newuvwxyz")], IN_THE_WAY);
+    await press(["i", "Z", "-k", "Escape"], [p("Zxy def"), p("newuvwxyz")]);
   });
 
   await run_case("two boxes: typing in a textarea inside another box is no edit of the shared history, and u still takes the whole command", async () => {
@@ -855,7 +969,11 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await go("b");
     await press(["R", "Z", "-k", "Escape"], [p("Qbcd"), p("Zyz")]);
     await press(["u"], [p("Qbcd"), p("xyz")]);
-    await press(["u"], [p("abcd"), p("xyz")], "Nothing to undo");
+    await press(["u"], [p("Qbcd"), p("xyz")], IN_THE_WAY);
+    await go("a");
+    await press(["u"], [p("abcd"), p("xyz")]);
+    await go("b");
+    await press(["u"], [p("abcd"), p("wxyz")]);
   });
 
   // The caret is the node of the selection and the offset in it.
