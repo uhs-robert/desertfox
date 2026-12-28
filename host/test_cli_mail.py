@@ -1272,7 +1272,7 @@ class SendCliTest(MailCliCase):
         done = self.send()
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "sent\n", ""))
         done = self.send()
-        self.assertEqual((done.returncode, done.stdout), (0, "sent, but no copy was saved to Sent: a dialog in Thunderbird is waiting\n"))
+        self.assertEqual((done.returncode, done.stdout), (0, "sent, but no copy in Sent was confirmed: look at the window Thunderbird shows, and do not send it again\n"))
         done = self.send()
         self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "", "desertfox: not sent: the draft changed\n"))
         done = self.send()
