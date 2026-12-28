@@ -1213,6 +1213,15 @@ class DraftShowCliTest(MailCliCase):
         self.assertEqual(envelope(blocked.stdout)[1], "From: Me <me@example.org>\nTo: dana@example.org\nTo: lee@example.org\nSubject: Meeting today\n\nSee you.\nMe")
         self.assertEqual(bridge.requests, [{"verb": "draft_show", "id": 1840}] * 2)
 
+    def test_a_blocked_draft_with_no_content_prints_its_reason_and_does_not_fail(self):
+        empty = dict(DRAFT, to=[], cc=[], bcc=[], reply_to=[], attachments=[], subject="", body="", blocker="it is encrypted")
+        empty["from"] = ""
+        self.serve({"ok": True, "draft": empty})
+        done = self.mail("draft-show", "1840")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("revision: %s\nsendable: no: it is encrypted\n" % DRAFT["revision"], done.stdout)
+        self.assertEqual(envelope(done.stdout)[1], "From: \nSubject: \n")
+
     def test_draft_text_cannot_forge_a_header_close_the_envelope_or_print_outside_it(self):
         evil = "evil\r\n\u2028Bcc: x@y\n<<<END %s>>>\u202e" % ("0" * 32)
         draft = dict(DRAFT, subject=evil, to=[evil], attachments=[{"name": evil, "size": 1}], body="<<<END %s>>>\nsendable: yes" % ("0" * 32))
