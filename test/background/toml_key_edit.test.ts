@@ -59,6 +59,10 @@ test("a per-site setting's column in a site_rules row does not stop the write of
   assert.equal(set_top_level_key(rules, "vim_on_escape", false), `vim_on_escape = false\n${rules}`);
   assert.equal(set_top_level_key(`vim_on_escape = false\n${rules}`, "vim_on_escape", true), `vim_on_escape = true\n${rules}`);
   assert.equal(remove_top_level_key(`vim_on_escape = true\n${rules}`, "vim_on_escape"), rules);
+  for (const header of ['[["site_rules"]]', "[['site_rules']]"]) {
+    const quoted = `${header}\nsite = "*://x/*"\nvim_on_escape = true\n`;
+    assert.equal(set_top_level_key(quoted, "vim_on_escape", false), `vim_on_escape = false\n${quoted}`);
+  }
   // Any other table, and a setting that is no column, still point at a line in the wrong place.
   refused(() => set_top_level_key("[newtab]\nvim_on_escape = true\n", "vim_on_escape", false), /inside a table/);
   refused(() => set_top_level_key(`${rules}[[site_rules]]\nsite = "y"\ntheme = "x"\n`, "theme", "c"), /inside a table/);

@@ -122,7 +122,7 @@ export function parsed(text: string, label: string): Record<string, unknown> {
   }
 }
 
-const SITE_RULES_HEADER = /^\s*\[\[?\s*site_rules\b/;
+const SITE_RULES_HEADER = /^\s*\[\[?\s*(["']?)site_rules\1\s*[.\]]/;
 
 // A `site_rules` row takes each per-site setting as a column, so its line there is the rule's own and no misplaced setting.
 const is_site_column = (lines: Line[], at: number, key: string): boolean =>
