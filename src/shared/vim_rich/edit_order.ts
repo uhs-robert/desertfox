@@ -49,6 +49,8 @@ export function after_edit(box: RichBox, input_type: string, caret: Node | null 
   box.count_edit_();
   const node = caret && box.host_.contains(caret) ? caret : box.host_;
   if (/^history/.test(input_type)) return after_walk(box, input_type === "historyUndo", node);
+  // Again here, because the edit of a page script sends no `beforeinput`.
+  end_if_undone();
   to_redo.length = 0;
   // A run whose nodes the page took out has nothing left to undo, so the new one takes its place.
   if (before !== false && is_next(to_undo, box)) to_undo.pop();
