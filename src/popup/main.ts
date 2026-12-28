@@ -188,13 +188,14 @@ function setting_switch_element(row: PopupRow): HTMLElement {
   const group = element("div", "desertfox-popup-segments");
   group.setAttribute("role", "radiogroup");
   group.setAttribute("aria-labelledby", name.id);
+  group.append(...segment_elements(row, (on) => void write_setting("vim_on_escape", on)));
   if (row.detail !== undefined) {
     const detail = element("span", "desertfox-popup-detail", row.detail);
     detail.id = `desertfox-popup-${row.id}-detail`;
-    group.setAttribute("aria-describedby", detail.id);
+    // On each radio too, because a screen reader may not read the group's description.
+    for (const described of [group, ...Array.from(group.querySelectorAll("input"))]) described.setAttribute("aria-describedby", detail.id);
     text.append(detail);
   }
-  group.append(...segment_elements(row, (on) => void write_setting("vim_on_escape", on)));
   container.append(text, group);
   return container;
 }
