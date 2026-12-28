@@ -55,13 +55,14 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
                                        name and email only. Each word of the query has 2 characters or more, at most 5 words
                                        and 100 characters. The limit is 1 to 20 (20 without it).
 
-The mail writes need --app thunderbird and `bridge`. They print a short line and never any mail text:
+The mail writes need --app thunderbird and `bridge`. They print short lines and never any mail text:
 
   desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
-                                       save a draft, never send it. Needs bridge_allow_drafts. The body comes from the file
+                                       save a draft; it never sends. Needs bridge_allow_drafts. The body comes from the file
                                        or, with -, from stdin, never from the arguments, so the shell and `ps` never hold it.
                                        --to may be left out with --reply-to. --from must name one of your identities exactly.
                                        --markdown sends the body as Markdown for DesertBird to render as HTML (default: plain text)
+                                       It prints the saved draft's `id:` and `revision:` when DesertBird reports them.
   desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
                                        replace your own text in the open compose window, only while the revision from `mail compose`
                                        still matches. Needs bridge_allow_drafts. A --to, --cc or --subject you leave out stays as the
@@ -76,6 +77,14 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
                                        Thunderbird first, and the act then waits up to 70 s for the answer. With DesertBird's
                                        setting bridge_confirm_actions off, it asks only for a message with no Message-ID or a
                                        move to another account. A second act while one waits is refused as busy.
+  desertfox --app thunderbird mail draft-show <id> [--json]     needs bridge_allow_send, bridge_share_headers and bridge_share_bodies
+                                       print a saved draft for review: id, revision and whether it can be sent, then inside the
+                                       envelope the sender, every recipient, subject, attachment names and sizes and the body
+  desertfox --app thunderbird mail send <id> --revision R       needs bridge_allow_send
+                                       send the draft that `mail draft-show` printed at that revision, after a y in Thunderbird,
+                                       which it waits up to 110 s for. It prints `sent`, or `sent, but no copy was saved to
+                                       Sent: ...`, or `not sent: <reason>` (exit 1), or `may have been sent: ...` (exit 4). It
+                                       never tries again. After exit 4, look in Sent and Outbox before anything else.
 
 Outside text (folder names and paths, from, to, subject, content type, the body, link text, hosts and addresses, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
 `<<<UNTRUSTED mail <what> nonce=<n>>>>` and `<<<END <n>>>>`, with a new random nonce for each print, so a reader can
@@ -87,7 +96,7 @@ keeps the space.
 
 It speaks to $XDG_RUNTIME_DIR/desertfox/bridge.sock for Firefox or $XDG_RUNTIME_DIR/desertbird/bridge.sock for
 Thunderbird, one JSON line out and one line back, or for `events` the lines of the stream. Without --app it talks to
-Firefox. `theme` is Firefox's alone. It prints plain text, errors to stderr. Exit codes: 0 done, 1 refused or failed, 2 bad usage, 3 the bridge is not running (`theme` instead keeps the name in theme.json and exits 0).
+Firefox. `theme` is Firefox's alone. It prints plain text, errors to stderr. Exit codes: 0 done, 1 refused or failed, 2 bad usage, 3 the bridge is not running (`theme` instead keeps the name in theme.json and exits 0), 4 a mail may have been sent.
 `-h` or `--help` after a verb prints the usage and sends nothing. `events` exits 0 when the bridge ends the stream, which it also does to a reader that falls
 behind, so a caller that wants the stream for good runs it again.
 """
@@ -115,6 +124,8 @@ EXIT_DONE = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_NO_BRIDGE = 3
+# A send whose outcome nobody can tell, so a caller does not take it for a refusal and send again.
+EXIT_SENT_UNKNOWN = 4
 # The host gives up on the extension after 10 s, so a reply always comes before this.
 TIMEOUT_S = 15
 # The host waits DRAFT_TIMEOUT_S, 40 s, for the add-on to save a draft.
@@ -125,6 +136,8 @@ COMPOSE_SET_TIMEOUT_S = 25
 ATTACHMENT_TIMEOUT_S = 45
 # The host waits ACT_TIMEOUT_S, 70 s, for an act, which a person may have to answer.
 ACT_TIMEOUT_S = 75
+# The host waits SEND_TIMEOUT_S, 110 s, for a send: a person answers it, then Thunderbird sends.
+SEND_TIMEOUT_S = 115
 # The host waits 10 s for the tab list, then up to 5 s for each of 64 tabs.
 CAPTURE_TIMEOUT_S = 345
 # The same range as MAX_MESSAGES_LIMIT in desertfox-bridge, checked here too so a bad value is a usage error.
@@ -176,10 +189,13 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
                                                                    needs bridge_allow_drafts; the body comes from the file or stdin (-)
        desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
                                                                    needs bridge_allow_drafts; replaces your own text in the compose window
+       desertfox --app thunderbird mail draft-show <id> [--json]   needs bridge_allow_send, bridge_share_headers and bridge_share_bodies
+       desertfox --app thunderbird mail send <id> --revision R     needs bridge_allow_send; sends a saved draft after y in Thunderbird;
+                                                                   exit 4 when it may have been sent
        desertfox --app thunderbird mail archive <id>...            needs bridge_allow_actions
        desertfox --app thunderbird mail trash <id>...              needs bridge_allow_actions
        desertfox --app thunderbird mail move <folder id> <id>...   needs bridge_allow_actions and bridge_share_folders
-       Every mail verb also needs bridge. An act may wait up to 70 s for y or n in Thunderbird."""
+       Every mail verb also needs bridge. An act may wait up to 70 s, and a send up to 110 s, for Thunderbird."""
 
 
 class BridgeDown(Exception):
@@ -619,6 +635,7 @@ def mail_read(words):
 
 
 COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+DRAFT_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
 
 
 def compose_problem(compose):
@@ -1348,6 +1365,118 @@ def mail_draft(words):
     if reply.get("ok") is not True:
         return fail(reply.get("message") or "the bridge did not save the draft")
     print("draft saved")
+    draft_id, revision = reply.get("id"), reply.get("revision")
+    if type(draft_id) is int and isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision):
+        print("id: %d\nrevision: %s" % (draft_id, revision))
+    return EXIT_DONE
+
+
+# What the host answers when the add-on stays silent, which one too old for a verb does.
+NO_ANSWER = "the extension did not answer in time"
+UPDATE_HINT = "is DesertBird up to date?"
+# The label of each address list of a draft, in the order it is shown.
+DRAFT_ADDRESS_LABELS = (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc"), ("reply_to", "Reply-To"))
+
+
+def draft_problem(draft):
+    """Why a draft_show reply is not the agreed shape, or None. Anything else is refused whole, because a draft shown
+    with a part left out would be approved unseen."""
+    if not isinstance(draft, dict):
+        return "no draft in the reply"
+    if type(draft.get("id")) is not int:
+        return "id is not a whole number"
+    revision = draft.get("revision")
+    if not (isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    for name in ("from", "subject", "body"):
+        if not isinstance(draft.get(name), str):
+            return "%s is not text" % name
+    for name, _ in DRAFT_ADDRESS_LABELS:
+        if not (isinstance(draft.get(name), list) and all(isinstance(item, str) for item in draft[name])):
+            return "%s is not a list of text" % name
+    attachments = draft.get("attachments")
+    if not (isinstance(attachments, list) and all(isinstance(part, dict) and isinstance(part.get("name"), str) and is_count(part.get("size")) for part in attachments)):
+        return "attachments is not a list of names and sizes"
+    if not isinstance(draft.get("truncated"), bool):
+        return "truncated is not true or false"
+    if not isinstance(draft.get("blocker", ""), str):
+        return "blocker is not text"
+    return None
+
+
+def size_text(size):
+    if size < 1024:
+        return "%d B" % size
+    if size < 1024 * 1024:
+        return "%d KB" % round(size / 1024)
+    return "%.1f MB" % (size / (1024 * 1024))
+
+
+def draft_text(draft):
+    """The draft as shown for review. Each header keeps to one line, so no header value can add a line that reads as
+    another, and each address has a line of its own, as in the prompt Thunderbird shows."""
+    lines = ["From: " + link_field(draft["from"])]
+    for name, label in DRAFT_ADDRESS_LABELS:
+        lines += ["%s: %s" % (label, link_field(address)) for address in draft[name]]
+    lines.append("Subject: " + link_field(draft["subject"]))
+    lines += ["Attachment: %s (%s)" % (link_field(part["name"]), size_text(part["size"])) for part in draft["attachments"]]
+    return "\n".join(lines) + "\n\n" + draft["body"]
+
+
+def mail_draft_show(words):
+    message_id, as_json = taken_message_id(words, "draft-show")
+    reply = ask({"verb": "draft_show", "id": message_id})
+    if reply.get("ok") is not True:
+        message = reply.get("message")
+        if message == NO_ANSWER:
+            return fail("no answer, %s" % UPDATE_HINT)
+        return fail(message or "the bridge did not read the draft")
+    draft = reply.get("draft")
+    problem = draft_problem(draft)
+    if problem:
+        return fail("the bridge sent a draft that is not valid: %s" % problem)
+    if as_json:
+        print_untrusted("draft", json.dumps(draft, indent=2))
+    else:
+        blocker = draft.get("blocker")
+        print("id: %d\nrevision: %s\nsendable: %s" % (draft["id"], draft["revision"], "yes" if blocker is None else "no: " + link_field(blocker)))
+        print_untrusted("draft", draft_text(draft))
+    if draft["truncated"]:
+        sys.stderr.write("desertfox: truncated: the draft text was cut; what prints is not all of it\n")
+    return EXIT_DONE
+
+
+def sent_unknown(detail):
+    fail("may have been sent: check Sent and Outbox in Thunderbird before doing anything else", EXIT_SENT_UNKNOWN)
+    if detail:
+        fail(detail)
+    return EXIT_SENT_UNKNOWN
+
+
+def mail_send(words):
+    revision, words = take_single_option(words, "--revision")
+    if len(words) != 1 or revision is None:
+        raise Usage("mail send takes one message id and --revision")
+    if not DRAFT_REVISION_PATTERN.fullmatch(revision):
+        raise Usage("--revision is the 32 lowercase hex digits that mail draft-show printed")
+    request = {"verb": "send", "id": whole_number(words[0], "the message id"), "revision": revision}
+    try:
+        reply = sent_once(request, SEND_TIMEOUT_S)
+    except SentUnknown as error:
+        return sent_unknown("%s; %s" % (error, UPDATE_HINT))
+    ok, outcome, message = reply.get("ok"), reply.get("outcome"), reply.get("message")
+    message = one_line(message) if isinstance(message, str) else ""
+    if ok is True and outcome == "sent":
+        print("sent")
+    elif ok is True and outcome == "sent_no_copy":
+        print("sent, but no copy was saved to Sent: a dialog in Thunderbird is waiting")
+    elif ok is False and outcome == "not_sent":
+        return fail("not sent: %s" % (message or "the bridge did not say why"))
+    elif ok is False and outcome is None and message == "unknown verb":
+        # A host from before send refuses the verb and forwards nothing.
+        return fail("not sent: the running bridge host is too old to send, restart Thunderbird after updating it")
+    else:
+        return sent_unknown("%s; %s" % (message, UPDATE_HINT) if message == NO_ANSWER else message)
     return EXIT_DONE
 
 
@@ -1391,27 +1520,29 @@ def compose_set_reply_problem(reply):
     return None
 
 
-def compose_set_sent(request):
-    """The decoded reply to a compose_set. A failure after the request left raises SentUnknown, because the text in the
-    window may have changed, and the caller must not say that nothing happened. Never retried."""
+def sent_once(request, timeout_s):
+    """The decoded reply to a request that changes something for good. Any failure after the request left raises
+    SentUnknown, because the change may have happened, and the caller must not say that nothing did. Never retried."""
     socket_path()
     try:
-        connection = connected(request, COMPOSE_SET_TIMEOUT_S)
+        connection = connected(request, timeout_s)
     except NoListener:
         raise
     except BridgeDown as error:
         raise SentUnknown(str(error))
-    with connection:
-        try:
-            line, _ = read_line(connection, b"")
-        except socket.timeout:
-            raise SentUnknown("the bridge did not answer in time")
-        except OSError as error:
-            raise SentUnknown("cannot talk to the bridge: %s" % error)
     try:
+        with connection:
+            line, _ = read_line(connection, b"")
         return decoded(line)
+    except socket.timeout:
+        raise SentUnknown("the bridge did not answer in time")
+    except OSError as error:
+        raise SentUnknown("cannot talk to the bridge: %s" % error)
     except BridgeDown as error:
         raise SentUnknown(str(error))
+    except Exception as error:
+        # JSON nested too deep raises RecursionError, and a traceback would exit 1, which reads as a refusal.
+        raise SentUnknown("the bridge's answer could not be read: %s" % type(error).__name__)
 
 
 class SentUnknown(Exception):
@@ -1461,7 +1592,7 @@ def mail_compose_set(words):
     except OSError as error:
         return fail("cannot read the body: %s" % error.strerror)
     try:
-        reply = compose_set_sent(request)
+        reply = sent_once(request, COMPOSE_SET_TIMEOUT_S)
     except SentUnknown as error:
         return fail("%s. The request was sent and is not repeated; %s" % (error, COMPOSE_SET_CHANGED_NOTE))
     if reply.get("ok") is not True:
@@ -1532,9 +1663,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "download": mail_download, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "download": mail_download, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set, "draft-show": mail_draft_show, "send": mail_send}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, save-attachment, download, compose, compose-set, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, save-attachment, download, compose, compose-set, contacts, draft, draft-show, send, archive, trash or move")
     return handler(words[1:])
 
 
