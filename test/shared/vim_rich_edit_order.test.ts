@@ -198,6 +198,21 @@ test("markup that the page puts back after the undo ends the run too", async () 
   assert.equal(press(a), IN_THE_WAY);
 });
 
+test("an edit by a page script, which sends no beforeinput, leaves nothing of a box that was just undone", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b, c] = [box("a0"), box("b0"), box("c0")];
+  edit(c, "c1");
+  edit(a, "a1");
+  edit(b, "b1");
+  assert.equal(press(b), b);
+  edit(a, "a2", { type: "formatBold", is_own: false, is_heard_before: false });
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+  assert.equal(press(a), a);
+  assert.equal(press(a), "", "the next step is the third box's");
+  assert.equal(press(c), c);
+});
+
 test("two new rows at one caret are one step, so the run ends with the markup before it", async () => {
   const { box, order, real, edit, press } = await open_page();
   const [a, b] = [box("a0"), box("b0")];
