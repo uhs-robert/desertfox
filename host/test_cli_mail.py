@@ -1,6 +1,7 @@
 """Tests of `desertfox --app thunderbird mail ...`: the requests, the plain and JSON output, the nonce envelope around
 sender text, refusals and bad usage, against a fake socket and once against the real Thunderbird host."""
 import base64
+import contextlib
 import io
 import json
 import os
@@ -1024,6 +1025,128 @@ class ComposeSetCliTest(MailCliCase):
         self.assertNotEqual(first, second)
         self.assertEqual([self.read_file(first), self.read_file(second)], ["first", "second"])
         self.assertEqual(self.saved_files(), sorted([first, second]))
+
+    def old_file(self, number, mtime=None, name=None):
+        """A file of replaced text from an earlier run; a higher number is newer."""
+        path = os.path.join(self.runtime, "desertbird", name or "compose-previous-20260101T000000-%08x.txt" % number)
+        with open(path, "w") as old:
+            old.write("old %d" % number)
+        seconds = 1_000_000 + number if mtime is None else mtime
+        os.utime(path, (seconds, seconds))
+        return path
+
+    def set_text_in_process(self):
+        cli = load_script("desertfox")
+        out, err = io.StringIO(), io.StringIO()
+        body = self.body_file(b"x")
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            code = cli.main(["--app", "thunderbird", "mail", "compose-set", "--revision", self.REVISION, "--body-file", body])
+        return subprocess.CompletedProcess([], code, out.getvalue(), err.getvalue())
+
+    def test_only_the_newest_twenty_are_kept_the_new_one_among_them(self):
+        self.serve(self.ok_reply())
+        # Creation order is the reverse of age for half of them, so the listing order cannot pass for the age order.
+        old = {number: self.old_file(number) for number in [*range(15, 30), *range(14, -1, -1)]}
+        new = self.printed_path(self.set_text())
+        self.assertEqual(self.saved_files(), sorted([new, *(old[number] for number in range(11, 30))]))
+
+    def test_the_twentieth_file_deletes_nothing_and_the_next_one_deletes_the_oldest(self):
+        self.serve(self.ok_reply(), self.ok_reply())
+        old = [self.old_file(number) for number in range(19)]
+        first = self.printed_path(self.set_text())
+        self.assertEqual(self.saved_files(), sorted([first, *old]))
+        second = self.printed_path(self.set_text())
+        self.assertEqual(self.saved_files(), sorted([first, second, *old[1:]]))
+
+    def test_equal_times_and_times_ahead_of_the_clock_still_keep_twenty_with_the_new_one(self):
+        self.serve(self.ok_reply())
+        old = [self.old_file(number, mtime=4_000_000_000) for number in range(25)]
+        new = self.printed_path(self.set_text())
+        self.assertEqual(self.saved_files(), sorted([new, *old[6:]]))
+
+    def test_only_regular_files_with_the_exact_name_are_deleted(self):
+        self.serve(self.ok_reply())
+        folder = os.path.join(self.runtime, "desertbird")
+        foreign = [self.old_file(0, mtime=1, name=name) for name in (
+            "notes.txt", "compose-previous-mine.txt", "compose-previous-20260101T000000-0000000A.txt",
+            "compose-previous-20260101T000000-00000000.txt.bak", "compose-previous-20260101T000000-000000000.txt",
+            "xcompose-previous-20260101T000000-00000000.txt", "compose-previous-2026010\u0661T000000-00000000.txt")]
+        outside = os.path.join(self.runtime, "outside.txt")
+        with open(outside, "w") as target:
+            target.write("keep")
+        os.utime(outside, (1, 1))
+        link = os.path.join(folder, "compose-previous-20260101T000000-ffffffff.txt")
+        os.symlink(outside, link)
+        os.utime(link, (1, 1), follow_symlinks=False)
+        subfolder = os.path.join(folder, "compose-previous-20260101T000000-eeeeeeee.txt")
+        os.mkdir(subfolder)
+        os.utime(subfolder, (1, 1))
+        old = [self.old_file(number) for number in range(25)]
+        new = self.printed_path(self.set_text())
+        self.assertTrue(os.path.islink(link) and os.path.isdir(subfolder))
+        self.assertEqual(self.read_file(outside), "keep")
+        kept = [os.path.basename(path) for path in (*foreign, link, subfolder, new, *old[6:])]
+        self.assertEqual(sorted(os.listdir(folder)), sorted([*kept, "bridge.sock"]))
+
+    def test_a_file_that_is_gone_or_cannot_be_deleted_changes_neither_the_output_nor_the_exit_code(self):
+        self.serve(self.ok_reply(), self.ok_reply())
+        real_unlink = os.unlink
+        for failure in (FileNotFoundError, PermissionError):
+            with self.subTest(failure=failure.__name__):
+                old = [self.old_file(number) for number in range(25)]
+
+                def unlink(path, *args, **kwargs):
+                    if path == old[3]:
+                        raise failure(path)
+                    real_unlink(path, *args, **kwargs)
+
+                with mock.patch.object(os, "unlink", unlink):
+                    done = self.set_text_in_process()
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                new = self.printed_path(done)
+                self.assertEqual(self.saved_files(), sorted([new, old[3], *old[6:]]))
+                for path in self.saved_files():
+                    real_unlink(path)
+
+    def test_a_file_that_vanishes_between_the_listing_and_its_stat_is_passed_over(self):
+        self.serve(self.ok_reply())
+        old = [self.old_file(number) for number in range(25)]
+        real_scandir = os.scandir
+
+        @contextlib.contextmanager
+        def scandir(folder):
+            with real_scandir(folder) as entries:
+                listed = list(entries)
+            os.unlink(old[24])
+            yield iter(listed)
+
+        with mock.patch.object(os, "scandir", scandir):
+            done = self.set_text_in_process()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.saved_files(), sorted([self.printed_path(done), *old[5:24]]))
+
+    def test_a_folder_that_cannot_be_listed_still_prints_the_saved_path(self):
+        self.serve(self.ok_reply())
+        with mock.patch.object(os, "scandir", side_effect=PermissionError("no")):
+            done = self.set_text_in_process()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.read_file(self.printed_path(done)), "old text")
+
+    def test_nothing_is_deleted_when_the_new_text_cannot_be_saved(self):
+        # A lone surrogate cannot be encoded, so the save fails while the folder stays writable.
+        self.serve(self.ok_reply("\ud800"))
+        old = [self.old_file(number) for number in range(25)]
+        done = self.set_text()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("could not be saved", done.stderr)
+        self.assertEqual(self.saved_files(), sorted(old))
+
+    def test_a_reply_with_a_bad_revision_also_keeps_only_twenty(self):
+        self.serve({"ok": True, "revision": "bad", "previous_own_text": "keep me"})
+        old = [self.old_file(number) for number in range(25)]
+        done = self.set_text()
+        new = re.fullmatch(r"previous_text_file: (.+)\n", done.stdout).group(1)
+        self.assertEqual(self.saved_files(), sorted([new, *old[6:]]))
 
     def test_a_name_that_is_taken_is_never_overwritten(self):
         cli = load_script("desertfox")
