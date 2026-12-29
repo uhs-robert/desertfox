@@ -3,7 +3,7 @@
 import type { History } from "../vim_session/vim_history.ts";
 import { cuts_of, run_command } from "./box.ts";
 import type { RichBox, RichCommand } from "./box.ts";
-import { drop_run_above, edits_heard, is_buried, newest_run } from "./edit_order.ts";
+import { drop_run_above, is_buried, newest_run, sure_steps_made } from "./edit_order.ts";
 import type { RichWindow } from "./text.ts";
 
 // Firefox types a blank at the edge of a row as a no-break space, also where the place had a plain one.
@@ -37,10 +37,10 @@ export function retype(win: RichWindow, box: RichBox, history: History, is_undo:
   };
   if (marks_of(form) === marks_of(goal_form)) {
     const below = newest_run();
-    const edits_before = edits_heard;
-    // The page can move the focus at an input event, and the rest of the text would go into the other box. Lexical takes an edit into its text even from a cancelled event, so it must not hear of it.
+    const steps_before = sure_steps_made;
+    // The page can move the focus at an input event, and the rest of the text would go into the other box, or into a form field inside this one. Lexical takes an edit into its text even from a cancelled event, so it must not hear of it.
     const keep_out = (event: Event): void => {
-      if (!event.isTrusted || event.composedPath().includes(host)) return;
+      if (event.composedPath()[0] === host) return;
       event.stopImmediatePropagation();
       event.preventDefault();
     };
@@ -58,11 +58,11 @@ export function retype(win: RichWindow, box: RichBox, history: History, is_undo:
         history.at_ = to;
         return true;
       }
-      // Not one step more than the typing made, or it would be one of the other box.
-      for (let left = edits_heard - edits_before; left-- && !is_restored() && run_over_all("undo"); );
+      // Never a step more than the typing made, because the next one is the other box's. The count can be too low, and the old text is then typed.
+      for (let left = sure_steps_made - steps_before; left-- && !is_restored() && run_over_all("undo"); );
       if (is_restored() && !box.undo_broke_off_) drop_run_above(below);
       else {
-        // Firefox can break off its undo of a new row and leave the text half changed. It was never seen to right after the typing, only once the page had run in between.
+        // Steps are left, or Firefox broke off its undo of a new row and left the text half changed. It was never seen to do that right after the typing, only once the page had run in between.
         run_over_all("insertText", value);
         leave_page_history();
       }
@@ -71,12 +71,10 @@ export function retype(win: RichWindow, box: RichBox, history: History, is_undo:
       box.setSelectionRange(caret, caret);
     }
     box.undo_broke_off_ = false;
-    // The page could redo the typing that was taken back.
-    if (!places[at + 1]?.way_.typed_) {
-      places.length = at + 1;
-      history.barred_ = box.value;
-    }
+    // The page would redo the typing that was taken back, so the newer places are reached by typing too.
+    for (const { way_ } of places.slice(at + 1)) way_.typed_ = true;
+    history.barred_ = box.value;
   }
-  box.refusal_ = is_restored() ? `Cannot be ${is_undo ? "undone" : "redone"} after the edits in another box` : "The text changed";
+  box.refusal_ = is_restored() ? "Not possible after the edits in another box" : "The text changed";
   return false;
 }

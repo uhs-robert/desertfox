@@ -10,22 +10,21 @@ import { retype } from "../../src/shared/vim_rich/retype.ts";
 import type { TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
 import { create_session } from "../../src/shared/vim_session/session.ts";
 
-const NOT_UNDONE = "Cannot be undone after the edits in another box";
-const NOT_REDONE = "Cannot be redone after the edits in another box";
+const NOT_POSSIBLE = "Not possible after the edits in another box";
 const IN_THE_WAY = "Edits in another box are in the way";
 
 type Char = { char: string; is_bold: boolean };
-type Host = HTMLElement & { chars: Char[]; attribute: string; text: { data: string }; isConnected: boolean };
+type Host = HTMLElement & { chars: Char[]; attribute: string; left_behind: string; text: { data: string }; isConnected: boolean };
 // `tears` is a row split whose undo the browser breaks off: the rows are one again, but the step stays, with no event and no selection. Taken again, it puts a part in twice.
-type Step = { host: Host; before: Char[]; after: Char[]; tears?: boolean };
+type Step = { host: Host; input_type: string; before: Char[]; after: Char[]; tears?: boolean };
 type PageEvent = { type: string; inputType: string; data: string | undefined; isTrusted: boolean; defaultPrevented: boolean; is_stopped: boolean; composedPath: () => unknown[]; preventDefault: () => void; stopImmediatePropagation: () => void };
 type Listener = (event: PageEvent) => void;
 
 const chars_of = (text: string, is_bold = false): Char[] => [...text].map((char) => ({ char, is_bold }));
 const text_of = (chars: Char[]): string => chars.map(({ char }) => char).join("");
-const html_of = ({ chars, attribute }: Host): string => {
+const html_of = ({ chars, attribute, left_behind }: Host): string => {
   const marked = chars.map(({ char, is_bold }) => (char === "\n" ? `</p><p>` : is_bold ? `<b>${char}</b>` : char)).join("");
-  return `<p${attribute}>${marked.replaceAll("</b><b>", "")}</p>`;
+  return `<p${attribute}>${marked.replaceAll("</b><b>", "")}</p>${left_behind}`;
 };
 
 // `*` around a text makes it bold.
@@ -35,17 +34,22 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
   const selection = { node: null as unknown, start: 0, end: 0 };
   const done: Step[] = [];
   let undone: Step[] = [];
+  // Where the last new row left the caret.
+  let row_caret = -1;
   const page = {
     // What the page itself does at each event, after the listeners of the extension.
     on_event: (_event: PageEvent, _host: Host): void => {},
     // The browser breaks off its undo of the oldest row split of the next edit.
     tears_next_split: false,
+    // The page moved the focus to a form field inside the first box, and what went into that field.
+    is_in_field: false,
+    field_text: "",
     log: [] as string[],
   };
   const make_host = (marked: string, is_editor: boolean): Host => {
     const chars = marked.split("*").flatMap((part, nth) => chars_of(part, nth % 2 === 1));
     const text = { nodeType: 3, data: text_of(chars), parentElement: null as unknown, parentNode: null as unknown, get length() { return this.data.length; } };
-    const host = { nodeType: 1, localName: "div", childNodes: [text], chars, attribute: "", text, isConnected: true, contains: (node: unknown) => node === text || node === host, closest: (selector: string) => (is_editor && selector.includes(".ProseMirror") ? host : null), getAttribute: () => null, querySelectorAll: () => [], dispatchEvent: () => true };
+    const host = { nodeType: 1, localName: "div", childNodes: [text], chars, attribute: "", left_behind: "", text, isConnected: true, contains: (node: unknown) => node === text || node === host, closest: (selector: string) => (is_editor && selector.includes(".ProseMirror") ? host : null), getAttribute: () => null, querySelectorAll: () => [], dispatchEvent: () => true };
     text.parentElement = text.parentNode = host;
     Object.defineProperty(text, "isConnected", { get: () => host.isConnected });
     Object.defineProperty(host, "innerHTML", { get: () => html_of(host as unknown as Host) });
@@ -56,6 +60,7 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
   let focused = a;
   const host_of = (node: unknown): Host => ([a, b].find((host) => host.contains(node as Node)) ?? a);
   const select = (node: unknown, start: number, end: number): void => {
+    page.is_in_field = false;
     // A selection in a box moves the focus there. The model keeps it in the one text node, also where that is empty.
     focused = host_of(node);
     Object.assign(selection, { node: focused.text, start, end });
@@ -65,8 +70,8 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
     host.text.data = text_of(chars);
     for (const observer of changed) observer.has_changes ||= observer.host === host;
   };
-  const fire = (type: string, inputType: string, host: Host, data?: string): boolean => {
-    const event: PageEvent = { type, inputType, data, isTrusted: true, defaultPrevented: false, is_stopped: false, composedPath: () => [host], preventDefault: () => void (event.defaultPrevented = type === "beforeinput"), stopImmediatePropagation: () => void (event.is_stopped = true) };
+  const fire = (type: string, inputType: string, host: Host, data?: string, path: unknown[] = [host]): boolean => {
+    const event: PageEvent = { type, inputType, data, isTrusted: true, defaultPrevented: false, is_stopped: false, composedPath: () => path, preventDefault: () => void (event.defaultPrevented = type === "beforeinput"), stopImmediatePropagation: () => void (event.is_stopped = true) };
     page.log.push(`${type === "input" ? "" : "before "}${host === a ? "a" : "b"} ${inputType}`);
     for (const [heard, listener] of [...listeners]) if (heard === type && !event.is_stopped) listener(event);
     if (!event.is_stopped) page.on_event(event, host);
@@ -74,12 +79,21 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
   };
   const edit = (inputType: string, insert: string): boolean => {
     const host = focused;
+    if (page.is_in_field) {
+      if (fire("beforeinput", inputType, host, insert, [{ localName: "input" }, host])) page.field_text += insert;
+      return true;
+    }
     if (!fire("beforeinput", inputType, host, insert)) return false;
     const [start, end] = host.contains(selection.node as Node) ? [Math.min(selection.start, selection.end), Math.max(selection.start, selection.end)] : [0, 0];
     if (start === end && !insert) return false;
-    const step: Step = { host, before: host.chars, after: [...host.chars.slice(0, start), ...chars_of(insert), ...host.chars.slice(end)] };
+    const step: Step = { host, input_type: inputType, before: host.chars, after: [...host.chars.slice(0, start), ...chars_of(insert), ...host.chars.slice(end)] };
     if (page.tears_next_split && insert === "\n") [step.tears, page.tears_next_split] = [true, false];
-    done.push(step);
+    // New rows at one caret are one step.
+    const last = done.at(-1);
+    const joins = last?.host === host && last.input_type === inputType && inputType === "insertParagraph" && start === end && start === row_caret;
+    if (joins) last.after = step.after;
+    else done.push(step);
+    row_caret = inputType === "insertParagraph" ? start + 1 : -1;
     undone = [];
     put(host, step.after);
     select(host.text, start + insert.length, start + insert.length);
@@ -161,7 +175,10 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
     // The model has no layout to scroll.
     delete box.reveal_;
   }
-  win.addEventListener("beforeinput", (event) => before_edit(box_of(event.composedPath()[0] as Host)));
+  win.addEventListener("beforeinput", (event) => {
+    const box = boxes.get(event.composedPath()[0] as Host);
+    if (box) before_edit(box);
+  });
   win.addEventListener("input", (event) => after_edit(box_of(event.composedPath()[0] as Host), event.inputType, selection.node as Node));
   let is_inserting = false;
   let toast: string | undefined;
@@ -280,7 +297,7 @@ test("the caret goes to the start of the change, and stays where it was after a 
   assert.equal(page.caret(), 10);
   await page.press("0wdw");
   page.type(page.b, "new");
-  await walks(page, [["0ll", "<p>abc ghi</p>"], ["u", "<p>abc ghi</p>", NOT_UNDONE]]);
+  await walks(page, [["0ll", "<p>abc ghi</p>"], ["u", "<p>abc ghi</p>", NOT_POSSIBLE]]);
   assert.equal(page.caret(), 2);
 });
 
@@ -290,7 +307,7 @@ test("where typing would lose a bold word, u types nothing and refuses, also for
   await page.press("wdw");
   page.type(page.b, "new");
   page.page.log.length = 0;
-  await walks(page, [["u", "<p>bc ghi</p>", NOT_UNDONE], ["3u", "<p>bc ghi</p>", NOT_UNDONE], ["<C-r>", "<p>bc ghi</p>", "Nothing to redo"]]);
+  await walks(page, [["u", "<p>bc ghi</p>", NOT_POSSIBLE], ["3u", "<p>bc ghi</p>", NOT_POSSIBLE], ["<C-r>", "<p>bc ghi</p>", "Nothing to redo"]]);
   assert.deepEqual(page.page.log, []);
   // The editor drew that text again, as after a message is sent.
   page.b.isConnected = false;
@@ -329,7 +346,7 @@ for (const [name, on_event] of [
     for (let presses = 1; presses < 4; presses++) {
       await page.press("$");
       page.page.log.length = 0;
-      assert.equal(await page.press("u"), NOT_UNDONE);
+      assert.equal(await page.press("u"), NOT_POSSIBLE);
       assert.equal(page.caret(), 2);
       const count = (pattern: RegExp): number => page.page.log.filter((line) => pattern.test(line)).length;
       assert.equal(count(/^a historyUndo/), count(/^a (insert|delete)/), "each step is taken back");
@@ -350,11 +367,65 @@ test("a refused try right after a u by the page's own undo keeps the edits of th
   page.type(page.b, "more");
   await walks(page, [["0x", "<p>ne</p>"], ["u", "<p>one</p>"]]);
   page.page.on_event = cancels;
-  await walks(page, [["u", "<p>one</p>", NOT_UNDONE], ["u", "<p>one</p>", NOT_UNDONE]]);
+  await walks(page, [["u", "<p>one</p>", NOT_POSSIBLE], ["u", "<p>one</p>", NOT_POSSIBLE]]);
   assert.equal(newest_run()?.box_.host_, page.b);
   // A new command has the page's undo for itself, and nothing below it.
   page.page.on_event = () => {};
   await walks(page, [["x", "<p>ne</p>"], ["u", "<p>one</p>"], ["u", "<p>one</p><p>two</p>"]]);
+});
+
+test("a refused try takes back no more steps than the browser made of its edits, where it joined the new rows and the page left something behind", async (t) => {
+  const page = open_page(t, "one\n\n\n\n\ntwo");
+  await page.press("jdG");
+  assert.equal(page.a.innerHTML, "<p>one</p>");
+  page.type(page.b, "new");
+  page.page.on_event = (event, host) => {
+    if (event.type === "input" && event.inputType === "insertText" && host === page.a) page.a.left_behind = "<i></i>";
+  };
+  assert.equal(await page.press("u"), "The text changed");
+  assert.deepEqual([page.a.innerHTML, page.b.innerHTML], ["<p>one</p><i></i>", "<p>newother</p>"]);
+});
+
+test("a page that moves the focus into a form field inside the box gets no text there", async (t) => {
+  const page = open_page(t, "one\ntwo\nthree");
+  await page.press("jdj");
+  page.type(page.b, "new");
+  page.page.on_event = (event, host) => {
+    if (event.type === "input" && host === page.a) page.page.is_in_field = true;
+  };
+  await walks(page, [["u", "<p>one</p>", NOT_POSSIBLE]]);
+  assert.equal(page.page.field_text, "");
+});
+
+test("a refused u keeps what Ctrl+R can bring back", async (t) => {
+  const page = open_page(t, "one\ntwo");
+  await page.press("jdd");
+  page.type(page.b, "new");
+  // The new row goes in, which clears what the browser could redo, and then the text of it does not.
+  page.page.on_event = (event) => {
+    if (event.type === "beforeinput" && event.data === "two") event.preventDefault();
+  };
+  await walks(page, [["0xx", "<p>e</p>"], ["2u", "<p>one</p>"], ["u", "<p>one</p>", NOT_POSSIBLE], ["u", "<p>one</p>", NOT_POSSIBLE], ["<C-r>", "<p>ne</p>"], ["<C-r>", "<p>e</p>"], ["<C-r>", "<p>e</p>", "Nothing to redo"], ["2u", "<p>one</p>"]]);
+  // A new command drops it, as always.
+  await walks(page, [["$x", "<p>on</p>"], ["<C-r>", "<p>on</p>", "Nothing to redo"]]);
+});
+
+// Each refusal over a new row takes back one step more than the order counted for it, so in the end the run of the typing before them looks undone.
+test("many refusals after a typed u and Ctrl+R never leave the oldest edits of this box on top of the other one's", async (t) => {
+  const page = open_page(t, "one\ntwo");
+  await page.press("cjxyz<Escape>");
+  page.type(page.b, "new");
+  await walks(page, [["u", "<p>one</p><p>two</p>"], ["<C-r>", "<p>xyz</p>"]]);
+  page.page.on_event = (event) => {
+    if (event.type !== "beforeinput" || event.data !== "two") return;
+    event.preventDefault();
+    page.insert("Q");
+  };
+  for (let presses = 1; presses < 8; presses++) {
+    await walks(page, [["u", "<p>xyz</p>", NOT_POSSIBLE]]);
+    const run = newest_run()!;
+    assert.ok(run.is_typed_back_ || run.box_.host_ === page.b, `after press ${presses}`);
+  }
 });
 
 test("a page that leaves an attribute behind at each edit gets no step of the other box taken by the next u", async (t) => {
@@ -365,7 +436,7 @@ test("a page that leaves an attribute behind at each edit gets no step of the ot
     if (event.type === "input" && host === page.a) page.a.attribute = ' data-seen="1"';
   };
   const left = '<p data-seen="1">one</p>';
-  await walks(page, [["u", left, NOT_UNDONE], ["u", left, NOT_UNDONE], ["<C-r>", left, "Nothing to redo"], ["u", left, NOT_UNDONE]]);
+  await walks(page, [["u", left, NOT_POSSIBLE], ["u", left, NOT_POSSIBLE], ["<C-r>", left, "Nothing to redo"], ["u", left, NOT_POSSIBLE]]);
 });
 
 test("a Ctrl+R that the page refuses leaves the older text, and works once the page takes it", async (t) => {
@@ -376,7 +447,7 @@ test("a Ctrl+R that the page refuses leaves the older text, and works once the p
   await page.press("u");
   const older = page.a.innerHTML;
   page.page.on_event = cancels;
-  await walks(page, [["<C-r>", older, NOT_REDONE], ["<C-r>", older, NOT_REDONE]]);
+  await walks(page, [["<C-r>", older, NOT_POSSIBLE], ["<C-r>", older, NOT_POSSIBLE]]);
   page.page.on_event = () => {};
   await walks(page, [["<C-r>", older.replace("one</p>", "one</p><p>x</p>")], ["u", older]]);
 });
@@ -397,7 +468,7 @@ for (const [name, keys, typed] of [
     page.page.on_event = (event) => {
       if (event.type === "beforeinput" && event.inputType === "insertText" && event.data === "two") event.preventDefault();
     };
-    await walks(page, [["u", typed!, NOT_UNDONE], ["u", typed!, NOT_UNDONE], ["<C-r>", typed!, "Nothing to redo"]]);
+    await walks(page, [["u", typed!, NOT_POSSIBLE], ["u", typed!, NOT_POSSIBLE], ["<C-r>", typed!, "Nothing to redo"]]);
     page.page.on_event = () => {};
     const [older, first] = ["<p>ne</p><p>two</p><p>three</p>", "<p>one</p><p>two</p><p>three</p>"];
     await walks(page, [["u", older], ["u", first], ["u", first, "Nothing to undo"], ["2<C-r>", typed!]]);

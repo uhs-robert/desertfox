@@ -1007,7 +1007,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await boxes.go("a");
     return { ...boxes, press_a: (keys, markup, toast) => boxes.press(keys, [markup, p("newuvwxyz")], toast) };
   }
-  const NOT_UNDONE = "Cannot be undone after the edits in another box";
+  const NOT_POSSIBLE = "Not possible after the edits in another box";
 
   await run_case("two boxes: after typing in an editor with a history of its own, u here types each older text back, Ctrl+R the newer one, and the editor keeps its text", async () => {
     const [first, changed, last] = [p("abc def") + p("row"), p("xy def") + p("row"), p("xy def")];
@@ -1028,8 +1028,8 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   await run_case("two boxes: beside such an editor, a u that would lose a bold word changes nothing, and gives it back once the editor has drawn its text again", async () => {
     const [first, changed] = ["<p>abc <b>def</b> ghi</p>", "<p>abc ghi</p>"];
     const { press_a, press } = await beside_editor("rich_beside_editor_bold", first, [[["w", "d", "w"], changed]]);
-    await press_a(["u"], changed, NOT_UNDONE);
-    await press_a(["u"], changed, NOT_UNDONE);
+    await press_a(["u"], changed, NOT_POSSIBLE);
+    await press_a(["u"], changed, NOT_POSSIBLE);
     await press_a(CTRL("r"), changed, "Nothing to redo");
     await in_active_tab(`document.getElementById("b").innerHTML = "<p><br></p>"; 0`);
     await press(["u"], [first, "<p><br></p>"]);
@@ -1043,10 +1043,33 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       const { press_a, go } = await beside_editor(`rich_beside_editor_${name.split(" ")[0]}`, p("one") + p("two") + p("three"), [[["j", "d", "j"], p("one")]]);
       await in_active_tab(`${script}; 0`);
       for (const _ of [1, 2]) {
-        await press_a(["u"], p("one"), NOT_UNDONE);
+        await press_a(["u"], p("one"), NOT_POSSIBLE);
         await go("a");
       }
     });
+
+  // Firefox makes one undo step of the blank rows, and the mark keeps the box from looking restored.
+  await run_case("two boxes: beside such an editor, a refused u over blank rows takes back none of the editor's text, also where the page leaves a mark in the box", async () => {
+    const { press_a } = await beside_editor("rich_beside_editor_blank", p("one") + p("<br>").repeat(4) + p("two"), [[["j", "d", "G"], p("one")]]);
+    await in_active_tab(`document.getElementById("a").addEventListener("input", (event) => { if (event.inputType === "insertText" && !document.querySelector("#a i")) document.getElementById("a").append(document.createElement("i")); }); 0`);
+    await press_a(["u"], `${p("one")}<i></i>`, "The text changed");
+  });
+
+  await run_case("two boxes: beside such an editor, a page that moves the focus into a field inside this box gets no text there", async () => {
+    const field = p('<input id="inner">');
+    const { press_a } = await beside_editor("rich_beside_editor_field", `<p>one<br>two</p>${field}`, [[["j", "c", "c", "x", ...ESCAPE], `<p>one<br>x</p>${field}`]]);
+    await in_active_tab(`document.getElementById("a").addEventListener("input", (event) => { if (event.target.id === "a") document.getElementById("inner").focus(); }); 0`);
+    await press_a(["u"], `<p>one<br>x</p>${field}`, NOT_POSSIBLE);
+    expect((await in_active_tab(`document.getElementById("inner").value`)) === "", "the field took the text");
+  });
+
+  await run_case("two boxes: beside such an editor, Ctrl+R after a refused u still brings the newest command back", async () => {
+    const { press_a } = await beside_editor("rich_beside_editor_redo", '<p>one</p><p class="k">two</p>', [[["j", "d", "d"], p("one")]]);
+    await press_a(["0", "x"], p("ne"));
+    await press_a(["u"], p("one"));
+    await press_a(["u"], p("one"), NOT_POSSIBLE);
+    await press_a(CTRL("r"), p("ne"));
+  });
 
   await run_case("two boxes: beside such an editor, a third box goes back too, below the text that u typed here", async () => {
     const page_id = "rich_beside_editor_third";
