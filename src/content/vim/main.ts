@@ -27,11 +27,11 @@ declare const browser: MessagingBrowser;
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
-// `desertfox_insert` is what the `text` bundle reads of the insert of the session, to record its keys for a macro.
+// `desertfox_insert` is what the `text` bundle reads of the insert of the session, to record its keys for a macro, and where `vim_editor` reports the typing no `input` event follows.
 // `desertfox_editor` is the `vim_editor` bundle, once loaded: the same for a code editor, whose hidden textarea is no box of the text, and for a Slate editor.
 type BoxHook = { box_: (field: Element) => TextBox | undefined };
 type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps; desertfox_insert?: InsertView };
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps; desertfox_insert?: InsertView & { count_input_: (event: Event) => void } };
 const page = window as unknown as VimWindow;
 
 // A field the direct adapter reads is its own box. For the other kinds the box comes from the bundle that holds it: `vim_virtual` where `selectionStart` is null, `vim_rich` where the field has none. Undefined until that bundle is in.
@@ -75,7 +75,7 @@ function commands(host: PageHostApi): void {
   let is_playing: true | undefined;
   const is_secret = (_box?: TextBox, field = host.focused_()) => is_secret_field(field);
   const is_editor_ = () => kind_of(host.focused_()!) === "editor";
-  page.desertfox_insert = { insert_: () => (is_secret() ? undefined : session.open_insert_()), is_playing_: () => !!is_playing };
+  page.desertfox_insert = { insert_: () => (is_secret() ? undefined : session.open_insert_()), is_playing_: () => !!is_playing, count_input_: (event) => session.count_input_(event) };
   const press = create_insert_press({
     exec_: exec,
     is_editor_,

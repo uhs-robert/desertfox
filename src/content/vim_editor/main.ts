@@ -6,7 +6,7 @@ import { accepts, create_editor_box, run_editor_command } from "./box.ts";
 import type { EditorBox } from "./box.ts";
 import { editor_of } from "./find.ts";
 
-type EditorWindow = { desertfox_insert?: { insert_: () => { inputs: number } | undefined }; desertfox_host?: PageHostApi; desertfox_editor?: { box_: (field: Element) => EditorBox | undefined; exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean | undefined } };
+type EditorWindow = { desertfox_insert?: { count_input_: (event: Event) => void }; desertfox_host?: PageHostApi; desertfox_editor?: { box_: (field: Element) => EditorBox | undefined; exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean | undefined } };
 const page = window as unknown as EditorWindow;
 
 function start(host: PageHostApi): void {
@@ -27,10 +27,9 @@ function start(host: PageHostApi): void {
       return box && run_editor_command(found.adapter, found.root, command, text, box);
     },
   };
-  // Slate cancels the typing it takes, so no `input` event follows for the session to count. Its insert counts the events here, and an undo then knows how many steps it can be.
-  window.addEventListener("beforeinput", () => {
-    const insert = host.focused_()?.matches(SLATE_HOST) && page.desertfox_insert?.insert_();
-    if (insert) insert.inputs++;
+  // Slate cancels the typing it takes, so no `input` event follows. The session hears of that typing here: how many steps an undo can be, and that a refused redo is open again.
+  window.addEventListener("beforeinput", (event) => {
+    if (host.focused_()?.matches(SLATE_HOST)) page.desertfox_insert?.count_input_(event);
   }, true);
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
   host.register_handler_("vim_editor.ready", () => {});
