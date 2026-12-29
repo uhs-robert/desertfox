@@ -164,9 +164,9 @@ const DRIVE_LIST_ITEM = '[role="grid"] [role="row"][data-id]';
 const DRIVE_ANY_ITEM = `${DRIVE_GRID_ITEM}, ${DRIVE_LIST_ITEM}`;
 // Each key runs only while the page shows a file of its view, so a page with no file keeps the plain scroll.
 const drive_move = (guard: string, direction: "down" | "up" | "left" | "right", intent: string): BoundInvocation => ({ ...item_step(guard, undefined, direction), when_present: guard, intent });
-// Enter opens the selected file, but the sent Enter is not trusted, so a focused control ignores it. The guard fails while a dialog holds focus (rename, share, move) or while focus sits on a button, link or role=button inside a file (Tab in item mode puts it there), and `otherwise = "page"` gives the real key to that control instead of the mode's own open. A mounted dialog that is hidden holds no focus and does not count.
+// Enter opens the selected file, but the sent Enter is not trusted, so a focused control ignores it. The guard fails while a dialog holds focus (rename, share, move) or while focus sits on a button, link or role=button inside a file (Tab in item mode puts it there), or on any link of the page (a page search puts it there), and `otherwise = "page"` gives the real key to that control instead of the mode's own open. A mounted dialog that is hidden holds no focus and does not count.
 const DRIVE_FOCUSED_CONTROL = ':is(button, a[href], [role="button"]):focus';
-const DRIVE_FILES_WITHOUT_FOCUSED_CONTROL = [DRIVE_GRID_ITEM, DRIVE_LIST_ITEM].map((item) => `body:not(:has([role="dialog"]:focus-within)):not(:has(${item} ${DRIVE_FOCUSED_CONTROL})) ${item}`).join(", ");
+const DRIVE_FILES_WITHOUT_FOCUSED_CONTROL = [DRIVE_GRID_ITEM, DRIVE_LIST_ITEM].map((item) => `body:not(:has([role="dialog"]:focus-within, a[href]:focus)):not(:has(${item} ${DRIVE_FOCUSED_CONTROL})) ${item}`).join(", ");
 // A list has one file per row, so h and l keep the plain sideways scroll there, which a narrow window needs.
 const DRIVE_BIND: BindingTable = {
   j: drive_move(DRIVE_ANY_ITEM, "down", "Move to the file below (scrolls the page when no file shows)"),
