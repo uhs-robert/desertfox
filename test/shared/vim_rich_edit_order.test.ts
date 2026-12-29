@@ -462,7 +462,7 @@ test("after a page button's format, edits that cancel each other out stay in the
   edit(b, "b1 and a row", ENTER);
   assert.equal(press(b), b);
   assert.equal(press(a), IN_THE_WAY);
-  assert.equal(press(b), b);
+  assert.equal(press(b), "", "only one step is sure, so the next could be the button's");
   assert.equal(press(a), IN_THE_WAY);
 });
 
@@ -499,4 +499,99 @@ test("the input that an input method sends with no beforeinput after it composed
   assert.equal(press(b), b);
   assert.equal(press(b), "");
   assert.equal(press(a), a);
+});
+
+// Vim's own edits join no other step, so each of these three is one.
+const type_a_row = (edit: Awaited<ReturnType<typeof open_page>>["edit"], box: Box, from: string): void => {
+  edit(box, `${from}1`, TYPED);
+  edit(box, `${from}1/`, { type: "insertParagraph" });
+  edit(box, `${from}1/2`, TYPED);
+};
+
+test("a page button's format in one box leaves the end of the typing in another box to be seen", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(b, "b1", BUTTON);
+  type_a_row(edit, a, "a0");
+  for (let count = 0; count < 3; count++) assert.equal(press(a), a);
+  assert.equal(press(a), "", "no step of the other box");
+  assert.equal(press(b), b);
+});
+
+test("the next message after a page cleared one that a button's script began ends once it is undone", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  const sent = { isConnected: true };
+  edit(b, "emoji", { is_heard_before: false, node: sent });
+  sent.isConnected = false;
+  b.form_ = "empty";
+  type_a_row(edit, b, "empty");
+  for (let count = 0; count < 3; count++) assert.equal(press(b), b);
+  assert.equal(press(b), "", "no step of the other box");
+  assert.equal(press(a), a);
+});
+
+test("a page button's format, typing with a new row and a second format are all taken back, and then the other box", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", BUTTON);
+  type_a_row(edit, b, "b1");
+  edit(b, "b2", BUTTON);
+  for (let count = 0; count < 5; count++) assert.equal(press(b), b);
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+});
+
+test("a new row and a Backspace over a button's format in another box take back one step, and then none", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(b, "b1", BUTTON);
+  edit(a, "a0 and a row", ENTER);
+  edit(a, "a0", BACKSPACE);
+  assert.equal(press(a), a);
+  assert.equal(press(a), "");
+  assert.equal(press(a), "");
+  assert.equal(b.form_, "b1");
+});
+
+type Op = { box: number; kind: "button" | "enter" | "delete" | "type" | Command; is_own: boolean };
+
+// The rounds of the sequence below where a key still takes a step of another box. Each goes wrong without any of the counting too, for the reasons that "Known limits" in docs/design/keys.md names, mostly edits that cancel each other out where one of them is not counted. Any other round fails, so take a number out once its order is safe, and add one only for an order that goes wrong without the change under test too.
+const KNOWN_WRONG_ROUNDS = [1208, 1624, 2626, 5365];
+
+test("random edits with page buttons and new rows: no key takes a step of another box outside the known rounds", async () => {
+  let state = 7919;
+  const below = (count: number): number => (state = (state * 48271) % 2147483647) % count;
+  const wrong: number[] = [];
+  for (let round = 0; round < 6000; round++) {
+    const box_count = 2 + below(2);
+    // Each order is drawn whole before it is played, so what one key does never changes the orders after it.
+    const ops = Array.from({ length: 6 + below(30) }, (): Op => {
+      const target = below(box_count);
+      const is_own = !below(2);
+      if (below(5) < 3) return { box: target, kind: (["button", "enter", "delete", "type", "type"] as const)[below(5)]!, is_own };
+      return { box: target, kind: below(4) ? "undo" : "redo", is_own };
+    });
+    const { box, edit, press, next } = await open_page();
+    const boxes = [box("x"), box("x"), box("x")];
+    for (const { box: at, kind, is_own } of ops) {
+      const target = boxes[at]!;
+      if (kind === "button") edit(target, `${target.form_}*`, BUTTON);
+      else if (kind === "enter") edit(target, `${target.form_}/`, { type: "insertParagraph", is_own });
+      else if (kind === "type") edit(target, `${target.form_}x`, { is_own });
+      else if (kind === "delete") {
+        if (target.form_.length > 1) edit(target, target.form_.slice(0, -1), { type: "deleteContentBackward", is_own });
+      } else {
+        const own = next(kind)?.box;
+        const answer = press(target, kind);
+        if (own !== target && typeof answer === "object") {
+          wrong.push(round);
+          break;
+        }
+      }
+    }
+  }
+  assert.deepEqual(wrong, KNOWN_WRONG_ROUNDS);
 });

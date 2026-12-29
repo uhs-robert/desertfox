@@ -28,9 +28,9 @@ let last_maker: string | undefined;
 export const own_edit = { is_on_: false };
 
 // The markup without the attributes that a page sets for itself and an undo leaves there. The browser's commands write none of them on an element that stays, so a format such as an alignment still shows. Tag by tag, because text can look like an attribute too.
-const own_markup = (form: string | undefined): string | undefined => form && form.replace(/<[^>]+/g, (tag) => tag.replace(/ (class|id|(data|aria)-[^=]+)="[^"]*"/g, ""));
+const own_markup = (form: Run["before_"]): Run["before_"] => form && form.replace(/<[^>]+/g, (tag) => tag.replace(/ (class|id|(data|aria)-[^=]+)="[^"]*"/g, ""));
 
-const elements_in = ({ host_ }: RichBox): Element[] => [...host_.querySelectorAll("*")];
+const elements_in = ({ host_ }: RichBox): Element[] => Array.from(host_.querySelectorAll("*"));
 
 const next_of = (runs: Run[]): Run | undefined => runs.at(-1);
 const is_next = (runs: Run[], box: RichBox): boolean => next_of(runs)?.box_ === box;
@@ -38,13 +38,13 @@ const last_own = (runs: Run[], box: RichBox): Run | undefined => runs.findLast((
 const is_gone = (run: Run | undefined): boolean => run?.node_.isConnected === false;
 
 // A paste or a put row can change a class too, but it brings new elements. A page that sets one keeps the element, and where it draws a new one the run stays in the way.
-const is_back = ({ box_, before_, positions_ }: Run): boolean => before_ === COUNTED || box_.form_ === before_ || (own_markup(box_.form_) === own_markup(before_) && elements_in(box_).every((element, at) => positions_!.get(element) === at));
+const is_back = ({ box_, before_, positions_ }: Run): boolean => box_.form_ === before_ || (own_markup(box_.form_) === own_markup(before_) && elements_in(box_).every((element, at) => positions_!.get(element) === at));
 
 // Ends the next run once an undo gave back the markup from before it. It is read as late as the next key, because the page can set a class back (an empty box with a placeholder) in its own listener for the undo.
 // An editor with a history of its own can show the old markup while its steps are still here, so only a run with a step undone by the browser ends.
 function end_if_undone(): void {
   const run = next_of(to_undo);
-  if (run && run === next_of(to_redo) && run.sure_ < 1 && is_back(run)) to_undo.pop();
+  if (run && run === next_of(to_redo) && run.sure_ < 1 && (run.before_ === COUNTED || is_back(run))) to_undo.pop();
 }
 
 // For each `beforeinput` event.
@@ -78,8 +78,8 @@ export function after_edit(box: RichBox, input_type: string, caret: Node | null 
     to_undo.push((run = { ...(start ?? { box_: box, before_: COUNTED }), node_: node, sure_: 1 }));
   }
   else if (run!.before_ === COUNTED || (maker && (own_edit.is_on_ || (last_maker && maker !== last_maker)))) run!.sure_++;
-  // This input may be a step that `sure_` missed, so the markup can look restored too early. The counted run below would then end with a step left, and `u` in another box would take it.
-  else if (!(maker && last_maker) && to_undo.at(-2)?.before_ === COUNTED) run!.before_ = undefined;
+  // An undo can only give back what some input left. Where that already looks like the markup from before the run, the markup cannot tell its end, and the counted run below would take the step that is left.
+  if (to_undo.at(-2)?.before_ === COUNTED && is_back(run!)) run!.before_ = undefined;
   run!.node_ = node;
   last_maker = own_edit.is_on_ && maker === "insertText" ? "own" : maker;
   while (to_undo.length > MAX_RUNS || (to_undo.length > 1 && to_undo.reduce((sum, { before_ }) => sum + (before_ || "").length, 0) > MAX_CHARS)) is_cut = !!to_undo.shift();
@@ -133,12 +133,20 @@ export function drop_run_above(run: Run | undefined): void {
   if (next_of(to_undo) !== run) to_undo.pop();
 }
 
+// A run above a counted one that lost its `before_` never ends by itself. Past the steps it surely has, the next one can be of the counted run below, so its own box takes no more.
+const is_spent_over_counted = (runs: Run[]): boolean => {
+  const [below, next] = [runs.at(-2), runs.at(-1)];
+  return below?.before_ === COUNTED && next!.before_ === undefined && next!.sure_ < 1;
+};
+
 // Why the box must not take the next step, "" where it has none of its own left. Undefined where it may: the step is its own, or nobody knows whose it is.
 export function step_refusal(box: RichBox, command: "undo" | "redo"): string | undefined {
   const is_undo = command === "undo";
   end_if_undone();
   const live = (is_undo ? to_undo : to_redo).filter((run) => !is_gone(run));
   const is_unknown = is_undo && is_cut;
+  // Not "in the way": the edits in question are this box's own.
+  if (is_undo && is_next(live, box) && is_spent_over_counted(live)) return "";
   if (live.length ? is_next(live, box) : !is_unknown) return undefined;
   return is_unknown || last_own(live, box) ? "Edits in another box are in the way" : "";
 }

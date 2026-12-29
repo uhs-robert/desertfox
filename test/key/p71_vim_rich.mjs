@@ -798,6 +798,36 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     }
   });
 
+  await run_case("two boxes: after a page button's bold in the other box, typing with a new row here is all taken back, and u too often here leaves the bold", async () => {
+    const { go, press, read } = await two_boxes("rich_two_boxes_button_below", p("abc"), p("uvw xyz"));
+    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    const bold = p("<b>uvw</b> xyz");
+    await go("b");
+    await click_element(rdp, in_active_tab, "bold", 10, 8);
+    await poll_until("the bold", async () => (await read())[1] === bold);
+    await go("a");
+    await press(["i", "h", "-k", "Return", "w", "-k", "Escape"], [p("h") + p("wabc"), bold]);
+    await press(["u"], [p("abc"), bold]);
+    await press(["u"], [p("abc"), bold], "Nothing to undo");
+    await go("b");
+    await press(["u"], [p("abc"), p("uvw xyz")]);
+  });
+
+  await run_case("two boxes: after a page button's bold in the other box, a new row and a Backspace here, u three times here leaves the bold", async () => {
+    const { go, press, read } = await two_boxes("rich_two_boxes_button_cancel", p("abc"), p("uvw xyz"));
+    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    const bold = p("<b>uvw</b> xyz");
+    await go("b");
+    await click_element(rdp, in_active_tab, "bold", 10, 8);
+    await poll_until("the bold", async () => (await read())[1] === bold);
+    await go("a");
+    await press(["i", "-k", "Return", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
+    await press(["u"], [p("<br>") + p("abc"), bold]);
+    // Only the first step is sure, so the empty row stays: the next step could be the bold.
+    await press(["u"], [p("<br>") + p("abc"), bold], "Nothing to undo");
+    await press(["u"], [p("<br>") + p("abc"), bold], "Nothing to undo");
+  });
+
   // The text of the other box after the edit and after each `u` there.
   for (const [name, edit, texts] of [
     ["vim commands", ["x", "x", "x"], [p("xyz"), p("wxyz"), p("vwxyz"), p("uvwxyz")]],
