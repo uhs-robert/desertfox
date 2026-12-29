@@ -885,15 +885,21 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   await run_case("two boxes: a word pasted over the same word with another class stays in the way of u here once the typing after it is undone", async () => {
     const word = (name) => `<p><span class="${name}">uvw</span>-xyz</p>`;
     const { go, press } = await two_boxes("rich_two_boxes_pasted_class", word("bold"), word("thin"));
-    const select_word = `{ const text = document.activeElement.querySelector("span").firstChild; getSelection().setBaseAndExtent(text, 0, text, 3); } 0`;
+    // The box already showed INSERT, so nothing tells when the focus has moved. A Ctrl key that comes too early goes nowhere.
+    const select_word = async () => {
+      await in_active_tab(`{ const text = document.activeElement.querySelector("span").firstChild; getSelection().setBaseAndExtent(text, 0, text, 3); } 0`);
+      await sleep(300);
+    };
     const cut = word("bold").replace("uvw", "vw");
     await go("a", false);
-    await in_active_tab(select_word);
+    await in_active_tab(`document.addEventListener("copy", () => (document.body.dataset.copied = "1"), { once: true }); 0`);
+    await select_word();
     await press_keys(...CTRL("c"));
+    await poll_until("the copy", () => in_active_tab(`!!document.body.dataset.copied`));
     await go("a");
     await press(["x"], [cut, word("thin")]);
     await go("b", false);
-    await in_active_tab(select_word);
+    await select_word();
     await press(CTRL("v"), [cut, word("bold")]);
     await in_active_tab(`getSelection().collapse(document.activeElement.querySelector("p").lastChild, 4); 0`);
     await press(["n"], [cut, word("bold").replace("xyz", "xyzn")]);
