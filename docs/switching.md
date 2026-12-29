@@ -25,7 +25,7 @@ The tables compare default keys only. The other tools' defaults were read from t
 | `H` `L` | Back and forward (Surfingkeys uses `S` and `D`) |
 | `gu` | Up one level in the address |
 | `[[` `]]` | Previous and next page |
-| `/` | Search the page (Tridactyl has no default key for it) |
+| `/` | Search the page (Tridactyl leaves `/` to Firefox's quick find) |
 | `:` | Command line (released Vimium and Vimium C bind no `:`) |
 
 ### Keys that surprise on the first day
@@ -44,7 +44,7 @@ J = "tab.prev"
 K = "tab.next"
 ```
 
-### What you may not have had
+### Also built in
 
 - Item mode. Press `I` on a page with a list or a grid. `j` and `k` move from item to item, `h` and `l` move across a grid, and `Enter` opens the item. See the [item mode guide](item_mode.md).
 - Keyboard drag and drop. `;gg` grabs an element and asks for the drop target. `;Gg` grabs one and moves it with `h` `j` `k` `l`.
@@ -68,10 +68,6 @@ Press `<A-n>` while you type in a text box. The box takes Vim commands and the t
 
 ## From Tridactyl
 
-### Keys that stay the same
-
-`j` `k` `h` `l`, `gg` `G`, `$` `^`, `<C-d>` `<C-u>`, `H` `L`, `<C-o>` `<C-i>` (jump list), `f` `F`, `o`, `yy` `ys` `yc` `ym` `yo` `yt`, `gh` `gH`, `P`, `D`, `gx0` `gx$`, `<<` `>>`, `u` `U`, `R`, `gi`, `gt` `gT`, `g0` `g$`, `ga`, `gr`, `gu` `gU`, `]]` `[[`, `]c` `[c`, `<C-a>` `<C-x>`, `M`, `m` and `` ` ``, `.`, `zi` `zo` `zm` `zr` `zI` `zO`, `<A-m>`, `<F1>`, `<C-v>` and `<S-Escape>`.
-
 ### Keys that move
 
 | Tridactyl | DesertFox | Note |
@@ -93,7 +89,16 @@ Press `<A-n>` while you type in a text box. The box takes Vim commands and the t
 | `g?` | none | In DesertFox `g?` opens help |
 | `gI` | `;i` | Hint the inputs |
 | `<C-i>` in a text field | `<C-o>` in a text field | Edit in your own editor (needs the native host) |
-| no default key | `/` `?` `n` `N` `*` `#` | Page search |
+| `/` (Firefox quick find) | `/` `?` `n` `N` `*` `#` | DesertFox's own page search. Tridactyl's `:find` has no default key |
+| `W` | `Ww` | Edit the current address, open in a new window |
+| `<C-f>` `<C-b>` | none | Full page down and up. In DesertFox `<C-f>` finds text |
+| `<A-p>` | `tp` | Pin tab |
+| `<C-6>` | `gl` | Last used tab |
+| `s` `S` | `s` or `S`, then an engine letter | Web search. You give each engine its letter in [`[search_keys]`](#where-the-config-lives) |
+
+### Keys that stay the same
+
+`j` `k` `h` `l`, `gg` `G`, `$` `^`, `<C-d>` `<C-u>`, `H` `L`, `<C-o>` `<C-i>` (jump list), `f` `F`, `o`, `yy` `ys` `yc` `ym` `yo` `yt`, `gh` `gH`, `P`, `D`, `gx0` `gx$`, `<<` `>>`, `u` `U`, `R`, `gi`, `gt` `gT`, `g0` `g$`, `ga`, `gr`, `gu` `gU`, `]]` `[[`, `]c` `[c`, `<C-a>` `<C-x>`, `M`, `m` and `` ` ``, `.`, `zi` `zo` `zm` `zr` `zI` `zO`, `<A-m>`, `<F1>`, `<C-v>` and `<S-Escape>`.
 
 ### Hint flags become keys
 
@@ -111,6 +116,8 @@ In Tridactyl a hint variant is a flag on the `hint` command. In DesertFox it is 
 | `;;` (`hint -;`) | `;f`, then a letter for which elements |
 | `gF` (`hint -qb`) | `;r`, then a letter |
 
+Tridactyl's `;g` rapid hints are `;r` and a letter here.
+
 `;r`, `;B`, `;n`, `;d`, `;o`, `;h`, `;f`, `;x`, `;2`, `;c`, `;g`, `;G` and `;:` are modifiers. Each one changes what the hint does, and the next letter picks which elements get labels. In that order they mean: stay open, background tab, new window, download, inspect, hover, focus, delete, double-click, context menu, grab and drop, grab and move, and edit in the command line.
 
 Some `;` keys that you know do something else:
@@ -124,13 +131,20 @@ Some `;` keys that you know do something else:
 | `;h` | Hover |
 | `;b` | Click a button |
 | `gF` | Focus the top page |
+| `;a` | Click any element (Tridactyl: save as) |
+| `;S` | Screenshot an element (Tridactyl: save an image) |
+| `;m` | Play or pause media (Tridactyl: Google Lens) |
+| `;d` | Download, then a letter (Tridactyl: open in a discarded tab) |
+| `;o` | Inspect, then a letter (Tridactyl: open in this tab) |
+| `;r` | Stay open, then a letter (Tridactyl: read aloud) |
+| `;g` | Grab, then a letter (Tridactyl: the prefix of its rapid hints, such as `;gb`) |
 
 ### What works differently
 
 - Keys live in `keymap.toml` and settings in `settings.toml`. A misspelled command or setting is an error that names the file and the key, and a TOML syntax error also gives the line and column.
 - `v` puts a caret in the page. `V` starts a selection at once.
 - Page search has default keys. `[h` and `]h` step through headings.
-- A key popup is built in. Tridactyl issue [#1446](https://github.com/tridactyl/tridactyl/issues/1446) asks for one.
+- A key popup is built in.
 - Hints reach inside frames from other sites, such as sign-in boxes and embeds. See [compatibility.md](compatibility.md).
 - `<C-i>` in Tridactyl opens an external editor. DesertFox also [edits in the box itself](#vim-editing-in-text-boxes).
 
@@ -141,7 +155,7 @@ Some `;` keys that you know do something else:
 - `:bind`, `:source` and a `tridactylrc`.
 - `:guiset` and other changes to Firefox's own interface.
 - View source (`gf`), the QR code (`yq`) and reading text aloud (`;r`).
-- `<C-e>` and `<C-y>` line scrolling.
+- `<C-e>` and `<C-y>` line scrolling, and a default `ZZ`.
 - A native host for macOS and Windows. The DesertFox host is Linux only.
 
 ### Moving your config
@@ -165,7 +179,7 @@ No import tool exists. Move it by hand:
 
 ### Keys that stay the same
 
-`j` `k` `h` `l`, `gg` `G`, `R`, `yy`, `P`, `gi`, `[[` `]]`, `gu` `gU`, `i`, `f`, `F`, `/` `n` `N`, `o` `O`, `T`, `B`, `ge` `gE`, `H` `L`, `gt` `gT`, `<<` `>>`, `g0` `g$`, `<A-m>`, `zi` `zo`, `m` and `` ` ``.
+`j` `k` `h` `l`, `gg` `G`, `R`, `yy`, `P`, `gi`, `[[` `]]`, `gu` `gU`, `i`, `v`, `f`, `F`, `gF`, `/` `n` `N`, `o` `O`, `T`, `B`, `ge` `gE`, `H` `L`, `gt` `gT`, `<<` `>>`, `g0` `g$`, `<A-m>`, `zi` `zo`, `m` and `` ` ``.
 
 ### Keys that move
 
@@ -186,8 +200,7 @@ No import tool exists. Move it by hand:
 | `<a-f>` | `;r`, then a letter | Click several links in a row |
 | `yf` | `;yl` | Copy a link address |
 | `gf` | `;ff` | Focus a frame. You pick it by its label and do not cycle |
-| `gF` | `gF` or `;fF` | Focus the top page |
-| `v` | `v`, then `v` again | DesertFox starts with a caret that you move first. `V` starts a selection at once |
+| `V` | `V`, then `V` again | Vimium's `V` is visual line mode. DesertFox's `V` selects characters first |
 | `zH` `zL` | `^` `$` | Scroll to the left and right edge |
 | `z0` | `z=` | Reset zoom |
 | `?` | `g?` | Help. In DesertFox `?` searches backward |
@@ -198,20 +211,18 @@ No import tool exists. Move it by hand:
 
 - `:` opens a command line with completion that takes flags and values.
 - The config is in files, with settings per site as well as keys per site.
-- `o` takes addresses, `T` tabs and `bb` bookmarks. `,,` searches all of them in one list.
-- Macros, registers (`"ay`), `.`, containers, tab sessions, tab groups, media keys and caret mode with Vim motions are built in.
+- `o` completes bookmarks and history, `T` lists tabs and `bb` bookmarks. `,,` searches all of them in one list.
+- Macros, registers (`"ayy`), `.`, containers, tab sessions, tab groups and media keys are built in.
 - Text boxes take [Vim editing](#vim-editing-in-text-boxes).
 
 ### What DesertFox does not have
 
-- Chrome, Edge and Safari support. DesertFox runs in desktop Firefox only.
+- Chrome and Edge support. DesertFox runs in desktop Firefox only.
 - `map` lines on an options page. Keys live in `keymap.toml`, which you can edit on the settings page.
 
 ### Vimium C
 
-Vimium C has most of Vimium's defaults, so the tables above are the place to start. It binds no `:`, and its `W` moves the tab to the next window. Its other defaults were not compared key by key.
-
-DesertFox loads a script of 28 KB on each page, against 94 KB for Vimium C, and labels open menus and tooltips on very large pages, which Vimium C skips there. Vimium C may show its first hint label sooner: in a [measurement](../tools/measure/rivals/README.md) from November 2026, with older versions of both, it did so on two of three test pages. Vimium C's command options on a `map` line are not built in. Look for a flag on the DesertFox command instead.
+Vimium C has most of Vimium's defaults, so the tables above are the place to start. It binds no `:`, and its `W` moves the tab to the next window. It also differs on a few other defaults, such as `zi` and `zo`, which it does not bind. Vimium C's command options on a `map` line are not built in. Look for a flag on the DesertFox command instead.
 
 ### Moving your config
 
@@ -229,13 +240,18 @@ Surfingkeys binds many keys differently from the other tools here, so expect to 
 
 ### Keys that stay the same
 
-`j` `k` `h` `l`, `0` `$`, `gg` `G`, `f`, `gi`, `T`, `yy`, `/`, `:`, `[[` `]]`, `gu` `gU`, `<<` `>>`, `gx0` `gx$`, `zi` `zo` and `<A-m>`.
+`j` `k` `h` `l`, `0` `$`, `gg` `G`, `f`, `gi`, `T`, `yy`, `/`, `n` `N`, `.`, `:`, `[[` `]]`, `gu` `gU`, `<<` `>>`, `gx0` `gx$`, `zi` `zo` and `<A-m>`.
 
 ### Keys that move
 
 | Surfingkeys | DesertFox | Note |
 | --- | --- | --- |
-| `e` `d` | `<C-u>` `<C-d>` | Half a page up and down |
+| `e` or `u`, `d` | `<C-u>` `<C-d>` | Half a page up and down. In DesertFox `u` reopens what you closed |
+| `B` `F` | none | Back and forward in tab history. In DesertFox `B` opens a bookmark and `F` opens a link in a background tab. `gl` is the last used tab |
+| `'` | `go` | Jump to a saved page. In DesertFox `'` jumps to a mark on the page |
+| `gp` | `ga` | Go to the tab that plays sound. In DesertFox `gp` goes to the other split pane |
+| `ys` | none | Copy the page source. In DesertFox `ys` copies a short address |
+| `yY` | `yT` | Copy the addresses of all tabs. Surfingkeys `yT` duplicates a tab in the background |
 | `U` `P` | none | No default full-page keys. In DesertFox `U` reopens a closed window |
 | `E` `R` | `K` `J` | Tab to the left and to the right |
 | `S` `D` | `H` `L` | Back and forward. In DesertFox `S` starts the search keys |
@@ -244,7 +260,7 @@ Surfingkeys binds many keys differently from the other tools here, so expect to 
 | `x` | `xx` or `dd` | Close tab |
 | `gxx` | `do` | Close all other tabs |
 | `X` | `u` | Reopen a closed tab |
-| `W` | `WD` | Move the tab to a new window |
+| `W` | `Wa` or `WD` | Move the tab to a window you pick, or to a new one |
 | `r` | `rr` | Reload |
 | `t` | `O` or `tt` | Open an address in a new tab |
 | `go` | `o` | Open an address in this tab. In DesertFox `go` opens a quickmark |
@@ -270,7 +286,7 @@ Surfingkeys binds many keys differently from the other tools here, so expect to 
 | `<Alt-s>` | toolbar popup | Disable DesertFox on this site |
 | `<Alt-i>` | `<S-Escape>` | Pass every key to the page, and `<S-Escape>` comes back |
 | `p` | `<C-v>` | Pass keys to the page for a moment. `<C-v>` passes one key |
-| `ga`, `gd` and the other Chrome page keys | `,fa`, `,fd` and the other `,f` keys | Open the browser's own pages. Without the native host they copy the address |
+| `ga`, `gd` and the other page keys (Chrome build only) | `,fa`, `,fd` and the other `,f` keys | Open the browser's own pages. Without the native host they copy the address |
 
 ### What works differently
 
@@ -303,7 +319,7 @@ qutebrowser is a whole browser, and DesertFox is an add-on inside Firefox. Many 
 
 ### Keys that stay the same
 
-`j` `k` `h` `l`, `gg` `G`, `<Ctrl-D>` `<Ctrl-U>`, `H` `L`, `J` `K` (the same way round), `f`, `o` `O`, `R`, `u` `U`, `i`, `v` `V`, `/` `?` `n` `N`, `:`, `yy` `yt` `ym`, `pp`, `q` and `@`, `.`, `'`, `g0` `g$`, `[[` `]]`, `gu`, `<Ctrl-A>` `<Ctrl-X>`, `T` and `<Alt-m>`.
+`j` `k` `h` `l`, `gg` `G`, `<Ctrl-D>` `<Ctrl-U>`, `H` `L`, `J` `K` (the same way round), `f` `F`, `D`, `gi`, `o` `O`, `R`, `u` `U`, `i`, `v`, `/` `?` `n` `N`, `:`, `yy` `yt` `ym`, `pp`, `q` and `@`, `.`, `'`, `g0` `g$`, `[[` `]]`, `gu`, `<Ctrl-A>` `<Ctrl-X>`, `T` and `<Alt-m>`.
 
 ### Keys that move
 
@@ -317,7 +333,8 @@ qutebrowser is a whole browser, and DesertFox is an add-on inside Firefox. Many 
 | `r` | `rr` | Reload |
 | `<Ctrl-s>` | `xp` | Stop loading |
 | `go` `gO` | `ge` `gE` | Edit the current address |
-| `F`, `;b` | `F` | Open a link in a tab. DesertFox `F` opens it in the background |
+| `;b` | `F` | Open a link in a background tab, as qutebrowser's `F` does by default |
+| `V` | `V`, then `V` again | qutebrowser's `V` selects lines. DesertFox's `V` selects characters first |
 | `;y` | `;yl` | Copy a link address |
 | `;i` `;I` | `;I` | Open an image |
 | `;h` | `;h`, then a letter | Hover |
@@ -336,12 +353,17 @@ qutebrowser is a whole browser, and DesertFox is an add-on inside Firefox. Many 
 | `gK` `gJ` | `<<` `>>` | Move the tab left and right |
 | `Pp` | `P` | Open the clipboard in a new tab |
 | `wp` | `pw` | Open the clipboard in a new window |
+| `gD` | `WD` | Move the tab to a new window |
+| `<Ctrl-^>` | `gl` | Last used tab |
+| `g^` | `g0` | First tab |
+| `tl` `th` | none | Forward and back in a new tab. In DesertFox `tl` is the last used tab |
+| `wl` | none | Forward in a new window. In DesertFox `wl` switches to the previous workspace |
 | `+` `-` `=` | `zi` `zo` `z=` | Zoom |
 | `gU` | none | DesertFox `gU` goes to the site root |
 | `<Ctrl-p>` | `tp` | Pin tab |
 | `<Ctrl-V>` | `<S-Escape>` | Pass every key to the page. In DesertFox `<C-v>` passes one key |
 | `<Ctrl-E>` in a text field | `<C-o>` in a text field | Edit in your own editor (needs the native host) |
-| `wi` | `;o`, then a letter | Inspect an element |
+| `wi` | `;o`, then a letter | Developer tools. DesertFox opens the inspector on the element you pick |
 | `ss`, `sk` | `:set`, `keymap.toml` | Change a setting, bind a key |
 | `Sb`, `Sh` | `bb`, `,,` | Bookmarks and history |
 | `<Ctrl-F>` `<Ctrl-B>` | none | Full page down and up. In DesertFox `<C-f>` finds text |
@@ -350,19 +372,20 @@ qutebrowser is a whole browser, and DesertFox is an add-on inside Firefox. Many 
 ### What works differently
 
 - Firefox extensions run beside DesertFox, such as uBlock Origin, a password manager and Dark Reader. Sync and containers are Firefox's own.
-- Firefox blocks extensions on `about:` pages, the PDF viewer, Reader View and addons.mozilla.org. Without the [browser module](browser-module.md), plain keys do not work there, though the `Alt` chords do. With it, most keys work there.
+- Firefox blocks extensions on `about:` pages, the PDF viewer, Reader View and addons.mozilla.org. Without the [browser module](browser-module.md), plain keys do not work there, though a few `Alt` chords such as `<A-j>` and `<A-k>` (next and previous tab) do. With it, most keys work there.
 - Item mode and keyboard drag are built in.
 - Text boxes take [Vim editing](#vim-editing-in-text-boxes) as well as an external editor.
 
 ### What DesertFox does not have
 
 - `config.py`. The config is TOML and holds no code.
+- Its `tsh` family of keys that turn JavaScript, images and cookies on or off per site.
 - Userscripts, `:spawn` and `:jseval`. Your own commands are snippets. On Linux, the [`desertfox` shell command](../README.md#-the-desertfox-shell-command) lets a script run a list of allowed commands from outside.
 - Full control of the browser's own interface. The browser module adds a status bar and keys for toolbars, tabs, menus and the downloads panel, on Linux only.
 
 ### Moving your config
 
-No import tool exists. Each `config.bind('<key>', '<command>')` line becomes a `keymap.toml` line with the matching DesertFox command. Each `c.<setting> = <value>` line becomes a `settings.toml` line where a matching setting exists. `c.url.searchengines` goes in `search_engines.toml`. Quickmarks go in `quickmarks.toml`, where each has a key of one letter or digit, not a name. A setting with a URL pattern becomes a site rule:
+No import tool exists. Each `config.bind('<key>', '<command>')` line becomes a `keymap.toml` line with the matching DesertFox command. Each `c.<setting> = <value>` line becomes a `settings.toml` line where a matching setting exists. `c.url.searchengines` goes in `search_engines.toml`, with `%s` where qutebrowser has `{}`. Quickmarks go in `quickmarks.toml`, where each has a key of one letter or digit, not a name. A setting with a URL pattern becomes a site rule, for the settings that can be set per site:
 
 ```toml
 [[site_rules]]
@@ -395,13 +418,13 @@ DesertFox is modal and has counts, registers, marks, macros and `.`. On a page t
 | `J` `K` | Join, help | Next and previous tab |
 | `gi` | Insert where you left | Focus a text box |
 | `zt` `zz` `zb` | Place the cursor line | Place the focused element |
-| `v` `V` | Visual by character or line | `v` puts a caret in the page, `V` starts a selection by character |
+| `v` `V` | Visual by character or line | `v` puts a caret in the page. `V` starts a selection by character, and `V` again selects lines |
 | `:` | Ex commands | DesertFox's own commands, with completion |
 
 ### What works differently
 
-- Modes are tied to the page. `i` passes keys to the page, `Escape` comes back, and `<S-Escape>` ignores every DesertFox key until you press it again.
-- Registers work before a command, so `"ay` copies into register `a` and `"app` opens it.
+- Modes are tied to the page. `i` passes keys to the page and `Escape` comes back. `<S-Escape>` passes every key to the page, `Escape` included, until you press it again. `<A-o>` still runs one command.
+- Registers work before a command, so `"ayy` copies the page address into register `a` and `"app` opens it.
 - To copy text from a page, press `v` for a caret, move with Vim motions, press `v` again to select, then `y`.
 
 ### What DesertFox does not have
@@ -443,8 +466,8 @@ Default keys of the other tools, read on 2026-12-29:
 
 - Tridactyl: [src/lib/config.ts](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts).
 - Vimium 2.4.2: [background_scripts/commands.js](https://github.com/philc/vimium/blob/v2.4.2/background_scripts/commands.js).
-- Vimium C: [background/key_mappings.ts](https://github.com/gdh1995/vimium-c/blob/master/background/key_mappings.ts), for `:` and `W` only.
+- Vimium C: [background/key_mappings.ts](https://github.com/gdh1995/vimium-c/blob/master/background/key_mappings.ts), for `:`, `W` and zoom and find keys only.
 - Surfingkeys: [default.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js), [normal.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/normal.js) and, for its features, the [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md).
 - qutebrowser: [qutebrowser/config/configdata.yml](https://github.com/qutebrowser/qutebrowser/blob/main/qutebrowser/config/configdata.yml).
 
-Script sizes, hints on very large pages and built-in keyboard drag come from the [README comparison](../README.md#-how-it-compares), which lists its own sources.
+Built-in keyboard drag comes from the [README comparison](../README.md#-how-it-compares), which lists its own sources.
