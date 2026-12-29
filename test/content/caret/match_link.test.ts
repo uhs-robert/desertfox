@@ -151,6 +151,24 @@ test("item mode gets the link on a new key press while it has the focus, and not
   assert.equal(page.press({ shiftKey: true }), false);
 });
 
+test("in item mode a match outside any link blurs only the link the search still holds", () => {
+  const page = fake_page();
+  page.facts.mode = "item";
+  const link = page.link("a");
+  const text = { parentNode: page.box("p") };
+  page.follow(link);
+  page.follow(text);
+  assert.equal(page.facts.focused, undefined);
+  page.follow(link);
+  // A move drew the box on the item of that link.
+  page.host.match_link_ = undefined;
+  page.follow(text);
+  assert.equal(page.facts.focused, link);
+  page.facts.mode = "normal";
+  page.follow(text);
+  assert.equal(page.facts.focused, undefined);
+});
+
 test("a second match in the same link keeps it, and arms it again after an item key", () => {
   const page = fake_page();
   const link = page.link("a");

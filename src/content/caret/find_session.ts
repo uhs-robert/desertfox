@@ -104,6 +104,8 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   focus_link_,
 });
 
+const CANCELLED: Outcome = { ok: true, cancelled: true };
+
 // Said under the line and in the toast when the model stopped at the size cap.
 const cut_note = (model: TextModel, message: string) => (model.truncated ? `${message} (long page: only the first ${MAX_TEXT_CHARS / 1_000_000} million characters are searched)` : message);
 
@@ -217,13 +219,12 @@ export function create_find(host: Host, deps: FindDeps) {
   // Cancelled when a search line or a newer step took over.
   // `count` steps land on the match that many single steps would, with one paint, one scroll and one toast.
   async function step_once(reverse: boolean, count: number): Promise<Outcome> {
-    const taken_over: Outcome = { ok: true, cancelled: true };
     // Enter closes the line before its search has finished, so a key typed right after it waits for that.
     await live?.finished;
-    if (live) return taken_over;
+    if (live) return CANCELLED;
     const run = ++step_generation;
     const previous = await recall();
-    if (run !== step_generation) return taken_over;
+    if (run !== step_generation) return CANCELLED;
     if (!previous) return { ok: false, message: "No previous search" };
     const direction = reverse ? opposite(previous.direction) : previous.direction;
     const colors = await deps.read_colors_();
@@ -248,7 +249,7 @@ export function create_find(host: Host, deps: FindDeps) {
         fallback = "costly";
         matches = await scan(query!.as_text_);
       }
-      if (!matches || matches === "timeout" || run !== step_generation) return taken_over;
+      if (!matches || matches === "timeout" || run !== step_generation) return CANCELLED;
       // After a rebuild the step goes on from the match the user was on, when its text is still on the page.
       const carried = kept && carry_match(kept, model);
       const start = from_origin(model, direction) ?? (carried === undefined ? deps.start_index_(model) : direction === "forward" ? carried + 1 : carried);
@@ -332,7 +333,7 @@ export function create_find(host: Host, deps: FindDeps) {
     jump(pattern: string, direction: Direction, from: DomPoint, count = 1): Promise<Outcome> {
       const done = steps.then(async (): Promise<Outcome> => {
         await live?.finished;
-        if (live) return { ok: true, cancelled: true };
+        if (live) return CANCELLED;
         drop_highlights();
         shown = undefined;
         step_generation++;
@@ -368,7 +369,7 @@ export function create_find(host: Host, deps: FindDeps) {
     clear(): Outcome | undefined {
       if (!highlighted || live) return undefined;
       drop_highlights();
-      return { ok: true, cancelled: true };
+      return CANCELLED;
     },
 
     // True while the line is open or a match stays for `n`, `N` and a new session to go on from.

@@ -903,4 +903,69 @@ export async function run_cases(context) {
     await sleep(500);
     expect((await hash()) === `#${boxed}`, `Enter after Escape opened ${await hash()}`);
   });
+
+  // One `n`, told by its toast ("2 of 4"), and the id of the link that holds the focus after it.
+  const press_and_wait_for_focus_step = async (seen) => {
+    const before = await in_active_tab(READ_TOAST);
+    await press_keys("n");
+    await poll_until("the toast of the step", async () => (await in_active_tab(READ_TOAST)) !== before);
+    seen.push(await focused_link());
+  };
+
+  // The number of item boxes on screen, in the closed root of the overlay.
+  const boxes_shown = () => in_active_tab(`[...document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-item-box") ?? [])]).filter((box) => box.checkVisibility({ visibilityProperty: true }) && box.getBoundingClientRect().width > 0).length`);
+
+  await run_case("in item mode a j that moves no box leaves Enter with the found link below the list", async () => {
+    await open_item_page("find_item_footer");
+    await in_active_tab(`(() => {
+      const gap = Object.assign(document.createElement("div"), { style: "height:3000px" });
+      document.body.append(gap, Object.assign(document.createElement("a"), { id: "footer", href: "#footer", textContent: "extra footer" }));
+      return true;
+    })()`);
+    await search_in_items("extra footer");
+    await wait_focus("footer", "the footer link to hold the focus");
+    await in_active_tab("scrollTo(0, document.documentElement.scrollHeight); 0");
+    await press_keys("j");
+    await sleep(500);
+    expect((await focused_link()) === "footer" && (await boxes_shown()) === 0, "j moved the focus or drew a box");
+    await press_keys(...ENTER);
+    await wait_hash("#footer", "Enter to open the link with the focus ring");
+  });
+
+  await run_case("in item mode n onto plain text keeps the box and the focus of the current item, which Enter opens", async () => {
+    await open_item_page("find_item_box");
+    await search_in_items("snippet");
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const boxed = await focused_link();
+    await poll_until("the box to show", async () => (await boxes_shown()) === 1);
+    await press_and_wait_for_new_current("n");
+    await sleep(500);
+    expect((await boxes_shown()) === 1 && (await focused_link()) === boxed, "n took the box or the focus off the item");
+    await press_keys(...ENTER);
+    await wait_hash(`#${boxed}`, "Enter to open the boxed item");
+  });
+
+  await run_case("in item mode n through links and then onto plain text gives the focus back to the current item, which Enter opens", async () => {
+    await open_item_page("find_item_through");
+    await in_active_tab(`(() => {
+      const cards = document.querySelectorAll(".card span");
+      cards[1].innerHTML = cards[2].innerHTML = '<a href="#other">tango</a>';
+      cards[0].textContent = cards[3].textContent = "tango";
+      return true;
+    })()`);
+    await type_search("/tango");
+    await wait_highlights((read) => total_painted(read) === 4, "the four matches");
+    await press_enter_and_wait_for_close();
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const item = await focused_link();
+    const seen = [];
+    for (let step = 0; step < 4; step++) {
+      await press_and_wait_for_focus_step(seen);
+    }
+    expect(seen.join() === `,,${item},${item}`, `the focus went through ${JSON.stringify(seen)}`);
+    await press_keys(...ENTER);
+    await wait_hash(`#${item}`, "Enter to open the current item");
+  });
 }
