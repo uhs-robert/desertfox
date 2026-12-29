@@ -5,7 +5,8 @@ import type { RichBox } from "./box.ts";
 // The edits of one box with none in another box between them.
 // `before_` is the markup below the first of them, missing or false where nobody read it. `node_` is where the last step stood: the steps on a node that the page took out change nothing.
 // `sure_` counts the steps that are surely left to undo, and goes below 0 where typing made more than were counted. `whole_` is that count from before the first undo, so a redo is through once it is back.
-type Run = { box_: RichBox; before_?: string | false | undefined; node_: Node; sure_: number; whole_?: number };
+// `is_typed_back_` marks one that typed an older text back, so `u` in its box never undoes it.
+type Run = { box_: RichBox; before_?: string | false | undefined; node_: Node; sure_: number; whole_?: number; is_typed_back_?: boolean };
 
 const MAX_RUNS = 100;
 // The markup of all runs, in characters. A pasted image can put megabytes into it.
@@ -42,11 +43,15 @@ export function before_edit(box: RichBox): void {
   run_start = !is_next(to_undo, box) || is_gone(next_of(to_undo)) ? { box_: box, form_: box.form_ } : undefined;
 }
 
+// Counts the `input` events, a walk's too.
+export let edits_heard = 0;
+
 // For each `input` event. `caret` is the node the browser left the caret in.
 export function after_edit(box: RichBox, input_type: string, caret: Node | null | undefined): void {
   const before = run_start?.box_ === box && run_start.form_;
   run_start = undefined;
   box.count_edit_();
+  edits_heard++;
   const node = caret && box.host_.contains(caret) ? caret : box.host_;
   if (/^history/.test(input_type)) return after_walk(box, input_type === "historyUndo", node);
   // Again here, because the edit of a page script sends no `beforeinput`.
@@ -94,6 +99,19 @@ export function keep_broken_step(box: RichBox): void {
   if (!run) return;
   run.before_ = undefined;
   run.node_ = box.host_;
+}
+
+// Whether an edit that no undo takes out lies above the newest one of the box: typing in an editor with a history of its own, or a text that was typed back.
+export const is_buried = (box: RichBox): boolean => to_undo.slice(to_undo.findLastIndex((run) => run.box_ === box) + 1).some((run) => !is_gone(run) && (run.is_typed_back_ || run.box_.own_history_));
+
+export function newest_run(): Run | undefined {
+  end_if_undone();
+  return next_of(to_undo);
+}
+
+// Once edits that began above `run` are all taken back. The markup cannot tell where the page left an attribute behind, and a run that stays would let `u` take a step of the box below.
+export function drop_run_above(run: Run | undefined): void {
+  if (newest_run() !== run) to_undo.pop();
 }
 
 // Why the box must not take the next step, "" where it has none of its own left. Undefined where it may: the step is its own, or nobody knows whose it is.

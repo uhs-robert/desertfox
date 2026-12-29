@@ -49,7 +49,7 @@ const MAX_BYTES = {
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
   // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.
-  "vim_rich.js": 11.25 * 1024,
+  "vim_rich.js": 12.5 * 1024,
   // Block visual mode of vim mode: the block operations and the drawn rectangle. Loads on the first Ctrl-V.
   "vim_block.js": 14 * 1024,
   // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters. Loads on entry to the mode in such an editor.
@@ -86,7 +86,7 @@ if (MAX_BYTES["content.js"] > CONTENT_CEILING_BYTES) {
 // KEY_TEST_BUILD=1 builds the extension the key test loads into dist-key-test/. It defines `__KEY_TEST__`, which turns on the page-readable test attributes (src/shared/key_test_build.ts). The release build never carries them, so the size guards below measure the release only.
 const key_test_build = process.env.KEY_TEST_BUILD === "1";
 const out_dir = key_test_build ? "dist-key-test" : "dist";
-const common = { bundle: true, format: "iife", target: "firefox140", logLevel: "warning", mangleProps: /_$/, define: { __KEY_TEST__: String(key_test_build), __VIM_SESSION_SAVES__: "false" } };
+const common = { bundle: true, format: "iife", target: "firefox140", logLevel: "warning", mangleProps: /_$/, define: { __KEY_TEST__: String(key_test_build), __VIM_SESSION_SAVES__: "false", __VIM_PLAIN_BOXES__: "false" } };
 await rm(out_dir, { recursive: true, force: true });
 await mkdir(out_dir, { recursive: true });
 
@@ -137,8 +137,10 @@ const minified_entries = {
 };
 // The background injects hints.js into every frame for hints across frames and counts only the frames where it registered (background/hint_frames.ts). The script's last statement is what `executeScript` answers for a frame, and the bundle's own code ends inside its wrapper.
 const footers = { hints: "try{({frame_id:browser.runtime.getFrameId(window),registered:!!window.desertfox_hints_ready})}catch{}" };
+// The command line has one plain input, so its vim session leaves out what only a box with formats needs (src/shared/vim_session/session.ts).
+const defines = { cmdline_vim: { __VIM_PLAIN_BOXES__: "true" } };
 for (const [name, entry] of Object.entries(minified_entries)) {
-  await build_with_cache({ entryPoints: { [name]: entry }, outdir: out_dir, minify: true, ...(footers[name] && { footer: { js: footers[name] } }) });
+  await build_with_cache({ entryPoints: { [name]: entry }, outdir: out_dir, minify: true, define: { ...common.define, ...defines[name] }, ...(footers[name] && { footer: { js: footers[name] } }) });
 }
 
 for (const file of ["manifest.json", "help/home.html", "newtab/newtab.html", "popup/popup.html", "cmdline/cmdline.html", "devtools/devtools.html"]) {

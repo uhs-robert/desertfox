@@ -360,6 +360,27 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await wait_text("def");
   });
 
+  await run_case("rich: after typing in an editor with a history of its own, u types the text from before a macro back, and Ctrl+R the text after it", async () => {
+    const page = "vu_rich_beside_editor";
+    await store_macro("a", [vim("x x x")]);
+    await vim_on(page, '<div id="f" contenteditable="true"></div><div id="g" class="ProseMirror" contenteditable="true">xyz</div>', "abcdef");
+    await press_keys("@", "a");
+    await wait_text("def");
+    await sleep(200);
+    await in_active_tab(`document.activeElement.blur(); document.getElementById("g").focus(); document.execCommand("insertText", false, "new"); 0`);
+    await in_active_tab(`document.activeElement.blur(); document.getElementById("f").focus(); 0`);
+    await enter_vim(page);
+    for (const _ of [1, 2]) {
+      await press_keys("u");
+      await wait_text("abcdef");
+      await sleep(200);
+      expect((await text_of()) === "abcdef", `u went on to ${await text_of()}`);
+      await redo();
+      await wait_text("def");
+    }
+    expect((await text_of("g")).includes("new"), `the editor shows ${await text_of("g")}`);
+  });
+
   await run_case("rich: a macro over two boxes is one u in each, in the order the macro edited them", async () => {
     const page = "vu_rich_over_two";
     // `page.focus_input` takes the first field, so the page puts the other one first as the macro leaves this one.

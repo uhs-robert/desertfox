@@ -312,3 +312,42 @@ test("random edits in three boxes: no key ever takes a step of another box, and 
   }
   assert.ok(steps > 5_000, `only ${steps} steps`);
 });
+
+test("only an edit that no undo takes out buries the edits of a box: one of an editor with a history of its own, or a text typed back, as long as its nodes are there", async () => {
+  const { order, box, real, edit } = await open_page();
+  const [a, plain, editor] = [box("a0"), box("b0"), Object.assign(box("c0"), { own_history_: true })];
+  const node = { isConnected: true };
+  const is_buried = () => order.is_buried(real(a));
+  edit(a, "a1");
+  assert.equal(is_buried(), false);
+  edit(plain, "b1");
+  assert.equal(is_buried(), false, "an undo in the plain box clears the way");
+  edit(editor, "c1", { is_own: false, node });
+  assert.equal(is_buried(), true);
+  assert.equal(order.is_buried(real(editor)), false, "its own edit is the newest");
+  node.isConnected = false;
+  assert.equal(is_buried(), false);
+  order.newest_run()!.is_typed_back_ = true;
+  assert.equal(is_buried(), false, "gone all the same");
+  edit(plain, "b2");
+  order.newest_run()!.is_typed_back_ = true;
+  assert.equal(is_buried(), true);
+  edit(a, "a2");
+  assert.equal(is_buried(), false);
+});
+
+test("edits that were taken back go from the order, also where the page left other markup, and those before them stay", async () => {
+  const { order, box, edit, press, refusal } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1");
+  const below = order.newest_run();
+  edit(a, "a2");
+  assert.equal(press(a), a);
+  a.form_ = "a1 seen";
+  assert.equal(refusal(a, "undo"), undefined, "the order still takes the next step for one of this box");
+  order.drop_run_above(below);
+  assert.equal(refusal(a, "undo"), IN_THE_WAY);
+  order.drop_run_above(below);
+  assert.equal(press(b), b);
+});

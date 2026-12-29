@@ -16,6 +16,8 @@ This folder imports only `src/shared`.
 - `vim_replay_undo.ts`: makes one entry of that history of all that a macro replay did in a field. The `vim` bundle tells it when a replay begins and ends.
 - `command_keys.ts`: the table from the args of a `vim.*` command to engine keys.
 
+A build for plain fields alone can define `__VIM_PLAIN_BOXES__` as true (`tools/build.mjs`), which leaves the parts for the other boxes out.
+
 Options for a host whose editor is not a plain field. The behavior is in `docs/design/keys.md`, "Vim mode":
 
 - `accept_changed_: true` in `SessionDeps`: an edit that lands with more or fewer blanks or line breaks between words stands, and the command goes on from the box. Any other is undone and refused.
@@ -25,6 +27,7 @@ Options for a host whose editor is not a plain field. The behavior is in `docs/d
 - `rich_: true` on a `TextBox`: its text has formats, so an undo that finds no way back puts the text from before the key back, not the wanted text. A plain box with `writable_` leaves it out.
 - `form_` and `own_history_` on a `TextBox`: the markup, which tells a step that only formats, and whether the page's editor keeps a history of its own.
 - `turn_` on a `TextBox`: grows with each edit in another box on the browser's shared undo history, so a walk that steps into one ends.
+- `retype_(history, is_undo, walk)` on a `TextBox`: takes one `u` or `<C-r>` in place of the walk, which it tries first. `retype` of `vim_rich` types the text where the page's undo cannot lead to it.
 - `refusal_` on a `TextBox`: the reason for an edit, an undo or a redo the box did not take, for the toast. `run_command` of `vim_rich` sets it.
 
 Rule: never write the value with `.value =` or `setRangeText`. Both clear the page's undo stack.

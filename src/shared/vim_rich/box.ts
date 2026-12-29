@@ -1,5 +1,6 @@
 // The box of one editing host for vim mode's direct adapter: the flat text, the selection in flat indexes and the edit commands. Nothing here writes the DOM. Every edit is the page's own editing command, so a framework that owns the DOM (ProseMirror) sees ordinary editing events.
 
+import type { History } from "../vim_session/vim_history.ts";
 import { keep_broken_step, own_edit, step_refusal } from "./edit_order.ts";
 import { ATOMIC_PLACEHOLDER, build_rich_text, writable_text } from "./text.ts";
 import type { DomPoint, RichText, RichWindow } from "./text.ts";
@@ -39,6 +40,8 @@ export type RichBox = {
   sure_steps_?: number;
   // How many cuts the last command landed, each one undo step or more, and 0 where that is not certain (see `TextBox`).
   landed_cuts_?: number;
+  // Goes to the next place in the history, by typing where the page's undo cannot (see `TextBox`). It is `retype` of `retype.ts`, and only a host that notes the edit order has it.
+  retype_?: (history: History, is_undo: boolean, walk: () => boolean | string) => boolean | string;
 };
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
@@ -290,7 +293,7 @@ function join_cuts(was: string, now: string, at: number): Cut[] | undefined {
 
 // The changes that make `was`, the text from index `at`, into `now`, in the order of the text. An inline mark, an image or a chip lives on only where its text is in no cut, so a cut holds no more than what changed.
 // The text splits at the atomic inlines and then at the rows as long as both sides have the same number, so no cut spans one that stays.
-function cuts_of(was: string, now: string, at: number): Cut[] {
+export function cuts_of(was: string, now: string, at: number): Cut[] {
   if (was === now) return [];
   for (const mark of [ATOMIC_PLACEHOLDER, "\n"]) {
     const old_parts = was.split(mark);
