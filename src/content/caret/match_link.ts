@@ -1,5 +1,6 @@
 // The link a page search stands on. It takes the focus, so in normal mode Enter and Ctrl+Enter on it are Firefox's own.
 
+import { RuntimeRefusal } from "../../shared/command.ts";
 import type { Mode } from "../../shared/command.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 
@@ -35,7 +36,7 @@ export function create_match_link(host: Pick<PageHostApi, "get_mode" | "focused_
     landed = link;
     host.match_link_ = () => {
       // Only repeats came since, which the count leaves out: the Enter that ended the search is still held. A refusal with no message shows nothing.
-      if (host.pressed_keys_() === keys_at_landing) throw new Error("");
+      if (host.pressed_keys_() === keys_at_landing) throw new RuntimeRefusal("");
       return has_focus() ? link : undefined;
     };
     // Another window or tab blurs the link too, and there it stays the focused element of its page.
