@@ -6,7 +6,8 @@ import { create_bundle_host } from "../../src/content/bundle_host.ts";
 import type { PageHostApi } from "../../src/content/bundle_host.ts";
 import { create_mode_state } from "../../src/content/mode_state.ts";
 import type { BundleName } from "../../src/shared/bundles.ts";
-import { FakeCm5, fake_root, install_page_globals } from "../support/fake_cm5.ts";
+import { fake_clone_into, FakeCm5, fake_root, install_page_globals } from "../support/fake_cm5.ts";
+import { make_fake_slate, paragraphs, shown } from "../support/fake_slate.ts";
 
 class FakeTextarea {
   localName = "textarea";
@@ -205,4 +206,49 @@ test("vim_editor answers no exec for a focus outside its editors, so the next pl
   page.frame.field = null;
   assert.equal(hook.exec_("insertText", "x"), undefined);
   assert.equal(page.editor.text, "abc def");
+});
+
+// Slate cancels the typing it takes, so the session hears of it through `beforeinput` alone.
+test("typing in a Slate editor after a refused u lets <C-r> redo what the editor's own undo took back", async () => {
+  const page = fresh_page();
+  // A history of another shape, as Discord's, so the session takes a refused edit back and bars the redo.
+  const editor = make_fake_slate(paragraphs("one", "two"), { snapshots_: true });
+  const caret = { path: [0, 0], offset: 0 };
+  editor.selection = fake_clone_into({ anchor: caret, focus: caret });
+  const fiber = { return: null, memoizedProps: { editor } };
+  page.frame.field = Object.assign(new FakeTextarea(null as unknown as Element), {
+    localName: "div",
+    type: undefined as unknown as string,
+    isContentEditable: true,
+    matches: (selector: string) => selector === "[data-slate-editor]",
+    closest: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    wrappedJSObject: { __reactFiber$k3x: fiber },
+  });
+  const listeners: [string, (event: unknown) => void][] = [];
+  page.page.addEventListener = ((type: string, run: (event: unknown) => void) => void listeners.push([type, run])) as () => void;
+  const fire = (inputType: string) => listeners.filter(([type]) => type === "beforeinput").forEach(([, run]) => run({ inputType }));
+  const keys = (typed: string) => page.host.run_command_("vim.keys", "vim", { keys: typed }, "");
+  const started = page.enter();
+  await page.vim_arrives();
+  await settle();
+  await page.editor_arrives();
+  assert.deepEqual(await started, { ok: true });
+
+  const { deleteBackward } = editor;
+  editor.deleteBackward = () => {};
+  assert.equal((await keys("J")).ok, false);
+  editor.deleteBackward = deleteBackward;
+  await keys("i");
+  await settle();
+  fire("insertText");
+  editor.insertText("Z");
+  const typed = shown(editor.children);
+  fire("historyUndo");
+  editor.undo();
+  page.state.enter_vim_();
+  await page.host.run_command_("vim.start", "vim", { back: 1 }, "");
+  assert.deepEqual(await keys("<C-r>"), { ok: true });
+  assert.equal(shown(editor.children), typed);
 });
