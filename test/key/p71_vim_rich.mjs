@@ -772,12 +772,23 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
 
   const IN_THE_WAY = "Edits in another box are in the way";
 
-  // The buttons are wired in the page's own world: a command of a page script sends no `beforeinput`, while one from a content script does.
+  // Bold makes the first three letters of box b bold. The button is wired in the page's own world: a command of a page script sends no `beforeinput`, while one from a content script does.
+  const add_bold_button = () => in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+  const BOLD_B = p("<b>uvw</b> xyz");
+  // Box a holds `first`, and the one edit so far is the bold of box b.
+  async function boxes_after_bold(page_id, first) {
+    const boxes = await two_boxes(page_id, first, p("uvw xyz"));
+    await add_bold_button();
+    await boxes.go("b");
+    await click_element(rdp, in_active_tab, "bold", 10, 8);
+    await poll_until("the bold", async () => (await boxes.read())[1] === BOLD_B);
+    return boxes;
+  }
+
   await run_case("two boxes: after a page button's bold in the other box, clicked with the focus there, clicked with the focus here and pressed by key, u there takes the bold alone and then u here works", async () => {
     const { go, press, read } = await two_boxes("rich_two_boxes_button", p("abc def"), p("uvw xyz"));
-    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    await add_bold_button();
     const changed = p("xy def");
-    const bold = p("<b>uvw</b> xyz");
     await go("a");
     await press(["c", "w", "x", "y", "-k", "Escape"], [changed, p("uvw xyz")]);
     const click = () => click_element(rdp, in_active_tab, "bold", 10, 8);
@@ -788,7 +799,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     for (const [from, make_bold] of [["b", click], ["a", click], ["b", key]]) {
       await go(from);
       await make_bold();
-      await poll_until("the bold", async () => (await read())[1] === bold);
+      await poll_until("the bold", async () => (await read())[1] === BOLD_B);
       await go("b");
       await press(["u"], [changed, p("uvw xyz")]);
       await press(["u"], [changed, p("uvw xyz")], "Nothing to undo");
@@ -799,61 +810,86 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   });
 
   await run_case("two boxes: after a page button's bold in the other box, typing with a new row here is all taken back, and u too often here leaves the bold", async () => {
-    const { go, press, read } = await two_boxes("rich_two_boxes_button_below", p("abc"), p("uvw xyz"));
-    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
-    const bold = p("<b>uvw</b> xyz");
-    await go("b");
-    await click_element(rdp, in_active_tab, "bold", 10, 8);
-    await poll_until("the bold", async () => (await read())[1] === bold);
+    const { go, press } = await boxes_after_bold("rich_two_boxes_button_below", p("abc"));
     await go("a");
-    await press(["i", "h", "-k", "Return", "w", "-k", "Escape"], [p("h") + p("wabc"), bold]);
-    await press(["u"], [p("abc"), bold]);
-    await press(["u"], [p("abc"), bold], "Nothing to undo");
+    await press(["i", "h", "-k", "Return", "w", "-k", "Escape"], [p("h") + p("wabc"), BOLD_B]);
+    await press(["u"], [p("abc"), BOLD_B]);
+    await press(["u"], [p("abc"), BOLD_B], "Nothing to undo");
     await go("b");
     await press(["u"], [p("abc"), p("uvw xyz")]);
   });
 
-  await run_case("two boxes: after a page button's bold in the other box, a new row and a Backspace here, u three times here leaves the bold", async () => {
-    const { go, press, read } = await two_boxes("rich_two_boxes_button_cancel", p("abc"), p("uvw xyz"));
-    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
-    const bold = p("<b>uvw</b> xyz");
+  for (const [name, page_id, first, keys, texts] of [
+    ["a new row and a Backspace", "cancel", p("abc"), ["i", "-k", "Return", "-k", "BackSpace", "-k", "Escape"], [p("abc"), p("<br>") + p("abc"), p("abc")]],
+    ["dd and P", "put_back", p("abc") + p("def"), ["d", "d", "P"], [p("abc") + p("def"), p("def"), p("abc") + p("def")]],
+    ["a letter typed wrong and erased, then two rows", "typo_rows", p("abc"), ["i", "h", "-k", "BackSpace", "h", "i", "-k", "Return", "w", "-k", "Escape"], [p("hi") + p("wabc"), p("abc"), p("habc"), p("abc")]],
+    ["a letter typed wrong and erased, then a row by o", "typo_open", p("abc"), ["i", "h", "-k", "BackSpace", "-k", "Escape", "o", "y", "-k", "Escape"], [p("abc") + p("y"), p("abc")]],
+  ]) {
+    await run_case(`two boxes: after a page button's bold in the other box, ${name} here are all taken back, u too often here leaves the bold, and u there takes it`, async () => {
+      const { go, press } = await boxes_after_bold(`rich_two_boxes_button_${page_id}`, first);
+      await go("a");
+      const [typed, ...undone] = texts;
+      await press(keys, [typed, BOLD_B]);
+      for (const text of undone) await press(["u"], [text, BOLD_B]);
+      await press(["u"], [undone.at(-1), BOLD_B], "Nothing to undo");
+      await go("b");
+      await press(["u"], [undone.at(-1), p("uvw xyz")]);
+    });
+  }
+
+  for (const closes_first of [true, false]) {
+    await run_case(`three boxes: a page's bold in a box that the page closes ${closes_first ? "before" : "after"} a new row and a Backspace here, and u too often here leaves the edit in the other box`, async () => {
+      const { go, press } = await two_boxes(`rich_three_boxes_closed_${closes_first ? "first" : "last"}`, p("abc"), p("uvw xyz"));
+      const close = () => in_active_tab(`document.getElementById("c").remove(); 0`);
+      await in_active_tab(`document.getElementById("b").insertAdjacentHTML("afterend", '<div id="c" contenteditable="true"><p>third</p></div>'); 0`);
+      await go("a");
+      await press(["x"], [p("bc"), p("uvw xyz")]);
+      await go("c");
+      await in_active_tab(`window.eval('getSelection().selectAllChildren(document.getElementById("c")); document.execCommand("bold")'); 0`);
+      await poll_until("the bold", () => in_active_tab(`!!document.querySelector("#c b")`));
+      if (closes_first) await close();
+      await go("b");
+      await press(["i", "-k", "Return", "-k", "BackSpace", "-k", "Escape"], [p("bc"), p("uvw xyz")]);
+      if (!closes_first) {
+        await close();
+        await go("b");
+      }
+      await press(["u"], [p("bc"), p("<br>") + p("uvw xyz")]);
+      await press(["u"], [p("bc"), p("uvw xyz")]);
+      await press(["u"], [p("bc"), p("uvw xyz")], "Nothing to undo");
+      await go("a");
+      await press(["u"], [p("abc"), p("uvw xyz")]);
+    });
+  }
+
+  await run_case("two boxes: o after typing here, which Firefox joins to it, leaves the edit in the other box to u there", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_joined_row", p("abc"), p("uvw xyz"));
     await go("b");
-    await click_element(rdp, in_active_tab, "bold", 10, 8);
-    await poll_until("the bold", async () => (await read())[1] === bold);
+    await press(["x"], [p("abc"), p("vw xyz")]);
     await go("a");
-    await press(["i", "-k", "Return", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
-    await press(["u"], [p("<br>") + p("abc"), bold]);
-    // Only the first step is sure, so the empty row stays: the next step could be the bold.
-    await press(["u"], [p("<br>") + p("abc"), bold], "Nothing to undo");
-    await press(["u"], [p("<br>") + p("abc"), bold], "Nothing to undo");
+    await press(["A", "h", "i", "-k", "Escape", "o", "y", "-k", "Escape"], [p("abchi") + p("y"), p("vw xyz")]);
+    await press(["u"], [p("abc"), p("vw xyz")]);
+    await press(["u"], [p("abc"), p("vw xyz")], "Nothing to undo");
+    await go("b");
+    await press(["u"], [p("abc"), p("uvw xyz")]);
   });
 
   await run_case("two boxes: after a page button's bold in the other box, a letter and a Backspace here, u twice here leaves u there free to take the bold", async () => {
-    const { go, press, read } = await two_boxes("rich_two_boxes_button_typo", p("abc"), p("uvw xyz"));
-    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
-    const bold = p("<b>uvw</b> xyz");
-    await go("b");
-    await click_element(rdp, in_active_tab, "bold", 10, 8);
-    await poll_until("the bold", async () => (await read())[1] === bold);
+    const { go, press } = await boxes_after_bold("rich_two_boxes_button_typo", p("abc"));
     await go("a");
-    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
-    await press(["u"], [p("habc"), bold]);
-    await press(["u"], [p("abc"), bold]);
+    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), BOLD_B]);
+    await press(["u"], [p("habc"), BOLD_B]);
+    await press(["u"], [p("abc"), BOLD_B]);
     await go("b");
     await press(["u"], [p("abc"), p("uvw xyz")]);
   });
 
   await run_case("two boxes: in the one box that was edited, u reaches a page button's bold under a letter and a Backspace", async () => {
-    const { go, press, read } = await two_boxes("rich_two_boxes_button_own_typo", p("abc"), p("uvw xyz"));
-    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
-    const bold = p("<b>uvw</b> xyz");
+    const { go, press } = await boxes_after_bold("rich_two_boxes_button_own_typo", p("abc"));
     await go("b");
-    await click_element(rdp, in_active_tab, "bold", 10, 8);
-    await poll_until("the bold", async () => (await read())[1] === bold);
-    await go("b");
-    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
+    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), BOLD_B]);
     await press(["u"], [p("abc"), p("<b>huvw</b> xyz")]);
-    await press(["u"], [p("abc"), bold]);
+    await press(["u"], [p("abc"), BOLD_B]);
     await press(["u"], [p("abc"), p("uvw xyz")]);
   });
 

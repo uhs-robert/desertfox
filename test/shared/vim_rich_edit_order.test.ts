@@ -20,9 +20,10 @@ async function open_page() {
   let can_join = false;
   const real = (box: Box) => box as unknown as RichBox;
   const box = (form_: string): Box => ({ form_, undo_broke_off_: false, count_edit_: () => {}, host_: { isConnected: true, contains: () => true, elements: [{}], querySelectorAll() { return this.elements; } } });
-  const edit = (target: Box, after: string, { type = "insertText", node = { isConnected: true }, is_own = true, is_seen = true, is_heard_before = true } = {}): void => {
+  const edit = (target: Box, after: string, { type = "insertText", node = { isConnected: true }, is_own = true, is_seen = true, is_heard_before = true, new_elements = undefined as object[] | undefined } = {}): void => {
     order.own_edit.is_on_ = is_own;
     if (is_seen && is_heard_before) order.before_edit(real(target));
+    if (new_elements) target.host_.elements = new_elements;
     // Typing joins typing, and a Backspace or Delete joins any deletion, also one of vim mode.
     const kind = type.startsWith("delete") ? "delete" : "insertText";
     const last = done.at(-1);
@@ -227,8 +228,7 @@ test("an edit that changes only an attribute stays in the way after the deletion
     const [a, b] = [box("<p>a0</p>"), box(was)];
     const first_elements = b.host_.elements;
     edit(a, "<p>a1</p>");
-    edit(b, now, { type: "insertFromPaste", is_own: false });
-    if (brings_element) b.host_.elements = [{}];
+    edit(b, now, { type: "insertFromPaste", is_own: false, new_elements: brings_element ? [{}] : undefined });
     edit(b, `${now} without a word`, { type: "deleteContentBackward", is_own: false });
     assert.equal(press(b), b);
     assert.equal(b.form_, now);
@@ -452,7 +452,7 @@ test("two commands of page buttons are two steps", async () => {
   assert.equal(press(a), a);
 });
 
-test("after a page button's format, edits that cancel each other out stay in the way where one of them was not counted", async () => {
+test("after a page button's format, edits that cancel each other out are all taken back, also where one of them was not counted", async () => {
   const { box, edit, press } = await open_page();
   const [a, b] = [box("a0"), box("b0")];
   edit(a, "a1");
@@ -460,10 +460,34 @@ test("after a page button's format, edits that cancel each other out stay in the
   edit(b, "b1 and a row", ENTER);
   edit(b, "b1", BACKSPACE);
   edit(b, "b1 and a row", ENTER);
-  assert.equal(press(b), b);
-  assert.equal(press(a), IN_THE_WAY);
-  assert.equal(press(b), "", "only one step is sure, so the next could be the button's");
-  assert.equal(press(a), IN_THE_WAY);
+  for (const form of ["b1", "b1 and a row", "b1", "b0"]) {
+    assert.equal(press(a), IN_THE_WAY);
+    assert.equal(press(b), b);
+    assert.equal(b.form_, form);
+  }
+  assert.equal(press(a), a);
+});
+
+test("edits that cancel each other out are all taken back before the step of another box, also after an undo there", async () => {
+  for (const undoes_there of [false, true]) {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box("a0"), box("b0")];
+    edit(a, "a1");
+    if (undoes_there) {
+      edit(b, "b1", BUTTON);
+      assert.equal(press(b), b);
+    }
+    edit(b, "b0/", ENTER);
+    edit(b, "b0", BACKSPACE);
+    edit(b, "b0/", ENTER);
+    for (const form of ["b0", "b0/", "b0"]) {
+      assert.equal(press(a), IN_THE_WAY);
+      assert.equal(press(b), b);
+      assert.equal(b.form_, form);
+    }
+    assert.equal(press(b), "");
+    assert.equal(press(a), a);
+  }
 });
 
 test("two deletions of one button click, which Firefox makes one step, stay in the way", async () => {
@@ -544,22 +568,77 @@ test("a page button's format, typing with a new row and a second format are all 
   assert.equal(press(a), a);
 });
 
-test("a new row and a Backspace over a button's format in another box take back one step, and then none", async () => {
+// Vim's own `dd` and `P` of a row.
+const DELETE_ROW = { type: "deleteContent" };
+const PUT_ROW = { type: "insertHTML" };
+
+for (const [name, first, edits, undone] of [
+  ["a new row and a Backspace", "a0", [["a0/", ENTER], ["a0", BACKSPACE]], ["a0/", "a0"]],
+  ["a deleted row that is put back", "a0/", [["a0", DELETE_ROW], ["a0/", PUT_ROW]], ["a0", "a0/"]],
+  ["a letter typed wrong and erased, then two rows", "a0", [["a0h", TYPED], ["a0", BACKSPACE], ["a0x", TYPED], ["a0x/", ENTER], ["a0x/y", TYPED]], ["a0", "a0h", "a0"]],
+  ["a letter and one Backspace too many", "a0", [["a0h", TYPED], ["a0", BACKSPACE], ["a", BACKSPACE]], ["a0h", "a0"]],
+] as const)
+  test(`${name} over a button's format in another box are all taken back, and then the format there`, async () => {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box(first), box("b0")];
+    edit(b, "b1", BUTTON);
+    for (const [after, kind] of edits) edit(a, after, kind);
+    for (const form of undone) {
+      assert.equal(press(a), a);
+      assert.equal(a.form_, form);
+    }
+    assert.equal(press(a), "", "no step of the other box");
+    assert.equal(press(b), b);
+  });
+
+test("over a button's format in a box that the page closed, u takes back a new row and a Backspace, and no step of a third box", async () => {
+  for (const closes_first of [true, false]) {
+    const { box, edit, press } = await open_page();
+    const [a, b, closed] = [box("a0"), box("b0"), box("c0")];
+    const node = { isConnected: true };
+    edit(a, "a1");
+    edit(closed, "c1", { ...BUTTON, node });
+    if (closes_first) node.isConnected = false;
+    edit(b, "b0/", ENTER);
+    edit(b, "b0", BACKSPACE);
+    node.isConnected = false;
+    assert.equal(press(b), b);
+    assert.equal(press(b), b);
+    assert.equal(press(b), "");
+    assert.equal(press(a), a);
+  }
+});
+
+test("a button's format made twice in a box whose typing was undone is taken back, over a format in another box", async () => {
   const { box, edit, press } = await open_page();
   const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1", BUTTON);
+  edit(b, "b0h", TYPED);
+  assert.equal(press(b), b);
   edit(b, "b1", BUTTON);
-  edit(a, "a0 and a row", ENTER);
-  edit(a, "a0", BACKSPACE);
+  edit(b, "b0", BUTTON);
+  assert.equal(press(b), b);
+  assert.equal(press(b), b);
+  assert.equal(press(b), "");
   assert.equal(press(a), a);
-  assert.equal(press(a), "");
-  assert.equal(press(a), "");
-  assert.equal(b.form_, "b1");
+});
+
+test("a row put back again after an undo is the box's own to take, over a button's format in another box", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0/"), box("b0")];
+  edit(b, "b1", BUTTON);
+  edit(a, "a0", DELETE_ROW);
+  edit(a, "a0/", PUT_ROW);
+  assert.equal(press(a), a);
+  edit(a, "a0/", PUT_ROW);
+  assert.equal(press(a), a);
+  assert.equal(a.form_, "a0");
 });
 
 type Op = { box: number; kind: "button" | "enter" | "delete" | "type" | Command; is_own: boolean };
 
 // The rounds of the sequence below where a key still takes a step of another box. Each goes wrong without any of the counting too, for the reasons that "Known limits" in docs/design/keys.md names, mostly edits that cancel each other out where one of them is not counted. Any other round fails, so take a number out once its order is safe, and add one only for an order that goes wrong without the change under test too.
-const KNOWN_WRONG_ROUNDS = [1208, 1624, 2626, 5365];
+const KNOWN_WRONG_ROUNDS = [1208];
 
 test("random edits with page buttons and new rows: no key takes a step of another box outside the known rounds", async () => {
   let state = 7919;
