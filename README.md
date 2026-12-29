@@ -20,7 +20,7 @@
 
 DesertFox puts Vim keys in Firefox. Press `f` and a short label appears next to every link and button. Type the label to click it. Press `j` and `k` to scroll, `/` to search the page, and `:` to run any command by name, with completion.
 
-If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, counts, registers, marks, macros and `.` work as you expect. If you do not know Vim, the first day needs five keys. If you come from another keyboard tool for the browser, see [Switching](#switching-from-tridactyl-vimium-or-vim).
+If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, counts, registers, marks, macros and `.` work as you expect. If you do not know Vim, the first day needs five keys. If you come from another keyboard tool for the browser, see [Switching to DesertFox](docs/switching.md).
 
 **The keys teach themselves.** Press a key that starts a longer sequence, such as `g`, and wait. A which-key popup (a popup that lists the keys that can follow and what each does) opens after a short pause. Press `<A-?>` in normal, hint, caret or visual mode to open it with the top-level keys of that mode. A Quick Start page opens when you install DesertFox, and a Practice page has 15 short lessons that you do on the page. Press `g?` to open the help page, which lists every key.
 
@@ -182,32 +182,9 @@ Sources, read in November 2026: each project's documentation, source code and sh
 
 <a id="switching-from-tridactyl-vimium-or-vim"></a>
 
-<details>
-<summary><b>🔀 Switching from Tridactyl, Vimium or Vim</b></summary>
+### 🔀 Switching from another keyboard tool
 
-Most keys work as you know them:
-
-- `f` and `F` hint links, `j` and `k` scroll, `gg` and `G` jump to the top and bottom, and `H` and `L` go back and forward.
-- `J` goes to the next tab and `K` to the previous one, which follows `j` and `k` going down and up in a vertical tab layout. Vimium has them the other way round. `gt` and `gT` go to the next and previous tab as Vimium users expect.
-- `/` searches the page, with `n` and `N` for the next and previous match. `o` and `O` open an address, `yy` copies the page address and `T` lists your tabs.
-- `:` opens a command line with completion. Counts, `.`, registers (`"ay`) and macros (`q` and `@`) work as in Vim.
-
-Two keys differ from Vim: `v` puts a caret in the page and `V` starts a selection. The `:` line is a DesertFox command line, not Ex.
-
-You gain:
-
-- A which-key popup for the keys you forget, and a Practice page for the ones you never learned.
-- Keyboard drag and drop, which neither Vimium nor Tridactyl has built in.
-- Item mode, which steps through a page's items with `j` and `k`. Neither Vimium nor Tridactyl documents it.
-- Vim editing in text boxes, macros and caret mode, which Tridactyl lacks, and settings per site, where Vimium has keys only.
-- A script of 28 KB on each page.
-
-You lose:
-
-- Shell commands and a scripting language. Tridactyl has both (see its command source above), and DesertFox leaves them out on purpose.
-- DesertFox has no `bind` or `:source` command like Tridactyl's. Keys live in a `keymap.toml` file that DesertFox checks and applies with one key. Your own commands are snippets (JavaScript files from your own config folder, or an import you accept).
-
-</details>
+[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim, what works differently, what DesertFox does not have and how to move a config. Check two things first: `J` is the next tab and `K` the previous one, and a new window is `WW`, because `wo` closes your other workspaces.
 
 ## ✨ Features
 
@@ -341,6 +318,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 
 - [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
+- [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
