@@ -3,7 +3,7 @@ import { frame_of } from "./message_table.ts";
 import type { ContentRequests, MessagingBrowser } from "../shared/messages/map.ts";
 import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
 import type { ModeChanged } from "../shared/messages/content.ts";
-import { best_effort, ignore_refusal, warn_and_go } from "../shared/swallow.ts";
+import { best_effort, ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
 import { register_kind } from "../shared/register_names.ts";
 import { effective_settings } from "../shared/config.ts";
 import { relay_plan } from "../shared/relay.ts";
@@ -119,6 +119,10 @@ async function set_field_caret(tab_id: number, frame_id: number, hidden: boolean
   wanted_field_caret.delete(frame);
 }
 
+// How long the answer to a key that moved the user to another tab waits, longer than Firefox takes to show a tab that is slow to paint.
+const LEFT_TAB_HOLD_MS = 500;
+const LEFT_TAB_POLL_MS = 25;
+
 // The messages content scripts, bundles and the command line page send, one entry per type. A handler that checks its own sender or request (`inspect_pick`, `find_scan`) is `any`: the other guards can only answer nothing.
 export const content_handlers = (deps: ContentDeps) => {
   const { get_config, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, external_editor, jump_step, jump_leave, cmdline, complete_items, inspect_relay, router, router_deps, repeat_memory } = deps;
@@ -126,6 +130,11 @@ export const content_handlers = (deps: ContentDeps) => {
   // A frame of a tab, or the command line panel over a locked page, for the tab it was opened over.
   const asker_of = (sender: browser.runtime.MessageSender) => deps.cmdline_panel.asker_of(sender);
   const marked_tab = (sender: browser.runtime.MessageSender) => sender.tab && { incognito: sender.tab.incognito, id: sender.tab.id, window_id: sender.tab.windowId, url: sender.tab.url, frame_id: sender.frameId };
+  // The user is in another tab than the sender's by now. An unknown active tab counts as no move, so the keys still run.
+  const user_left = async (tab_id: number | undefined): Promise<boolean> => {
+    const active = await refused_as(router_deps.active_tab(), undefined);
+    return tab_id !== undefined && active !== undefined && active.tab_id !== tab_id;
+  };
   // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
   const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
     asker?.from_addon === true || text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true || (asker !== undefined && (await cmdline.opened_on_addon_page(asker.tab_id, asker.frame_id)));
@@ -208,7 +217,15 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(from_recorded_panel && { from_panel: true as const }),
           });
         });
-        return answer;
+        // Only a leaf of the page's key flow says `repeat`, and only its first press can hold the keys behind it.
+        if (in_surface || request.repeat !== false) return answer;
+        return answer.then(async (response) => {
+          if (!(await user_left(sender.tab?.id))) return response;
+          // The tab left stays in view, and gets the keys, until Firefox shows the new one. Its page ends the hold once it is hidden, so the late answer keeps the hold up to then. A tab that stays in view, as in another window, gets no such event, and its hold ends here.
+          // Nor does a tab the user comes straight back to, so the wait ends at the return and the keys typed from then on run.
+          for (let waited = 0; waited < LEFT_TAB_HOLD_MS && (await user_left(sender.tab?.id)); waited += LEFT_TAB_POLL_MS) await new Promise((resolve) => setTimeout(resolve, LEFT_TAB_POLL_MS));
+          return { ...response, left: true as const };
+        });
       },
     },
     mode_changed: {
@@ -374,7 +391,14 @@ export const content_handlers = (deps: ContentDeps) => {
         return { address, ...(recording !== undefined && { recording }), ...(join === "insert" && { join }), ...(bar && { bar: true as const }), ...(text_origin_of(sender, browser.runtime.getURL(""))?.from_addon && { addon_page: true as const }) };
       },
     },
-    replay_end: { from: "any", run: () => macro_replay.ended() },
+    // The keys typed in a tab the replay left are dropped, as those of a failed replay.
+    replay_end: {
+      from: "any",
+      run: async (_request, sender) => {
+        const { ok } = await macro_replay.ended();
+        return { ok: ok && (is_surface_frame(sender.frameId) || !(await user_left(sender.tab?.id))) };
+      },
+    },
     replay_stop: { from: "any", run: () => void macro_replay.stop() },
     find_scan: {
       from: "any",

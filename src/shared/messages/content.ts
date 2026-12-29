@@ -28,7 +28,7 @@ export type RunRequest = {
   from_line?: true;
   // Set by the command line for a run it keeps open. `.` and a macro never keep it, so a list of tab ids it named never replays.
   skip_repeat?: true;
-  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it.
+  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it. Only a key of the page's key flow says it, true or false, and the answer to false can wait (`user_left` in `content_messages.ts`).
   repeat?: boolean;
 };
 
@@ -503,7 +503,8 @@ export type RecordTiming = { type: "record_timing"; name: string; ms: number };
 export type Outcome = { ok: true; cancelled?: true } | { ok: false; message: string };
 
 // `check`: the answer of a load that Firefox may have skipped without an error (see `LoadBundle`), so the page confirms that the bundle registered what it was loaded for.
-export type RunResponse = { ok: true; cancelled?: true; check?: true } | { ok: false; refusal: Refusal };
+// `left`, on the answer to a `run` of a tab: the user is in another tab by now, so the keys typed behind the command are dropped.
+export type RunResponse = ({ ok: true; cancelled?: true; check?: true } | { ok: false; refusal: Refusal }) & { left?: true };
 
 // Sent by `desertfox.run` inside a snippet. `depth` is the level of the calling snippet.
 export type SnippetCall = { type: "snippet_run"; command_text: string; depth: number };

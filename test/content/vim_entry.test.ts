@@ -55,7 +55,7 @@ const loads: { requested: string[]; answer: boolean } = { requested: [], answer:
 bundles.connect({
   request_bundle_: async (name) => (loads.requested.push(name), name === "vim" ? loads.answer : true),
   on_idle_: () => {},
-  hold_first_: () => {},
+  hold_first_: () => {}, drop_held_: () => {},
   show_error_: () => {},
   set_mode_: page_mode.set_mode_,
 });

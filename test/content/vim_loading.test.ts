@@ -28,7 +28,7 @@ function make_page(typed: string[] = []) {
   host.connect({
     request_bundle_: () => new Promise<boolean>((resolve) => (finish_load = resolve)),
     on_idle_: () => flow.release(),
-    hold_first_: (tokens) => flow.hold_first_(tokens),
+    hold_first_: (tokens) => flow.hold_first_(tokens), drop_held_: () => flow.drop_held_(),
     show_error_: () => {},
     set_mode_: state.set_mode_,
   });

@@ -23,6 +23,9 @@ export type Sink = { on_token_: (token: string, physical?: string | null) => "ha
 export type HandlerResult = void | Outcome | Promise<void | Outcome>;
 export type BundleHandler = (args: Record<string, unknown>) => HandlerResult;
 
+// What ends a hold: the keys to run ahead of the held ones, none, or true to drop the held keys.
+export type HandBack = readonly string[] | boolean | void;
+
 // What a bundle sees of the host.
 export type BundleHostApi = {
   // Without a sink the mode has none any more.
@@ -48,7 +51,7 @@ export type BundleHostApi = {
   scroll_box_: () => Element;
   // Holds the keys that can bind until `handed_back` settles, then replays its keys ahead of them. The command line hands back this way the keys its frame got after the line ended.
   // `drop_on_hide` ends the hold, with no keys handed back, when the page goes away, so a reply lost to the page cache cannot leave the keys held.
-  hold_keys_until_: (handed_back: Promise<readonly string[]>, drop_on_hide?: boolean) => void;
+  hold_keys_until_: (handed_back: Promise<HandBack>, drop_on_hide?: boolean) => void;
   // In another add-on's panel: the which-key bundle asked the module for the key list over the page, which the next key closes.
   root_listed_?: boolean;
 };
@@ -63,6 +66,7 @@ export type BundleHostDeps = {
   on_idle_: () => void;
   // Puts keys typed in another document ahead of the held ones, for the next `on_idle_` to replay.
   hold_first_: (tokens: readonly string[]) => void;
+  drop_held_: () => void;
   show_error_: (message: string) => void;
   // Without it a bundle's toast goes to show_error_.
   show_toast_?: (message: string, copied_chars?: number) => void;
@@ -93,7 +97,7 @@ export function create_bundle_host() {
   const waiting_on_sink_bundle = new Map<BundleName, number>();
   let current_mode: Mode = "normal";
   // The holds that `page_hidden_` ends: a lost reply must not leave the keys held after the page returns from the page cache.
-  const ending_on_hide = new Set<(tokens: readonly string[]) => void>();
+  const ending_on_hide = new Set<() => void>();
   // The loads still waiting for an answer, which a pagehide ends.
   const loads_ending_on_hide = new Set<() => void>();
 
@@ -204,10 +208,12 @@ export function create_bundle_host() {
       // The page bundle takes the frame back to the mode a one-shot normal command came from. Only a loaded bundle hears, so its start reads the mode it missed.
       void handlers.get("once.mode")?.({ mode_: next });
     },
-    // The tab or page went away. A mode with a sink ends and the page returns to normal mode.
+    // The tab or page went away. Held keys are dropped, so none acts out of sight. A mode with a sink ends and the page returns to normal mode.
     // `left` is the pagehide of a document that leaves. A load still waiting then fails, so it holds no keys and the next call loads again: the answer never reaches a page in the back-forward cache. A tab switch keeps the load, whose answer still comes.
     page_hidden_: (left?: Event): void => {
-      for (const release of [...ending_on_hide]) release([]);
+      // Ahead of the releases, which replay what is left.
+      deps.drop_held_();
+      for (const release of [...ending_on_hide]) release();
       if (left) for (const end of [...loads_ending_on_hide]) end();
       const sink = sinks.get(current_mode);
       if (!sink) return;
@@ -228,15 +234,17 @@ export function create_bundle_host() {
       scroll_box_: () => (end_flight(), scroll_target("y")),
       hold_keys_until_: (handed_back, drop_on_hide?: boolean) => {
         waiting++;
-        const release = (tokens: readonly string[]) => {
+        const release = (answer?: HandBack) => {
           // A hold ends once, by its reply or by the page going away, whichever comes first.
           if (!ending_on_hide.delete(release) && drop_on_hide) return;
-          deps.hold_first_(tokens);
+          // Another frame's or the command line's keys can arrive after the hide emptied the queue.
+          if (answer === true || document.hidden) deps.drop_held_();
+          else if (answer) deps.hold_first_(answer);
           waiting--;
           deps.on_idle_();
         };
         if (drop_on_hide) ending_on_hide.add(release);
-        void refused_as(handed_back, []).then(release);
+        void refused_as(handed_back, undefined).then(release);
       },
       root_listed_: false,
     } satisfies BundleHostApi,

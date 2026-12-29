@@ -14,7 +14,7 @@ test("the bar flag rides to the bundle in every which-key call", async () => {
   const { follow_which_key } = (await import(`../../src/content/gate.ts?copy=${"bar"}`)) as typeof import("../../src/content/gate.ts");
   const host = create_bundle_host();
   const seen: unknown[] = [];
-  host.connect({ request_bundle_: () => Promise.resolve(true), on_idle_: () => {}, hold_first_: () => {}, set_mode_: () => {}, show_error_: (message) => assert.fail(message) });
+  host.connect({ request_bundle_: () => Promise.resolve(true), on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, set_mode_: () => {}, show_error_: (message) => assert.fail(message) });
   host.api.register_handler_("whichkey", (args) => void seen.push((args as { bar_on?: boolean }).bar_on));
   follow_which_key(host, { mode: "normal", typed_: ["g"] }, true, 20, undefined, true);
   follow_which_key(host, undefined, undefined, 20, undefined, false);

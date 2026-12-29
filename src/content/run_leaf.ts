@@ -4,6 +4,7 @@ import { counted_invocations } from "./run_content.ts";
 // A leaf with a background step goes to the router whole: it reads the active tab at each step, so a step after tab.next runs in the new tab.
 // A leaf of content steps runs here and shows its own failure.
 // Positional arguments, not a deps object: a test passes fakes the same way, and the bundle carries no object of unmangled keys.
+// Answers true when the user is in another tab by the end of a leaf that went to the router.
 export async function run_leaf(
   { steps }: TreeLeaf,
   count: number | undefined,
@@ -12,12 +13,11 @@ export async function run_leaf(
   get_mode: () => Mode,
   run_steps: (steps: TreeLeaf["steps"], count: number | undefined, repeat: boolean) => Promise<Outcome>,
   show_toast: (message: string) => void,
-): Promise<void> {
+): Promise<true | void> {
   const invocations = counted_invocations(steps, count);
   if (steps.some((step) => step.runs_in === "background" || (step.jump && !repeat))) {
     // The background shows a refusal itself.
-    await send({ type: "run", invocations, mode: get_mode(), repeat });
-    return;
+    return (await send({ type: "run", invocations, mode: get_mode(), repeat }))?.left;
   }
   const outcome = await run_steps(steps, count, repeat);
   // A failure with no message is no fault to show, such as a load the page left behind (`page_hidden_`).
@@ -29,7 +29,7 @@ export async function run_leaf(
 // While a macro records, a leaf starts after the one before it has ended and sent its step, so a stop key cannot overtake a step still running. A hint pick waits on the user and sends its step when it begins, so the next leaf, which may be the Escape that ends the pick, never waits for it. A replay can wait on a pick too, and its own hold keeps a later stop key behind it. A binding of macro commands alone is not waited for either, since the hold of a record or stop key ends before its reply (`create_leaf_release`). One that also runs another command is, so a stop does not leave that command out of the macro.
 export function create_leaf_order() {
   let last_leaf: Promise<unknown> = Promise.resolve();
-  return (leaf: TreeLeaf, recording: boolean, run: () => Promise<unknown>): Promise<unknown> => {
+  return (leaf: TreeLeaf, recording: boolean, run: () => Promise<true | void>): Promise<true | void> => {
     const ran = recording ? last_leaf.then(run) : run();
     if (!(leaf.steps.some((step) => /^(hint\.run|macro\.play)$/.test(step.invocation.id)) || leaf.steps.every((step) => /^macro\./.test(step.invocation.id)))) last_leaf = ran;
     // A recording starts with nothing to wait for, so a slow command from before it cannot hold its keys, the stop key included.
@@ -42,7 +42,8 @@ export function create_leaf_order() {
 export function create_leaf_release() {
   let release = () => {};
   return {
-    after_: (ran: Promise<unknown>): Promise<never[]> => Promise.race([ran, new Promise<void>((resolve) => (release = resolve))]).then(() => []),
+    // Answers what the leaf did: true drops the held keys (`run_leaf`).
+    after_: (ran: Promise<true | void>): Promise<true | void> => Promise.race([ran, new Promise<void>((resolve) => (release = resolve))]),
     recording_changed_: (): void => release(),
   };
 }

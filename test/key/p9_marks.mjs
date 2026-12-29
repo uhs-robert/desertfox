@@ -110,19 +110,39 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
     expect((await tab_count()) === tabs_before, "'A opened a tab");
   });
 
-  await run_case("keys typed in the old tab right after a 'A that switched away still run when the user is back there", async () => {
+  await run_case("keys typed behind a 'A that switches away are dropped, and keys typed once the old tab is shown again run", async () => {
+    // Straight back from the 'A of the case before, so this 'A also shows that the hold behind that one has ended.
     const second = await tab_of("p9g_b");
     await in_background(`browser.tabs.update(${second}, { active: true })`);
     await wait_active_tab("p9g_b", "the second tab to be active");
     await settle_focus();
     expect(last_scroll_y("p9g_b") === 0, "the second tab did not start at the top");
-    await press_keys("'", "A");
+    // xx would close the tab left behind, which shows from any tab.
+    await press_keys("'", "A", "x", "x");
     await wait_active_tab("p9g_a", "the first tab after 'A from the second");
+    await sleep(700);
+    expect((await tab_of("p9g_b")) === second, "the held xx closed the tab that 'A left");
     await in_background(`browser.tabs.update(${second}, { active: true })`);
     await wait_active_tab("p9g_b", "the second tab to be active again");
     await settle_focus();
     await scroll_delta_by_press("p9g_b", ["j"]);
     expect(last_scroll_y("p9g_b") > 0, "j did not scroll the old tab after 'A switched away");
+  });
+
+  await run_case("a key pressed after 'A, while the old tab is still in view, does not run there", async () => {
+    const second = await tab_of("p9g_b");
+    for (let round = 0; round < 5; round++) {
+      await in_background(`browser.tabs.update(${second}, { active: true })`);
+      await wait_active_tab("p9g_b", "the second tab to be active");
+      await settle_focus();
+      const before = last_scroll_y("p9g_b");
+      // A press of its own, so it comes after the first one was sent. Firefox may give it to either tab.
+      await press_keys("'", "A");
+      await press_keys("G");
+      await wait_active_tab("p9g_a", "the first tab after 'A");
+      await sleep(700);
+      expect(last_scroll_y("p9g_b") === before, `G scrolled the tab that 'A left, in round ${round}`);
+    }
   });
 
   const quickmark_url = (key) => in_background(`browser.storage.local.get("desertfox_quickmarks").then((stored) => stored.desertfox_quickmarks?.["${key}"])`);

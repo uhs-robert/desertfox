@@ -33,6 +33,9 @@ const keymap: CompiledKeymap = {
 
 type Load = { name: BundleName; finish: (loaded: boolean, register?: () => void) => void };
 
+const page_document = { hidden: false };
+Object.assign(globalThis, { document: page_document });
+
 // One simulated document: a mode state, a key flow and a host wired as main.ts wires them.
 function make_page() {
   const state = create_mode_state();
@@ -79,7 +82,7 @@ function make_page() {
   host.connect({
     request_bundle_: (name) => new Promise<boolean>((resolve) => loads.push({ name, finish: (loaded, register) => (register?.(), resolve(loaded)) })),
     on_idle_: flow.release,
-    hold_first_: flow.hold_first_,
+    hold_first_: flow.hold_first_, drop_held_: flow.drop_held_,
     set_mode_: state.set_mode_,
     show_error_: (message) => errors.push(message),
     show_toast_: (message) => toasts.push(message),
@@ -297,13 +300,68 @@ test("a hold that drops on hide ends with its reply, with a failure, or when the
   hidden.press("x");
   hidden.host.page_hidden_();
   await hidden.settle();
-  assert.deepEqual(hidden.events, ["run log_x"]);
+  assert.deepEqual(hidden.events, []);
   assert.equal(hidden.host.is_loading_(), false);
-  // The lost reply arrives after the page returns: it neither replays keys nor releases a second time.
-  late(["j"]);
+  // The page is shown again and new keys run. The lost reply then arrives: it neither replays keys nor releases a second time.
+  hidden.press("j");
+  late(["x"]);
   await hidden.settle();
-  assert.deepEqual(hidden.events, ["run log_x"]);
+  assert.deepEqual(hidden.events, ["run log_j"]);
   assert.equal(hidden.host.is_loading_(), false);
+
+  // The reply comes first and the hide after it: the keys have run, and the hide changes nothing.
+  const answered = make_page();
+  answered.host.api.hold_keys_until_(Promise.resolve([]), true);
+  answered.press("x");
+  await answered.settle();
+  answered.host.page_hidden_();
+  assert.deepEqual(answered.events, ["run log_x"]);
+  assert.equal(answered.host.is_loading_(), false);
+});
+
+test("a hold behind a command that left the tab drops its keys, by its answer or by the hide, whichever comes first", async () => {
+  // A page that stays in view, as in another window, hears no hide.
+  const shown = make_page();
+  shown.host.api.hold_keys_until_(Promise.resolve(true), true);
+  shown.press("x");
+  await shown.settle();
+  assert.deepEqual(shown.events, []);
+  assert.equal(shown.host.is_loading_(), false);
+  shown.press("j");
+  assert.deepEqual(shown.events, ["run log_j"]);
+
+  // The hide ends the hold. A key held behind a new command after the return is not the late answer's to drop.
+  const hidden = make_page();
+  let left!: (answer: true) => void;
+  hidden.host.api.hold_keys_until_(new Promise((resolve) => (left = resolve)), true);
+  hidden.press("x");
+  hidden.host.page_hidden_();
+  let ran!: () => void;
+  hidden.host.api.hold_keys_until_(new Promise<void>((resolve) => (ran = resolve)), true);
+  hidden.press("j");
+  left(true);
+  await hidden.settle();
+  assert.deepEqual(hidden.events, []);
+  ran();
+  await hidden.settle();
+  assert.deepEqual(hidden.events, ["run log_j"]);
+  assert.equal(hidden.host.is_loading_(), false);
+});
+
+test("keys handed back to a hidden page never run, and the hold still ends", async () => {
+  const page = make_page();
+  let hand_back!: (tokens: readonly string[]) => void;
+  page.host.api.hold_keys_until_(new Promise((resolve) => (hand_back = resolve)));
+  page.press("x");
+  page_document.hidden = true;
+  page.host.page_hidden_();
+  hand_back(["j"]);
+  await page.settle();
+  page_document.hidden = false;
+  assert.deepEqual(page.events, []);
+  assert.equal(page.host.is_loading_(), false);
+  page.press("j");
+  assert.deepEqual(page.events, ["run log_j"]);
 });
 
 test("a load still waiting when the page hides fails with no message, holds no keys, and the next call loads again", async () => {
@@ -315,7 +373,7 @@ test("a load still waiting when the page hides fails with no message, holds no k
   await page.settle_failed();
   assert.equal(page.host.is_loading_(), false);
   assert.deepEqual(page.errors, [""], "the failed outcome carries no message to show");
-  assert.deepEqual(page.events, ["run log_j"]);
+  assert.deepEqual(page.events, [], "the held key is dropped, not run on the leaving page");
 
   page.press("f");
   assert.equal(page.loads.length, 2, "Back: the next call asks for the bundle again");
@@ -340,13 +398,15 @@ test("a run with no hold shows no error for a load the page left behind", async 
 
 test("a tab switch keeps a waiting load: its late answer runs the command, and a preload after it asks nothing", async () => {
   const page = make_page();
-  page.press("f");
+  page.press("f", "x");
   page.host.page_hidden_();
   await page.settle_failed();
   assert.equal(page.host.is_loading_(), true, "the page is alive and its answer still comes");
-  page.loads[0]!.finish(true, () => page.host.api.register_handler_("hint.run", () => page.state.set_mode_("hint")));
+  // Shown again before the answer: this key waits for the load, and the one from before the hide is gone.
+  page.press("j");
+  page.loads[0]!.finish(true, () => page.host.api.register_handler_("hint.run", () => void page.events.push("hint.run")));
   await page.settle();
-  assert.equal(page.state.get_mode_(), "hint");
+  assert.deepEqual(page.events, ["hint.run", "run log_j"]);
   page.host.preload_("hints");
   assert.equal(page.loads.length, 1, "the bundle is in, so it never runs twice");
 });
@@ -524,7 +584,7 @@ test("a bundle shows a toast through the host, and the error path takes it when 
   assert.deepEqual(page.toasts, ["Copied x"]);
   const bare = create_bundle_host();
   const shown: string[] = [];
-  bare.connect({ request_bundle_: async () => true, on_idle_: () => {}, hold_first_: () => {}, show_error_: (message) => shown.push(message), set_mode_: () => {} });
+  bare.connect({ request_bundle_: async () => true, on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, show_error_: (message) => shown.push(message), set_mode_: () => {} });
   bare.api.show_toast_("hello");
   assert.deepEqual(shown, ["hello"]);
 });
@@ -955,7 +1015,7 @@ function confirming_host(first: boolean | "check", registers_on: ("first" | "ret
       return retry ? true : first;
     },
     on_idle_: () => {},
-    hold_first_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
     show_error_: () => {},
     set_mode_: () => {},
   });
