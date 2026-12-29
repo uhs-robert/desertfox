@@ -22,6 +22,9 @@ if (!item_act.desertfox_item_act_ready && host) {
   const current_item = async () => {
     let current: { item?: Element | undefined; link?: Element | null | undefined } = {};
     await host.run_command_("item.current", "item", { take: (item?: Element, link?: Element | null) => (current = { item, link }) });
+    // A page search focused a link, which wins until an item key runs, also outside every item.
+    const match_link = host.match_link_?.();
+    if (match_link) (current.link = match_link), (current.item ??= match_link);
     if (!current.item) throw new RuntimeRefusal("No current item");
     return current as { item: Element; link?: Element | null | undefined };
   };

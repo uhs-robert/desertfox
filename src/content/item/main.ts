@@ -48,6 +48,8 @@ if (!item_window.desertfox_item_ready && host) {
   });
   watch_lands(selection.land_);
   host.register_handler_("page.item", (args) => {
+    // The box moves on from the match of a page search, so Enter is the item's again.
+    host.match_link_ = undefined;
     const item_args = carry_row(args as ItemArgs);
     // `current` with extend starts a selection at the item it lands on, which is how `v` begins. Any other extend moves the cursor from where a redraw left it.
     if (item_args.extend) item_args.direction === "current" ? selection.start_next_land_(true) : selection.tick_();

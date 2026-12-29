@@ -8,12 +8,15 @@ function fake_page() {
   const own_document = {};
   const calls: string[] = [];
   const opened: string[] = [];
-  const facts = { mode: "normal", focused: undefined as unknown };
-  let listener: ((event: unknown) => void) | undefined;
-  Object.assign(globalThis, { document: own_document, window: { addEventListener: (_type: string, added: typeof listener) => (listener = added) } });
+  const facts = { mode: "normal", focused: undefined as unknown, pressed: 0 };
+  // Real event targets, so an ended watch takes its listeners with it.
+  const window_events = new EventTarget();
+  Object.assign(globalThis, { document: own_document, window: window_events });
+  const events_of = (target: EventTarget) => ({ addEventListener: target.addEventListener.bind(target), dispatchEvent: target.dispatchEvent.bind(target) });
   const box = (name: string, parentNode?: FakeNode): FakeNode & Record<string, unknown> => ({ name, ...(parentNode && { parentNode }), ownerDocument: own_document, matches: () => false, blur: () => (calls.push(`blur ${name}`), (facts.focused = undefined)) });
   const link = (name: string, href = `/${name}`, { focusable = true, owner = own_document as unknown } = {}) => ({
     ...box(name),
+    ...events_of(new EventTarget()),
     ownerDocument: owner,
     baseURI: "https://site.test/",
     matches: () => true,
@@ -23,14 +26,17 @@ function fake_page() {
   });
   const found_nodes = new Map<string, unknown>();
   const add = <Kind extends { name: string }>(node: Kind) => (found_nodes.set(node.name, node), node);
-  const follow = create_match_link({ get_mode: () => facts.mode as never, focused_: () => facts.focused as never }, (url) => void opened.push(url));
+  const host: Parameters<typeof create_match_link>[0] = { get_mode: () => facts.mode as never, focused_: () => facts.focused as never, pressed_keys_: () => facts.pressed };
+  const follow = create_match_link(host, (url) => void opened.push(url));
   // True when the key was taken from the page.
   const press = (fields: Record<string, unknown> = {}): boolean => {
     let taken = 0;
-    listener!({ key: "Enter", isTrusted: true, preventDefault: () => taken++, stopImmediatePropagation: () => taken++, ...fields });
+    const event = new Event("keydown");
+    for (const [name, value] of Object.entries({ key: "Enter", isTrusted: true, preventDefault: () => taken++, stopImmediatePropagation: () => taken++, ...fields })) Object.defineProperty(event, name, { value });
+    window_events.dispatchEvent(event);
     return taken === 2;
   };
-  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), follow: follow as unknown as (node: unknown) => void, press, calls, opened, facts };
+  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), follow: follow as unknown as (node?: unknown) => void, press, host, calls, opened, facts };
 }
 
 test("the climb finds a link around the text, around a shadow host and around the slot that shows the text", () => {
@@ -102,4 +108,56 @@ test("Shift+Enter clicks a link with no address to open", () => {
   assert.equal(page.press({ shiftKey: true }), true);
   assert.deepEqual(page.opened, []);
   assert.equal(page.calls.at(-1), "click a");
+});
+
+test("a link that lost its focus for good is forgotten, and one behind another window is not", () => {
+  const page = fake_page();
+  const link = page.link("a");
+  page.follow(link);
+  link.dispatchEvent(new Event("blur"));
+  assert.equal(page.press({ shiftKey: true }), true, "another window made the link forgotten");
+  page.facts.focused = undefined;
+  link.dispatchEvent(new Event("blur"));
+  page.facts.focused = link;
+  assert.equal(page.press({ shiftKey: true }), false);
+  assert.equal(page.host.match_link_, undefined);
+});
+
+test("no match takes the focus off the search's own link, and off no other", () => {
+  const page = fake_page();
+  page.follow(page.link("a"));
+  page.follow();
+  assert.equal(page.facts.focused, undefined);
+  assert.equal(page.host.match_link_, undefined);
+  const tabbed = (page.facts.focused = page.link("tabbed"));
+  page.follow();
+  assert.equal(page.facts.focused, tabbed);
+});
+
+test("item mode gets the link on a new key press while it has the focus, and nothing from a held Enter", () => {
+  const page = fake_page();
+  const link = page.link("a");
+  page.follow();
+  page.follow(link);
+  assert.throws(() => page.host.match_link_!(), { message: "" });
+  page.facts.pressed++;
+  assert.equal(page.host.match_link_!(), link);
+  page.facts.mode = "item";
+  assert.equal(page.press({ shiftKey: true }), true);
+  page.follow(link);
+  assert.equal(page.host.match_link_!(), link, "n landed after the Enter behind it was pressed");
+  // An item key ran.
+  page.host.match_link_ = undefined;
+  assert.equal(page.press({ shiftKey: true }), false);
+});
+
+test("a second match in the same link keeps it, and arms it again after an item key", () => {
+  const page = fake_page();
+  const link = page.link("a");
+  page.follow(link);
+  page.host.match_link_ = undefined;
+  page.follow(link);
+  assert.equal(page.facts.focused, link);
+  assert.equal(page.press({ shiftKey: true }), true);
+  assert.equal(page.opened.length, 1, "two listeners answered");
 });

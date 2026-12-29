@@ -216,7 +216,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 <details>
 <summary><b>🔍 Find, select and copy</b></summary>
 
-- Search the page: `/` finds text as you type, with regular expressions, and `n` and `N` move between matches. A match in a link takes the focus, so `Enter` opens it.
+- Search the page: `/` finds text as you type, with regular expressions, and `n` and `N` move between matches. In normal and item mode, `Enter` opens the link a match is in.
 - Select text without the mouse: `v` puts a caret in the page and `V` starts a selection, both with Vim motions.
 - Copy the page address with `yy`, or every link on the page with `yL`. Tracking parameters are dropped from copied addresses.
 - Keep text in registers: `"ayy` copies the page address into register `a`, `"ay` in visual mode copies the selection into it, and `"app` opens it.
