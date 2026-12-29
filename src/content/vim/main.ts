@@ -55,6 +55,9 @@ const follow_settings = (): void =>
     wrapped_rows = status?.settings?.vim_wrapped_rows ?? DEFAULT_VIM_WRAPPED_ROWS;
   });
 
+// Ahead of the page's own listeners.
+const listen = <Type extends keyof WindowEventMap>(type: Type, run: (event: WindowEventMap[Type]) => void): void => window.addEventListener(type, run, true);
+
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
@@ -156,9 +159,9 @@ function commands(host: PageHostApi): void {
   });
   // A page in the back-forward cache never gets the answer.
   window.addEventListener("pagehide", () => (replay_undo.end_(), stop_playing()));
-  // Ahead of the page's own listeners. The replay of text in a field with no session comes through here alone.
-  window.addEventListener("beforeinput", replay_undo.before_edit_, true);
-  window.addEventListener("input", (event) => replay_undo.count_((event as InputEvent).inputType), true);
+  // The replay of text in a field with no session comes through here alone.
+  listen("beforeinput", replay_undo.before_edit_);
+  listen("input", (event) => replay_undo.count_((event as InputEvent).inputType));
   // A start that still loads the bundle of its field. A macro runs `vim.enter` and the keys after it with no pause between them.
   let starting: Promise<unknown> | undefined;
   host.register_handler_("vim.keys", async (args) => {
@@ -190,10 +193,10 @@ function commands(host: PageHostApi): void {
       session.exit(to);
     },
   });
-  window.addEventListener("focusout", session.focus_left_, true);
-  window.addEventListener("mouseup", session.mouse_up_, true);
-  window.addEventListener("keydown", session.caret_key_, true);
-  window.addEventListener("input", session.count_input_, true);
+  listen("focusout", session.focus_left_);
+  listen("mouseup", session.mouse_up_);
+  listen("keydown", session.caret_key_);
+  listen("input", session.count_input_);
 }
 
 // A second run would register again for nothing. With no host, content.js has not started here, and the load it asks for later registers.
