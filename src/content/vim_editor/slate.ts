@@ -23,9 +23,10 @@ type Slate = {
   undo: () => void;
   redo: () => void;
 };
-const METHODS = "isInline isVoid apply insertText insertSoftBreak deleteFragment deleteBackward undo redo".split(" ") as (keyof Slate)[];
+// Not all that is called, to save room in the bundle: an object with `insertSoftBreak` is Slate 0.77 or later, and without one of the others the read throws or the edit is refused and taken back. `apply` is asked for because it also places the caret once an edit has landed, where a throw takes nothing back.
+const METHODS = ["apply", "insertSoftBreak", "undo"] as const;
 
-type Fiber = { return?: Fiber | null; memoizedProps?: { editor?: Slate } | null };
+type Fiber = { return?: Fiber | null; alternate?: Fiber | null; memoizedProps?: { editor?: Slate } | null };
 const MAX_FIBERS = 1000;
 
 const IMAGE_ROW = "No Vim editing in an image row";
@@ -140,6 +141,8 @@ function make_cut(editor: Slate, { start_: start, end_: end, insert_: insert }: 
     end = start;
   }
   remove(editor, start, end);
+  // Slate 0.94 leaves the caret inside a chip when a whole run of text in front of it was removed, and no text goes in there.
+  select(editor, start, start);
   insert.split("\n").forEach((line, nth) => {
     // The break of Shift+Enter. A chat can send its message on `insertBreak`, the one of Enter.
     if (nth) editor.insertSoftBreak();
@@ -162,12 +165,13 @@ function index_of(rows: Row[], point: Point | undefined): number {
 export const slate: Adapter<Slate> = {
   // React hangs its tree on each element it draws, as `__reactFiber$` or `__reactInternalInstance$` with a random end. The component around the host has the editor as a property.
   // A table is left to the page: its cells are rows here, and `dd` would take one out of the table.
+  // React keeps two copies of a component, and the link can point at the older one, with the editor of the render before. Where the two differ, an edit could land in a document that is no longer shown.
   find_: (root) => {
     const page = page_of<Record<string, Fiber>>(root)!;
     let fiber: Fiber | null | undefined = page[Object.keys(page).find((name) => /^__react[FI]/.test(name))!];
     for (let left = MAX_FIBERS; fiber && left--; fiber = fiber.return) {
       const editor = fiber.memoizedProps?.editor;
-      if (editor?.children?.[0]) return METHODS.every((name) => typeof editor[name] === "function") && !root.querySelector("td,th") ? editor : undefined;
+      if (editor?.children?.[0]) return (fiber.alternate?.memoizedProps?.editor ?? editor) === editor && METHODS.every((name) => typeof editor[name] === "function") && !root.querySelector("td,th") ? editor : undefined;
     }
     return undefined;
   },
