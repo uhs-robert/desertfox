@@ -200,7 +200,7 @@ async function keep_visible_ones(candidates: Found[], filter: HintFilter, skips_
 
 const yank_deps = (register: string | undefined): YankDeps => ({
   find: all_links,
-  strip_patterns: () => read_strip_patterns(location.href),
+  strip_patterns: () => read_strip_patterns(window.location.href),
   keep_present_: keep_present_found,
   keep_in_view_: (found) => keep_visible_ones(drop_off_screen(found), "links"),
   copy: (text) => copy_yank(navigator.clipboard, text, register),
@@ -231,7 +231,7 @@ const SITE_SELECTORS_WAIT_MS = 2000;
 // Asked at every `hint.run`, so a settings edit or a new address applies from the next run on. A rapid session keeps what its run read.
 // A selector that does not parse drops out with one notice for the run, and the rest still apply. A page search asks at each match, so it gives no `show_toast`.
 async function read_site_selectors(show_toast?: (message: string) => void): Promise<SiteSelectors> {
-  const asked = ignore_refusal(sendMessage({ type: "read_hint_selectors", url: location.href }));
+  const asked = ignore_refusal(sendMessage({ type: "read_hint_selectors", url: window.location.href }));
   const reply = (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, SITE_SELECTORS_WAIT_MS))])) as { hint_add?: string[]; hint_remove?: string[] } | undefined;
   const bad: string[] = [];
   const parsed = (selectors: string[] | undefined) => (selectors ?? []).filter((selector) => parses_as_selector(selector) || (bad.push(selector), false));
@@ -502,7 +502,7 @@ function register(host: PageHostApi): void {
         delete current.empty_id_;
         void rebuild(current, drawn);
       }, LATE_READ_MS - (performance.now() - started_ms));
-    const [letters, key_line_setting, first_shown, patterns] = await Promise.all([read_letters(), read_setting("hint_key_line"), shown_of(current, candidates), read_strip_patterns(location.href)]);
+    const [letters, key_line_setting, first_shown, patterns] = await Promise.all([read_letters(), read_setting("hint_key_line"), shown_of(current, candidates), read_strip_patterns(window.location.href)]);
     if (is_stale(current, checked)) return;
     // A narrowed set that shows fewer than two places is no narrowing: label every element, as before the filter.
     let shown = first_shown;
@@ -811,7 +811,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     const text = (args.text as string | undefined) || undefined;
     let found: Found[] = [];
     if (filter === "lists") await fill_list_targets(args.items, args.row_only);
-    const [site_selectors, patterns] = await Promise.all([read_site_selectors(), read_strip_patterns(location.href)]);
+    const [site_selectors, patterns] = await Promise.all([read_site_selectors(), read_strip_patterns(window.location.href)]);
     strip_patterns = patterns;
     // A parent labels its readable child only when it is asked itself, which only `all_frames` does. A lone parked frame labels its own targets.
     if (!parent_labels_me() || current.args.frames !== "all_frames") try {
