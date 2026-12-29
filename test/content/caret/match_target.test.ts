@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_match_link, link_around } from "../../../src/content/caret/match_link.ts";
+import { create_match_target, link_around } from "../../../src/content/caret/match_target.ts";
 
 type FakeNode = { name: string; parentNode?: FakeNode; assignedSlot?: FakeNode; host?: FakeNode; ownerDocument?: unknown; matches?: (selector: string) => boolean };
 
@@ -8,7 +8,7 @@ function fake_page() {
   const own_document = {};
   const calls: string[] = [];
   const opened: string[] = [];
-  const facts = { mode: "normal", focused: undefined as unknown, pressed: 0 };
+  const facts = { mode: "normal", focused: undefined as unknown, pressed: 0, may_focus: true };
   // Real event targets, so an ended watch takes its listeners with it.
   const window_events = new EventTarget();
   Object.assign(globalThis, { document: own_document, window: window_events });
@@ -19,15 +19,39 @@ function fake_page() {
     ...events_of(new EventTarget()),
     ownerDocument: owner,
     baseURI: "https://site.test/",
-    matches: () => true,
+    matches: (selector: string) => selector.includes("a[href]"),
     getAttribute: () => href,
     click: () => calls.push(`click ${name}`),
     focus: (options: unknown) => (calls.push(`focus ${name} ${JSON.stringify(options)}`), focusable && (facts.focused = found_nodes.get(name))),
   });
   const found_nodes = new Map<string, unknown>();
   const add = <Kind extends { name: string }>(node: Kind) => (found_nodes.set(node.name, node), node);
-  const host: Parameters<typeof create_match_link>[0] = { get_mode: () => facts.mode as never, focused_: () => facts.focused as never, pressed_keys_: () => facts.pressed };
-  const follow = create_match_link(host, (url) => void opened.push(url));
+  type Take = (target?: unknown, focus?: (options: unknown) => void, click?: () => void) => void;
+  const asked: { node: unknown; take: Take; end: () => void }[] = [];
+  const run_command_ = ((_id: string, _bundle: string, args: { node: unknown; take: Take }) => new Promise((resolve) => asked.push({ ...args, end: () => resolve({ ok: true }) }))) as never;
+  // A box the page made clickable by script. It takes the focus only with a tabindex, and a real one is a link or a button.
+  const control = (name: string, { native = false }: { native?: boolean } = {}) => {
+    const attributes = new Set<string>();
+    const node = {
+      ...box(name),
+      ...events_of(new EventTarget()),
+      matches: (selector: string) => native && selector.includes("button"),
+      hasAttribute: (attribute: string) => attributes.has(attribute),
+      setAttribute: (attribute: string) => void attributes.add(attribute),
+      removeAttribute: (attribute: string) => void attributes.delete(attribute),
+      attributes,
+      removeEventListener: () => {},
+    };
+    // The hints bundle answers the last question.
+    const answer = () => {
+      const { take, end } = asked.at(-1)!;
+      take(node, () => void ((native || attributes.has("tabindex")) && (facts.focused = node)), () => void calls.push(`click ${name}`));
+      end();
+    };
+    return Object.assign(node, { answer });
+  };
+  const host: Parameters<typeof create_match_target>[0] = { run_command_, get_mode: () => facts.mode as never, focused_: () => facts.focused as never, pressed_keys_: () => facts.pressed };
+  const follow = create_match_target(host, (url) => void opened.push(url));
   // True when the key was taken from the page.
   const press = (fields: Record<string, unknown> = {}): boolean => {
     let taken = 0;
@@ -36,7 +60,7 @@ function fake_page() {
     window_events.dispatchEvent(event);
     return taken === 2;
   };
-  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), follow: follow as unknown as (node?: unknown) => void, press, host, calls, opened, facts };
+  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), control, asked, follow: ((node?: unknown) => follow(node as Node, () => facts.may_focus)) as (node?: unknown) => void, press, host, calls, opened, facts };
 }
 
 test("the climb finds a link around the text, around a shadow host and around the slot that shows the text", () => {
@@ -53,10 +77,10 @@ test("the climb finds a link around the text, around a shadow host and around th
 test("a link takes the focus with its ring and no scroll, and a match outside any link blurs it", () => {
   const page = fake_page();
   const link = page.link("a");
-  page.follow({ parentNode: link });
+  page.follow({ ownerDocument: globalThis.document, parentNode: link });
   assert.equal(page.facts.focused, link);
   assert.deepEqual(page.calls, ['focus a {"preventScroll":true,"focusVisible":true}']);
-  page.follow({ parentNode: page.box("p") });
+  page.follow({ ownerDocument: globalThis.document, parentNode: page.box("p") });
   assert.equal(page.facts.focused, undefined);
 });
 
@@ -70,7 +94,7 @@ test("a link that refuses the focus or sits in a frame leaves no old link focuse
   }
   const page = fake_page();
   const field = (page.facts.focused = page.box("input"));
-  page.follow({ parentNode: page.box("p") });
+  page.follow({ ownerDocument: globalThis.document, parentNode: page.box("p") });
   assert.equal(page.facts.focused, field);
 });
 
@@ -120,7 +144,7 @@ test("a link that lost its focus for good is forgotten, and one behind another w
   link.dispatchEvent(new Event("blur"));
   page.facts.focused = link;
   assert.equal(page.press({ shiftKey: true }), false);
-  assert.equal(page.host.match_link_, undefined);
+  assert.equal(page.host.match_target_, undefined);
 });
 
 test("no match takes the focus off the search's own link, and off no other", () => {
@@ -128,7 +152,7 @@ test("no match takes the focus off the search's own link, and off no other", () 
   page.follow(page.link("a"));
   page.follow();
   assert.equal(page.facts.focused, undefined);
-  assert.equal(page.host.match_link_, undefined);
+  assert.equal(page.host.match_target_, undefined);
   const tabbed = (page.facts.focused = page.link("tabbed"));
   page.follow();
   assert.equal(page.facts.focused, tabbed);
@@ -139,15 +163,15 @@ test("item mode gets the link on a new key press while it has the focus, and not
   const link = page.link("a");
   page.follow();
   page.follow(link);
-  assert.throws(() => page.host.match_link_!(), { message: "" });
+  assert.throws(() => page.host.match_target_!(), { message: "" });
   page.facts.pressed++;
-  assert.equal(page.host.match_link_!(), link);
+  assert.equal(page.host.match_target_!(), link);
   page.facts.mode = "item";
   assert.equal(page.press({ shiftKey: true }), true);
   page.follow(link);
-  assert.equal(page.host.match_link_!(), link, "n landed after the Enter behind it was pressed");
+  assert.equal(page.host.match_target_!(), link, "n landed after the Enter behind it was pressed");
   // An item key ran.
-  page.host.match_link_ = undefined;
+  page.host.match_target_ = undefined;
   assert.equal(page.press({ shiftKey: true }), false);
 });
 
@@ -155,13 +179,13 @@ test("in item mode a match outside any link blurs only the link the search still
   const page = fake_page();
   page.facts.mode = "item";
   const link = page.link("a");
-  const text = { parentNode: page.box("p") };
+  const text = { ownerDocument: globalThis.document, parentNode: page.box("p") };
   page.follow(link);
   page.follow(text);
   assert.equal(page.facts.focused, undefined);
   page.follow(link);
   // A move drew the box on the item of that link.
-  page.host.match_link_ = undefined;
+  page.host.match_target_ = undefined;
   page.follow(text);
   assert.equal(page.facts.focused, link);
   page.facts.mode = "normal";
@@ -173,9 +197,78 @@ test("a second match in the same link keeps it, and arms it again after an item 
   const page = fake_page();
   const link = page.link("a");
   page.follow(link);
-  page.host.match_link_ = undefined;
+  page.host.match_target_ = undefined;
   page.follow(link);
   assert.equal(page.facts.focused, link);
   assert.equal(page.press({ shiftKey: true }), true);
   assert.equal(page.opened.length, 1, "two listeners answered");
+});
+
+test("what the hints bundle names takes the focus, and Enter clicks it unless Firefox does", () => {
+  for (const [native, taken] of [[false, true], [true, false]] as const) {
+    const page = fake_page();
+    const target = page.control("target", { native });
+    const text = { parentNode: page.box("span"), ownerDocument: globalThis.document };
+    page.follow(text);
+    assert.equal(page.asked[0]!.node, text);
+    assert.equal(page.facts.focused, undefined);
+    target.answer();
+    assert.equal(page.facts.focused, target);
+    assert.equal(page.press({ repeat: true }), true, "a held Enter reached the target");
+    assert.equal(page.press({ shiftKey: true }), false, "Shift+Enter was taken from an element that is no link");
+    assert.equal(page.press(), taken);
+    assert.deepEqual(page.calls, taken ? ["click target"] : []);
+  }
+});
+
+test("a box that takes no focus of its own gets a tabindex only while it holds the focus", () => {
+  const page = fake_page();
+  const target = page.control("card");
+  page.follow({ ownerDocument: globalThis.document });
+  target.answer();
+  assert.deepEqual([...target.attributes], ["tabindex"]);
+  target.dispatchEvent(new Event("blur"));
+  assert.deepEqual([...target.attributes], ["tabindex"], "another window took the tabindex");
+  page.facts.focused = undefined;
+  target.dispatchEvent(new Event("blur"));
+  assert.deepEqual([...target.attributes], []);
+  assert.equal(page.host.match_target_, undefined);
+});
+
+test("an answer that comes after a newer match, an item move or a mode change focuses nothing", () => {
+  const late: ((page: ReturnType<typeof fake_page>) => void)[] = [(page) => page.follow(), (page) => void (page.host.match_target_ = undefined), (page) => void (page.facts.may_focus = false)];
+  for (const overtake of late) {
+    const page = fake_page();
+    page.follow({ ownerDocument: globalThis.document });
+    overtake(page);
+    page.control("target", { native: true }).answer();
+    assert.equal(page.facts.focused, undefined);
+  }
+});
+
+test("a link the site takes out of the hints loses the focus again, and a control in a link wins over it", () => {
+  const page = fake_page();
+  page.follow(page.link("a"));
+  page.asked[0]!.take();
+  assert.equal(page.facts.focused, undefined);
+  assert.equal(page.host.match_target_, undefined);
+  page.follow(page.link("b"));
+  const inner = page.control("inner");
+  inner.answer();
+  assert.equal(page.facts.focused, inner);
+  assert.equal(page.press(), true);
+  assert.equal(page.calls.at(-1), "click inner");
+});
+
+test("an Enter of item mode waits for the answer, and gets nothing when the match is plain text", async () => {
+  const page = fake_page();
+  page.facts.mode = "item";
+  page.follow({ ownerDocument: globalThis.document });
+  const waiting = page.host.match_target_!();
+  const target = page.control("target");
+  target.answer();
+  assert.equal(await waiting, target);
+  page.follow({ ownerDocument: globalThis.document });
+  page.asked.at(-1)!.take();
+  assert.equal(page.host.match_target_, undefined);
 });

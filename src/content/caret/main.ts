@@ -12,7 +12,7 @@ import { CHAR_FIND_NAMES, create_painter } from "./find_paint.ts";
 import type { FindColors } from "./find_paint.ts";
 import type { FindView } from "./find_mode.ts";
 import { browser_find_deps, create_find, read_find_colors } from "./find_session.ts";
-import { create_match_link, opens_links } from "./match_link.ts";
+import { create_match_target, takes_enter } from "./match_target.ts";
 import { create_page_text } from "./page_text.ts";
 import type { Mode } from "../../shared/command.ts";
 import { best_effort } from "../../shared/swallow.ts";
@@ -41,12 +41,13 @@ const mirror = create_selection_mirror();
 // `from_hints` keeps an opened address out of `.` and macros.
 const send_run = (mode: Mode, id: string, args: Record<string, unknown>, unrecorded?: { from_hints: true }): Promise<RunResponse> => browser.runtime.sendMessage({ type: "run", invocations: [{ id, args }], mode, ...unrecorded });
 // Neither records a plain Enter on a link, so Shift+Enter is not recorded either.
-const focus_match_link = create_match_link(host, (url) => void best_effort(send_run("normal", "open.url", { url, where: "background" }, { from_hints: true })));
+const focus_match_target = create_match_target(host, (url) => void best_effort(send_run("normal", "open.url", { url, where: "background" }, { from_hints: true })));
 // A session keeps its caret on the match, and a newer mode or line must keep the focus.
 const find = create_find(
   host,
   browser_find_deps(page_text, mirror, (node, line_holds_mode) => {
-    if (!sessions.open_() && (opens_links(host.get_mode()) || line_holds_mode?.())) focus_match_link(node);
+    const may_focus = () => !sessions.open_() && (takes_enter(host.get_mode()) || !!line_holds_mode?.());
+    if (may_focus()) focus_match_target(node, may_focus);
   }),
 );
 

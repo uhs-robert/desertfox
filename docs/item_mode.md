@@ -84,9 +84,11 @@ item_navigator = false
 
 A page does not start in item mode after you have pressed a key or clicked in it. With any value you can still press `I`.
 
-## Find a link
+## Find a link or a button
 
-When a `/` or `?` search, or `n`, `N`, `*` or `#`, lands on a link, that link takes the focus and `Enter` opens it instead of the item's link. `Shift+Enter` and `Ctrl+Enter` open it in a background tab. The box goes away while you search, and the focus ring shows what `Enter` opens. `j`, `k` or another item move brings the box back, starting from the item that holds the match, and `Enter` opens the boxed item again. A move that only scrolls and shows no box leaves `Enter` with the link. When the match is not in a link, `Enter` opens the item the box was on last. `Escape` on the search line does the same. `Escape` after the search leaves item mode, as it always does.
+When a `/` or `?` search, or `n`, `N`, `*` or `#`, lands on a link, a button or anything else `f` can click, the box moves onto it and `Enter` clicks it instead of the item's link. `Shift+Enter` and `Ctrl+Enter` open a link in a background tab. `j`, `k` or another item move takes the box back to the items, starting from the item that holds the match, and `Enter` opens the boxed item again. A move that only scrolls past the last item leaves the box where it is.
+
+When the match is in nothing you can click, `Enter` opens the item the box was on last. `Escape` on the search line does the same. `Escape` after the search leaves item mode, as it always does.
 
 ## Site rows
 

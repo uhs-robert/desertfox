@@ -30,10 +30,11 @@ if (!item_window.desertfox_item_ready && host) {
     toast: host.show_toast_,
     scroll_by: host.scroll_by_,
     highlight: (...drawn: Parameters<typeof overlay.show>) => {
-      // The box shows an item now, so Enter is the item's again. A move that draws none leaves Enter to the link a page search found, whose focus ring still shows.
-      host.match_link_ = undefined;
+      // The box shows an item now, so Enter is the item's again. A move that draws none leaves Enter to the target a page search found, whose focus ring still shows.
+      host.match_target_ = undefined;
       overlay.show(...drawn);
     },
+    search_holds_focus_: () => !!host.match_target_,
     box_shown: overlay.shown_,
     derived: live_derived_row(),
     in_view_,
