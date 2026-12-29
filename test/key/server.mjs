@@ -1013,6 +1013,18 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const body = '<p id="a">needle one</p><input id="f" value="needle in input"><textarea id="t">needle in textarea</textarea><div id="e" contenteditable>needle in editable</div><p id="z">needle two</p>';
       return response.end(page(`find_field ${id}`, body));
     }
+    if (url.pathname === "/find_link") {
+      // "kilo" in a link, in plain text, in a link of an open root, of a closed root and of a same-origin frame, and in a link far below. Each link goes to `/page` with its own id. The page keeps the Enter keydowns it hears in the `heard` data attribute of the root element.
+      const link = (name) => `<a id="${name}" href="/page?id=${id}_${name}">kilo ${name}</a>`;
+      const roots = `<script>
+        document.getElementById("open_host").attachShadow({ mode: "open" }).innerHTML = '<p>${link("open")}</p>';
+        document.getElementById("closed_host").attachShadow({ mode: "closed" }).innerHTML = '<p>${link("closed")}</p>';
+        document.documentElement.dataset.heard = "";
+        addEventListener("load", () => document.addEventListener("keydown", (event) => { if (event.key === "Enter") document.documentElement.dataset.heard += event.shiftKey ? "shift " : event.ctrlKey ? "ctrl " : "plain "; }));
+      </script>`;
+      const body = `<p>before ${link("one")} after</p><p>kilo plain</p><div id="open_host"></div><div id="closed_host"></div><iframe id="frame" srcdoc='<p>${link("frame")}</p>' style="width:300px;height:60px"></iframe><div style="height:1800px"></div><p>${link("far")}</p><div style="height:1800px"></div>${roots}`;
+      return response.end(page(`find_link ${id}`, body));
+    }
     if (url.pathname === "/find_scroll") {
       // Four matches of "marker": one at the top, one far below, one inside a box that scrolls sideways, and one at the bottom of a frame that scrolls itself.
       const inner = "<body style='margin:0'><div style='height:1500px'></div><p>marker four</p></body>";

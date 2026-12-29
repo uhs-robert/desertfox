@@ -64,6 +64,8 @@ export type FindDeps = {
   in_panel: () => boolean;
   // Tells whether a document's own selection moved since the search stood on its match. A click or a drag (from the same anchor too) moves it, which makes a later position win over an older match.
   selections: Pick<SelectionMirror, "mark" | "moved_since_">;
+  // The search stands on a match that starts at `node`. `line_holds_mode` is true while the ended search line still has the mode.
+  focus_link_: (node: Node | undefined, line_holds_mode?: () => boolean) => void;
 };
 
 const SLICE_MS = 8;
@@ -83,7 +85,7 @@ export async function read_find_colors(): Promise<FindColors> {
   return theme ? find_colors_of(theme) : FALLBACK_COLORS;
 }
 
-export const browser_find_deps = (page_text: PageText, selections: FindDeps["selections"]): FindDeps => ({
+export const browser_find_deps = (page_text: PageText, selections: FindDeps["selections"], focus_link_: FindDeps["focus_link_"]): FindDeps => ({
   page_text,
   start_index_: (model) => (model.text === "" ? 0 : first_visible_index(model)),
   painter: create_painter(),
@@ -99,6 +101,7 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   scan_regex: (text, { source, flags }) => browser.runtime.sendMessage({ type: "find_scan", text, source, flags } satisfies FindScan),
   in_panel: () => browser.runtime.in_panel === true,
   selections,
+  focus_link_,
 });
 
 // Said under the line and in the toast when the model stopped at the size cap.
@@ -154,7 +157,9 @@ export function create_find(host: Host, deps: FindDeps) {
   // Where the current match of `old` sits in `model`. Undefined when its text has left the page.
   const carry_match = (old: Found, model: TextModel) => page_text.carry(old.model_, old.matches.from[old.current]!, model);
 
-  const stand_on = (found: Found) => {
+  // The focus moves ahead of the mark, because with caret browsing on Firefox moves the selection to what takes the focus.
+  const stand_on = (found: Found, takes_focus = true, line_holds_mode?: () => boolean) => {
+    if (takes_focus) deps.focus_link_(page_text.point_of(found.model_, found.matches.from[found.current]!)?.node, line_holds_mode);
     shown = found;
     shown_mark = deps.selections.mark(found.model_);
   };
@@ -294,8 +299,8 @@ export function create_find(host: Host, deps: FindDeps) {
     },
 
     // The line closed. Enter (`keep`) waits for the scan of the last keystroke and leaves the highlights. Escape stops the scan and clears them.
-    // Both leave the page where it is, keep the query as the last search and keep the match the search stands on.
-    end(keep: boolean): Promise<void> {
+    // Enter also focuses the link the match is in. Both leave the page where it is, keep the query as the last search and keep the match the search stands on.
+    end(keep: boolean, line_holds_mode?: () => boolean): Promise<void> {
       const open = live;
       if (!open) return Promise.resolve();
       if (open.finished) return open.finished;
@@ -311,7 +316,8 @@ export function create_find(host: Host, deps: FindDeps) {
         if (live !== open) return;
         live = undefined;
         if (!keep) drop_highlights();
-        if (open.found?.query === open.text) stand_on(open.found);
+        // Before the query is stored, so a quick second Enter finds the link focused.
+        if (open.found?.query === open.text) stand_on(open.found, keep, line_holds_mode);
         else if (keep) drop_highlights();
         if (open.text !== "") await remember(open.text, open.direction);
       })();
