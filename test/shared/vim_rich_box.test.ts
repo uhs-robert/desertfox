@@ -55,7 +55,7 @@ const win = {
 const text_node = (data: string) => ({ nodeType: 3, data });
 const host_with = (data: string) => {
   const text = text_node(data);
-  return { host: { nodeType: 1, localName: "div", childNodes: [text], contains: (node: unknown) => !!node, closest: () => null, getAttribute: () => null } as unknown as HTMLElement, text };
+  return { host: { nodeType: 1, localName: "div", childNodes: [text], querySelectorAll: () => [], contains: (node: unknown) => !!node, closest: () => null, getAttribute: () => null } as unknown as HTMLElement, text };
 };
 
 test("a range with no DOM point throws nothing and the edit runs no command", () => {

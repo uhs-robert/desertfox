@@ -854,6 +854,80 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(["u"], [p("abc def"), empty]);
   });
 
+  await run_case("two boxes: an attribute that the page leaves behind at each edit is not in the way of u here, but an alignment is", async () => {
+    const { go, press } = await two_boxes("rich_two_boxes_attribute", p("abc def"), p("uvwxyz"));
+    await in_active_tab(`document.getElementById("b").addEventListener("input", (event) => (event.currentTarget.firstElementChild.dataset.seen = "1")); 0`);
+    const seen = (text, format = "") => `<p data-seen="1"${format}>${text}</p>`;
+    const centered = ' align="center"';
+    await go("a");
+    await press(["c", "w", "x", "y", ...ESCAPE], [p("xy def"), p("uvwxyz")]);
+    await go("b");
+    await press(["x"], [p("xy def"), seen("vwxyz")]);
+    await press(["u"], [p("xy def"), seen("uvwxyz")]);
+    await press(["u"], [p("xy def"), seen("uvwxyz")], "Nothing to undo");
+    await go("a");
+    await press(["u"], [p("abc def"), seen("uvwxyz")]);
+    await press(CTRL("r"), [p("xy def"), seen("uvwxyz")]);
+    await go("b");
+    await press(["x"], [p("xy def"), seen("vwxyz")]);
+    await in_active_tab(`document.execCommand("justifyCenter"); 0`);
+    await press(["x"], [p("xy def"), seen("wxyz", centered)]);
+    await press(["u"], [p("xy def"), seen("vwxyz", centered)]);
+    await press(["u"], [p("xy def"), seen("vwxyz")]);
+    await go("a");
+    await press(["u"], [p("xy def"), seen("vwxyz")], IN_THE_WAY);
+    await go("b");
+    await press(["u"], [p("xy def"), seen("uvwxyz")]);
+    await go("a");
+    await press(["u"], [p("abc def"), seen("uvwxyz")]);
+  });
+
+  await run_case("two boxes: a word pasted over the same word with another class stays in the way of u here once the typing after it is undone", async () => {
+    const word = (name) => `<p><span class="${name}">uvw</span>-xyz</p>`;
+    const { go, press } = await two_boxes("rich_two_boxes_pasted_class", word("bold"), word("thin"));
+    const select_word = `{ const text = document.activeElement.querySelector("span").firstChild; getSelection().setBaseAndExtent(text, 0, text, 3); } 0`;
+    const cut = word("bold").replace("uvw", "vw");
+    await go("a", false);
+    await in_active_tab(select_word);
+    await press_keys(...CTRL("c"));
+    await go("a");
+    await press(["x"], [cut, word("thin")]);
+    await go("b", false);
+    await in_active_tab(select_word);
+    await press(CTRL("v"), [cut, word("bold")]);
+    await in_active_tab(`getSelection().collapse(document.activeElement.querySelector("p").lastChild, 4); 0`);
+    await press(["n"], [cut, word("bold").replace("xyz", "xyzn")]);
+    await press(CTRL("z"), [cut, word("bold")]);
+    await go("a");
+    await press(["u"], [cut, word("bold")], IN_THE_WAY);
+    await go("b");
+    await press(["u"], [cut, word("thin")]);
+    await go("a");
+    await press(["u"], [word("bold"), word("thin")]);
+  });
+
+  await run_case("two boxes: a row deleted and one put back with the same text and another class stay in the way of u here once the new rows after them are undone", async () => {
+    const rows = (...classes) => classes.map((name) => `<p class="${name}">x</p>`).join("") + '<p class="last">y</p>';
+    const { go, press } = await two_boxes("rich_two_boxes_row_class", p("abc"), rows("thick", "thin"));
+    const put = rows("thin", "thin");
+    const [above, below] = ['<p class="thin"><br></p>', '<p class="last"><br></p>'];
+    await go("a");
+    await press(["x"], [p("bc"), rows("thick", "thin")]);
+    await go("b");
+    await press(["d", "d"], [p("bc"), rows("thin")]);
+    await press(["p"], [p("bc"), put]);
+    await press(["k", "i", ...ENTER, ...ESCAPE], [p("bc"), above + put]);
+    await press(["G", "A", ...ENTER, ...ESCAPE], [p("bc"), above + put + below]);
+    await press(["u"], [p("bc"), above + put]);
+    await press(["u"], [p("bc"), put]);
+    await go("a");
+    await press(["u"], [p("bc"), put], IN_THE_WAY);
+    await go("b");
+    await press(["2", "u"], [p("bc"), rows("thick", "thin")]);
+    await go("a");
+    await press(["u"], [p("abc"), rows("thick", "thin")]);
+  });
+
   for (const [name, script, other] of [
     ["clears", `document.getElementById("b").innerHTML = "<p><br></p>"`, "<p><br></p>"],
     ["replaces", `{ const box = document.getElementById("b"); box.replaceWith(box.cloneNode(true)); }`, p("newuvwxyz")],

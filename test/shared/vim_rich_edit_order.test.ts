@@ -7,7 +7,7 @@ import type { RichBox } from "../../src/shared/vim_rich/box.ts";
 type Order = typeof import("../../src/shared/vim_rich/edit_order.ts");
 type Command = "undo" | "redo";
 type Node_ = { isConnected: boolean };
-type Box = { form_: string; undo_broke_off_: boolean; count_edit_: () => void; host_: Node_ & { contains: () => boolean } };
+type Box = { form_: string; undo_broke_off_: boolean; count_edit_: () => void; host_: Node_ & { contains: () => boolean; elements: object[]; querySelectorAll: () => object[] } };
 type Step = { box: Box; node: Node_; before: string; after: string; joins: "insertText" | "delete" | undefined };
 const IN_THE_WAY = "Edits in another box are in the way";
 
@@ -19,7 +19,7 @@ async function open_page() {
   const undone: Step[] = [];
   let can_join = false;
   const real = (box: Box) => box as unknown as RichBox;
-  const box = (form_: string): Box => ({ form_, undo_broke_off_: false, count_edit_: () => {}, host_: { isConnected: true, contains: () => true } });
+  const box = (form_: string): Box => ({ form_, undo_broke_off_: false, count_edit_: () => {}, host_: { isConnected: true, contains: () => true, elements: [{}], querySelectorAll() { return this.elements; } } });
   const edit = (target: Box, after: string, { type = "insertText", node = { isConnected: true }, is_own = true, is_seen = true, is_heard_before = true } = {}): void => {
     order.own_edit.is_on_ = is_own;
     if (is_seen && is_heard_before) order.before_edit(real(target));
@@ -196,6 +196,63 @@ test("markup that the page puts back after the undo ends the run too", async () 
   assert.equal(press(a, "redo"), a);
   assert.equal(press(b, "redo"), b);
   assert.equal(press(a), IN_THE_WAY);
+});
+
+test("an attribute that the page sets on an element and leaves there ends the run all the same", async () => {
+  for (const attributes of ['class="seen"', 'id="seen"', 'data-seen="1"', 'aria-label="a &gt; b"', 'data-a="1" class="x y" data-b="2"']) {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box("<p>a0</p>"), box("<p>b0</p>")];
+    edit(a, "<p>a1</p>");
+    edit(b, "<p>b1</p>");
+    assert.equal(press(b), b);
+    b.form_ = `<p ${attributes}>b0</p>`;
+    assert.equal(press(b), "", attributes);
+    assert.equal(press(a), a, attributes);
+    assert.equal(press(a, "redo"), a, attributes);
+    assert.equal(press(b, "redo"), b, attributes);
+  }
+});
+
+// A deletion right after such an edit is not counted, so the markup alone shows that a step is left.
+test("an edit that changes only an attribute stays in the way after the deletion above it is undone", async () => {
+  for (const [was, now, brings_element] of [
+    ["<p>b</p>", '<p align="center">b</p>', false],
+    ["<p>b</p>", '<p style="text-align: center;">b</p>', false],
+    ['<a href="x">b</a>', '<a href="y">b</a>', false],
+    ["<p>say b</p>", '<p>say id="q" b</p>', false],
+    ['<b class="thin">b</b>', '<b class="bold">b</b>', true],
+    ["<b>b</b>", '<b data-kind="bold">b</b>', true],
+  ] as const) {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box("<p>a0</p>"), box(was)];
+    const first_elements = b.host_.elements;
+    edit(a, "<p>a1</p>");
+    edit(b, now, { type: "insertFromPaste", is_own: false });
+    if (brings_element) b.host_.elements = [{}];
+    edit(b, `${now} without a word`, { type: "deleteContentBackward", is_own: false });
+    assert.equal(press(b), b);
+    assert.equal(b.form_, now);
+    assert.equal(press(a), IN_THE_WAY, now);
+    assert.equal(press(b), b, now);
+    b.host_.elements = first_elements;
+    assert.equal(press(a), a, now);
+  }
+});
+
+test("where the page moved an element or drew it again, an attribute it left keeps the run in the way, and the exact markup ends it", async () => {
+  for (const change of ["moved", "drawn again"]) {
+    const { box, edit, press } = await open_page();
+    const [a, b] = [box("a0"), box("<p>x</p><p>x</p>")];
+    const [first, second] = (b.host_.elements = [{}, {}]);
+    edit(a, "a1");
+    edit(b, "<p>x</p><p>xy</p>");
+    assert.equal(press(b), b);
+    b.host_.elements = change === "moved" ? [second!, first!] : [{}, second!];
+    b.form_ = '<p data-seen="1">x</p><p>x</p>';
+    assert.equal(press(a), IN_THE_WAY, change);
+    b.form_ = "<p>x</p><p>x</p>";
+    assert.equal(press(a), a, change);
+  }
 });
 
 test("an edit by a page script, which sends no beforeinput, leaves nothing of a box that was just undone", async () => {
