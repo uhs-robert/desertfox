@@ -14,6 +14,8 @@ import type { CompiledKeymap, TreeBranch, TreeLeaf } from "../../src/shared/pref
 
 const leaf = (id: string, extra = {}): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id }, runs_in: "content", count_rule: "ignore", ...extra }] });
 
+Object.assign(globalThis, { document: { hidden: false } });
+
 function make(with_keymap = true) {
   const host = create_bundle_host();
   const ran: string[] = [];
@@ -97,7 +99,7 @@ test("a browser chord typed during a load in a mode where browser chords do not 
 const turns = () => new Promise((resolve) => setImmediate(resolve));
 
 // The keys typed behind a record key, held as `main.ts` holds them.
-function held_behind_record(ran_leaf: Promise<unknown>) {
+function held_behind_record(ran_leaf: Promise<void>) {
   const held = make();
   const leaf_release = create_leaf_release();
   held.host.api.hold_keys_until_(leaf_release.after_(ran_leaf), true);

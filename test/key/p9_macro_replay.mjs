@@ -137,6 +137,32 @@ export async function run_cases({ wait_cmdline, close_cmdline, run_case, open_pa
     await close_tabs_with("mr_to");
   });
 
+  await run_case("keys typed behind a macro that switches tabs never run in the tab it left, whether it ends well or fails", async () => {
+    const tabs_on = (page_id) => in_background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => tab.url.includes("id=${page_id}")).length)`);
+    for (const [name, last_step] of [["ok", { id: "scroll.to", args: { percent: 100 } }], ["failed", { id: "macro.play", args: { register: "z" } }]]) {
+      const [left, reached] = [`mr_left_${name}`, `mr_reached_${name}`];
+      await open_page("aligned", left, { new_tab: true });
+      await open_page("aligned", reached, { new_tab: true });
+      await press_keys("gT");
+      await wait_active_tab(left);
+      await settle_focus();
+      await store_macro("s", [{ id: "tab.next" }, last_step]);
+      // xx would close the tab left behind, which shows from any tab.
+      await press_keys("@", "s", "x", "x");
+      await wait_active_tab(reached, "the macro to switch tabs");
+      await sleep(700);
+      expect((await tabs_on(left)) === 1, `the held xx closed the tab the ${name} macro left`);
+      await press_keys("gT");
+      await wait_active_tab(left);
+      await settle_focus();
+      await to_top();
+      await press_keys("j");
+      await poll_until("j to scroll the tab shown again", async () => (await scroll_y()) > 0);
+      await close_tabs_with(left);
+      await close_tabs_with(reached);
+    }
+  });
+
   await run_case("a replayed pick that loads a slow page waits for it, so the next pick shows its labels on the new page", async () => {
     await open_page("aligned", "mr_chain", { new_tab: true });
     await store_macro("m", [{ id: "hint.run" }, { id: "hint.run" }]);

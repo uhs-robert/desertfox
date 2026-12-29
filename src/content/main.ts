@@ -105,7 +105,7 @@ const follow_prefix = (prefix: PendingPrefix | undefined, at_once?: boolean) => 
 };
 
 // The leaf that ran last, hint leaves included. A bundle that holds keys behind its own pick waits for its end through `leaf_end_`.
-let leaf_ran: Promise<unknown> = Promise.resolve();
+let leaf_ran: Promise<true | void> = Promise.resolve();
 
 let escape_to_page = false;
 const leaf_release = create_leaf_release();
@@ -152,6 +152,7 @@ bundles.connect({
   },
   on_idle_: key_flow.release,
   hold_first_: key_flow.hold_first_,
+  drop_held_: key_flow.drop_held_,
   set_mode_: page_mode.set_mode_,
   escape_: page_mode.escape,
   show_toast_: (message, copied_chars) => show_toast(message, undefined, copied_chars),
@@ -575,7 +576,7 @@ function start(): void {
     } else if (message.type === "replay_hold") {
       // The keys wait the whole replay, in the mode the macro leaves. They are dropped when the replay fails or stops, or when the background is gone.
       replaying = true;
-      bundles.api.hold_keys_until_(send_to_background({ type: "replay_end" }).then((ended) => ((replaying = false), ended.ok || key_flow.drop_held_(), [])), true);
+      bundles.api.hold_keys_until_(send_to_background({ type: "replay_end" }).then((ended) => ((replaying = false), !ended.ok)), true);
     } else if (message.type === "refusal") show_toast(message.refusal.message, message.kind, message.copied_chars);
     else if (message.type === "media" && takes_media_step(message, browser.runtime.getFrameId(window))) media_step(message.on, undefined, message.item);
     else if (message.type === "set_mode" && !(message.held && was_all_off)) {

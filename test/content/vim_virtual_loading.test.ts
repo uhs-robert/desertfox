@@ -58,7 +58,7 @@ function fresh_page() {
       frame.replay = undefined;
       replay();
     },
-    hold_first_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
     show_error_: () => {},
     set_mode_: state.set_mode_,
   });

@@ -25,7 +25,7 @@ function connect(asked: string[], shown: string[], on_idle_ = () => {}, load: ()
       return load();
     },
     on_idle_,
-    hold_first_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
     set_mode_: () => {},
     show_error_: (message) => shown.push(message),
   });

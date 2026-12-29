@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_leaf_order, holds_keys_after, run_leaf } from "../../src/content/run_leaf.ts";
-import type { Outcome, TreeLeaf } from "../../src/shared/index.ts";
+import type { Outcome, RunResponse, TreeLeaf } from "../../src/shared/index.ts";
 
 const step = (id: string, runs_in: "content" | "background") => ({ invocation: { id }, runs_in, count_rule: "repeat" as const });
 const leaf_of = (...steps: ReturnType<typeof step>[]): TreeLeaf => ({ kind: "leaf", steps });
@@ -45,6 +45,15 @@ test("a leaf with a background step goes to the router whole and records nothing
   const { sent, run_leaf } = setup();
   await run_leaf(leaf_of(step("scroll.lines", "content"), step("tab.next", "background")), 2, false);
   assert.deepEqual(sent, [{ type: "run", invocations: [{ id: "scroll.lines", count: 2 }, { id: "tab.next", count: 2 }], mode: "normal", repeat: false }]);
+});
+
+test("a leaf answers true only when the router says it left the tab", async () => {
+  const leaf = leaf_of(step("mark.jump", "background"));
+  const answer = (response: RunResponse) => run_leaf(leaf, undefined, false, async () => response, () => "normal", async () => ({ ok: true }), () => {});
+  assert.equal(await answer({ ok: true, left: true }), true);
+  assert.equal(await answer({ ok: false, refusal: { id: "mark.jump", message: "no" }, left: true }), true);
+  assert.equal(await answer({ ok: true }), undefined);
+  assert.equal(await setup().run_leaf(leaf_of(step("scroll.lines", "content")), undefined, false), undefined);
 });
 
 test("only a leaf made of captured-key steps holds the keys after it, and never in a field", () => {
@@ -95,7 +104,7 @@ test("while a macro records, the keys of a recording do not wait for a command p
   const run_in_order = create_leaf_order();
   const started: string[] = [];
   const leaf = (id: string) => leaf_of(step(id, "background"));
-  const press = (id: string, recording: boolean, reply: Promise<unknown> = Promise.resolve()) => void run_in_order(leaf(id), recording, () => (started.push(id), reply));
+  const press = (id: string, recording: boolean, reply: Promise<void> = Promise.resolve()) => void run_in_order(leaf(id), recording, () => (started.push(id), reply));
   press("host.slow", false, new Promise(() => {}));
   press("macro.record", false);
   press("scroll.lines", true);
@@ -108,7 +117,7 @@ test("while a macro records, a stop key waits for the step before it, also after
   const run_in_order = create_leaf_order();
   const started: string[] = [];
   let end_step = () => {};
-  const press = (id: string, reply: Promise<unknown> = Promise.resolve()) => void run_in_order(leaf_of(step(id, "background")), true, () => (started.push(id), reply));
+  const press = (id: string, reply: Promise<void> = Promise.resolve()) => void run_in_order(leaf_of(step(id, "background")), true, () => (started.push(id), reply));
   press("tab.next", new Promise<void>((resolve) => (end_step = resolve)));
   press("macro.record");
   press("macro.stop");
