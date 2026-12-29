@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hidden_input_box_of } from "../../src/content/editor_roots.ts";
 import type { Found } from "../../src/content/lib/candidates.ts";
-import { text_of, keep_text_matches, collect, drop_off_screen, drop_redundant_weak, keep_visible_deduplicated, has_click_sign, is_rect_off_screen, has_own_text, is_draggable, is_swipeable, is_every_target, box_of, pick_target_of, KEEPS_ONE_CHILD, NO_OWN_TEXT, has_text, is_image, is_pickable_frame, make_weak_test, query_for, list_targets, with_site_selectors } from "../../src/content/lib/candidates.ts";
+import { clickable_around, text_of, keep_text_matches, collect, drop_off_screen, drop_redundant_weak, keep_visible_deduplicated, has_click_sign, is_rect_off_screen, has_own_text, is_draggable, is_swipeable, is_every_target, box_of, pick_target_of, KEEPS_ONE_CHILD, NO_OWN_TEXT, has_text, is_image, is_pickable_frame, make_weak_test, query_for, list_targets, with_site_selectors } from "../../src/content/lib/candidates.ts";
 
 type Fake = { name: string; local: string; shadow?: Fake[]; frame?: Fake[] | "cross_origin"; href?: boolean; side?: number; editor_root?: string };
 
@@ -705,4 +705,48 @@ test("pick_target_of keeps the hidden input for the actions that focus a field, 
   for (const action of ["delete", "hover", "double_click", "context_menu", "screenshot", "screenshot_file", "copy", "copy_text", "copy_selector", "copy_html", "inspect", "caret", "visual", "grab", "tab"]) assert.equal(pick_target_of(found, action), found.box_, action);
   const plain = { element: found.element };
   assert.equal(pick_target_of(plain, "delete"), plain.element);
+});
+
+// A chain of fake elements from the text up. `signs` are the selectors an element matches, and `cursor` is its own computed one.
+function chain_of(...links: { name: string; signs?: string[]; cursor?: string; local?: string; removed?: true }[]): Node {
+  let parent: unknown = null;
+  for (const { name, signs = [], cursor = "auto", local = "div", removed } of [...links].reverse()) {
+    const up = parent as { removed?: boolean } | null;
+    parent = {
+      name, localName: local, cursor, parentElement: parent, parentNode: parent, removed: removed || up?.removed,
+      ownerDocument: { defaultView: { getComputedStyle: (element: { cursor: string }) => element } },
+      hasAttribute: () => false, getAttribute: () => null,
+      matches: (selector: string) => selector.split(", ").some((part) => signs.includes(part)),
+      closest(this: { removed?: boolean }) { return this.removed ? {} : null; },
+    };
+  }
+  return { parentNode: parent } as unknown as Node;
+}
+const around = (node: Node, sites: Partial<{ add: string[]; remove: string[] }> = {}) => {
+  const [element, weak] = clickable_around(node, { add: [], remove: [], ...sites }) ?? [];
+  return element && [(element as unknown as { name: string }).name, weak ?? false];
+};
+
+test("a click on text is meant for the nearest element that hints would label for its action", () => {
+  assert.deepEqual(around(chain_of({ name: "span" }, { name: "button", signs: ["button:not([disabled])"] }, { name: "card", signs: ["[onclick]"] })), ["button", false]);
+  assert.deepEqual(around(chain_of({ name: "p" }, { name: "card", signs: ["[onclick]"] })), ["card", false]);
+  assert.equal(around(chain_of({ name: "p" }, { name: "body", local: "body", signs: ["[onclick]"] })), undefined);
+});
+
+test("text on a disabled button clicks nothing, also inside a card, and text in a panel that only takes the focus is plain text", () => {
+  assert.equal(around(chain_of({ name: "off", signs: ["button:disabled"] }, { name: "card", signs: ["[onclick]"] })), undefined);
+  assert.equal(around(chain_of({ name: "p" }, { name: "panel", signs: ['[tabindex]:not([tabindex="-1"])'] })), undefined);
+});
+
+test("a pointer cursor counts where it starts, and gives way to a strong element around it", () => {
+  assert.deepEqual(around(chain_of({ name: "b", cursor: "pointer" }, { name: "card", cursor: "pointer" })), ["card", true]);
+  assert.deepEqual(around(chain_of({ name: "b", cursor: "pointer" }, { name: "link", signs: ["a[href]"] })), ["link", false]);
+});
+
+test("the site's added selectors count and its removed ones do not", () => {
+  const chain = () => chain_of({ name: "tile", signs: [".tile"] }, { name: "list" });
+  assert.equal(around(chain()), undefined);
+  assert.deepEqual(around(chain(), { add: [".tile"] }), ["tile", false]);
+  const removed = chain_of({ name: "link", signs: ["a[href]"], removed: true }, { name: "card", signs: ["[onclick]"] });
+  assert.deepEqual(around(removed, { remove: [".gone"] }), ["card", false]);
 });

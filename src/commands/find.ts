@@ -17,7 +17,7 @@ define("find.open", {
   completion: "hidden",
   modes: ["normal", "caret", "visual", "visual_line", "item"],
   label: "Find",
-  intent: "Search the page text as you type. Enter keeps the match. In normal and item mode it also focuses the link the match is in, so Enter again opens the link and Shift+Enter opens it in a background tab. Escape clears the highlights and keeps the search and the current match as your position. The text is a regular expression, and a capital letter makes it match case. In caret mode the caret goes to the match. In visual mode the caret end goes to the match and the anchor stays. With `--word` there is no line: it searches the word under the caret, or the selected text in visual mode.",
+  intent: "Search the page text as you type. Enter keeps the match. In normal and item mode it also focuses the link, button or other element that `f` can click around the match, so Enter again clicks it and Shift+Enter opens a link in a background tab. Escape clears the highlights and keeps the search and the current match as your position. The text is a regular expression, and a capital letter makes it match case. In caret mode the caret goes to the match. In visual mode the caret end goes to the match and the anchor stays. With `--word` there is no line: it searches the word under the caret, or the selected text in visual mode.",
   params: [{ name: "direction", type: "enum", values: ["forward", "backward"], default: "forward", value_labels: { backward: "backward" }, description: { backward: "Search up the page, and let n go up." } },
     { name: "source", type: "enum", values: ["typed", "word"], default: "typed", value_labels: { word: "word" }, description: { word: "Search the word or selection at the caret." } },
   ],

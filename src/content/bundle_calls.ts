@@ -30,6 +30,8 @@ type OfLine = { remote_id?: string };
 type BundleCalls = {
   "hint.run": { bundle: "hints"; args: Record<string, unknown> };
   "hint.unhover": { bundle: "hints"; args: Record<string, never> };
+  // What `f` would click at `node`, handed to `take` with the calls that focus and click it, or nothing. `take` must focus it before it returns, because the box of item mode follows then.
+  "hint.target": { bundle: "hints"; args: { node: Node; take: (target?: HTMLElement, focus?: (options: FocusOptions) => void, click?: () => void) => void } };
   "heading.list": { bundle: "hints"; args: { report: (items: HeadingItem[]) => void } };
   "heading.clear": { bundle: "hints"; args: Record<string, never> };
 

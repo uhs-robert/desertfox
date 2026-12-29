@@ -23,7 +23,7 @@ Behavior is in `docs/design/interfaces_caret_search_marks.md`, section "Caret fi
 - `visible_range.ts`: which matches to draw around the on-screen range. Pure.
 - `find_mode.ts`: the life of a character find (`f`, `t`) that shows its matches. Pure.
 - `find_session.ts`: the search state for `/`, `?`, `n`, `N`, `*` and `#`.
-- `match_link.ts`: the link around the current match: its focus, and Shift+Enter on it.
+- `match_target.ts`: what the search can click at the current match: its focus, and Enter and Shift+Enter on it.
 
 Rules across files:
 

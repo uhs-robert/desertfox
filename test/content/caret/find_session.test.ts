@@ -77,7 +77,7 @@ function fake_page(page_text = "ab ab ab") {
     },
     // The mark is the selection array itself, and a click replaces it.
     selections: { mark: () => selection as never, moved_since_: (mark) => mark !== (selection as never) },
-    focus_link_: (node) => void focused.push((node as { index?: number } | undefined)?.index),
+    focus_target_: (node) => void focused.push((node as { index?: number } | undefined)?.index),
   };
   const settle = async () => {
     for (let round = 0; round < 30; round++) {

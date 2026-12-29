@@ -265,6 +265,19 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
   });
 
+  await run_case("list view: Enter after a search presses a button of the page outside the files", async () => {
+    await open_drive("list_find_button", "list");
+    await press_keys("j");
+    await poll_until("a file selected", async () => (await selected_file()) >= 1);
+    await in_active_tab(`document.body.prepend(Object.assign(document.createElement("div"), { id: "new", role: "button", textContent: "create zulu", onclick: () => (location.hash = "created") })); 0`);
+    await press_keys("/");
+    await type_in_line("zulu");
+    await press_keys("-k", "Return");
+    await poll_until("the button to hold the focus", async () => (await in_active_tab("document.activeElement.id")) === "new");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to press the button", async () => (await hash()) === "#created");
+  });
+
   await run_case("on a page with no file list, gg and G scroll as usual", async () => {
     await open_page("controls", "drive_empty", { new_tab: true });
     await enter_item_mode();

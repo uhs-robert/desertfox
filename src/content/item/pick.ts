@@ -98,6 +98,8 @@ export type ItemPage = EndPage & {
   scroll_by: (dx: number, dy: number) => void;
   // Draws the box around the item, which follows the focus among the items the selector matches.
   highlight: (item: Element, selector: string, hover?: () => boolean, extent?: string) => void;
+  // Whether what a page search found has the focus, so the next move takes it back to the item.
+  search_holds_focus_?: () => boolean;
   // Whether the box still shows an item. The pin ends with the box, which clears when the user scrolls or moves the focus.
   box_shown: () => boolean;
   // The finder's row, read when a move has no selector: the shown items, the link of each that takes the focus, a selector for the box to follow a page script's focus by, a fresh read when the list grew past its end, and whether it is a grid.
@@ -225,7 +227,9 @@ export function move_item(page: ItemPage, args: ItemArgs): void | Outcome | Prom
   const held = boxes[place.index];
   // A pinned item off screen has no end in view to read to.
   if (vertical && place.on_item && held!.bottom > 0 && held!.top < page.view.innerHeight && (direction === "down" ? held!.bottom > page.view.innerHeight : held!.top < 0)) {
-    page.highlight(items[place.index]!, row_selector(page, args), hover_check(args, items[place.index]!), args.extent);
+    const item = items[place.index]!;
+    if (page.search_holds_focus_?.()) land_on(page, item, args, false);
+    else page.highlight(item, row_selector(page, args), hover_check(args, item), args.extent);
     return scroll();
   }
   const pick = pick_item(boxes, place, direction, steps);
