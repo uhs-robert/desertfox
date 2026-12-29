@@ -37,6 +37,8 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
   // Where the last new row left the caret.
   let row_caret = -1;
   const page = {
+    // A listener of the page that runs first keeps the events of an undo from every other one.
+    hides_undos: false,
     // What the page itself does at each event, after the listeners of the extension.
     on_event: (_event: PageEvent, _host: Host): void => {},
     // The browser breaks off its undo of the oldest row split of the next edit.
@@ -73,7 +75,7 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
   const fire = (type: string, inputType: string, host: Host, data?: string, path: unknown[] = [host]): boolean => {
     const event: PageEvent = { type, inputType, data, isTrusted: true, defaultPrevented: false, is_stopped: false, composedPath: () => path, preventDefault: () => void (event.defaultPrevented = type === "beforeinput"), stopImmediatePropagation: () => void (event.is_stopped = true) };
     page.log.push(`${type === "input" ? "" : "before "}${host === a ? "a" : "b"} ${inputType}`);
-    for (const [heard, listener] of [...listeners]) if (heard === type && !event.is_stopped) listener(event);
+    for (const [heard, listener] of [...listeners]) if (heard === type && !event.is_stopped && !(page.hides_undos && inputType === "historyUndo")) listener(event);
     if (!event.is_stopped) page.on_event(event, host);
     return !event.defaultPrevented;
   };
@@ -220,6 +222,8 @@ function open_page(t: TestContext, first: string, second = "other", { is_other_p
     is_focused: (host: Host) => focused === host,
     // An editor draws a text of its own.
     draw: (host: Host, text: string) => put(host, chars_of(text)),
+    undo: () => walk(true),
+    redo: () => walk(false),
     // A command of a page script, in the box with the focus.
     insert: (text: string) => edit("insertText", text),
     // The user types in a box with no vim mode.
@@ -385,6 +389,29 @@ test("a refused try takes back no more steps than the browser made of its edits,
   assert.equal(await page.press("u"), "The text changed");
   assert.deepEqual([page.a.innerHTML, page.b.innerHTML], ["<p>one</p><i></i>", "<p>newother</p>"]);
 });
+
+// Each page leaves a mark, so the box never looks restored.
+for (const [name, on_input] of [
+  ["undoes the typed text", ({ undo }: Page, type: string) => void (type === "insertText" && undo())],
+  ["undoes the typed text and redoes it", ({ undo, redo }: Page, type: string) => void (type === "insertText" && undo() && redo())],
+  ["undoes once more as the typing is taken back", ({ undo, page }: Page, type: string) => {
+    if (type === "historyUndo" && page.log.filter((line) => line === "a historyUndo").length === 1) undo();
+  }],
+  ["hides the undos of the browser", ({ page }: Page) => void (page.hides_undos = true)],
+] as const)
+  test(`a refused try takes no step of the other box where the page ${name}`, async (t) => {
+    const page = open_page(t, "one\ntwo\nthree");
+    await page.press("jdj");
+    page.type(page.b, "new");
+    page.page.log.length = 0;
+    page.page.on_event = (event, host) => {
+      if (event.type !== "input" || host !== page.a) return;
+      page.a.left_behind = "<i></i>";
+      on_input(page, event.inputType);
+    };
+    assert.equal(await page.press("u"), "The text changed");
+    assert.deepEqual([page.a.innerHTML, page.b.innerHTML], ["<p>one</p><i></i>", "<p>newother</p>"]);
+  });
 
 test("a page that moves the focus into a form field inside the box gets no text there", async (t) => {
   const page = open_page(t, "one\ntwo\nthree");
