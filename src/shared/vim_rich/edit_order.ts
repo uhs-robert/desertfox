@@ -43,15 +43,18 @@ export function before_edit(box: RichBox): void {
   run_start = !is_next(to_undo, box) || is_gone(next_of(to_undo)) ? { box_: box, form_: box.form_ } : undefined;
 }
 
-// Counts the `input` events, a walk's too.
-export let edits_heard = 0;
+// Grows by no more than the undo steps that the edits make, so `retype` can take its own back and none below. Firefox joins new rows and line breaks at one caret into one step, and deletions too, so only typing, the edit right after it and the first edit above another box surely make one each. No two `insertText` commands joined in 2000 random runs of editing commands.
+export let sure_steps_made = 0;
+let was_typing = false;
 
 // For each `input` event. `caret` is the node the browser left the caret in.
 export function after_edit(box: RichBox, input_type: string, caret: Node | null | undefined): void {
   const before = run_start?.box_ === box && run_start.form_;
   run_start = undefined;
   box.count_edit_();
-  edits_heard++;
+  const is_typing = input_type === "insertText";
+  if (is_typing || was_typing || !is_next(to_undo, box)) sure_steps_made++;
+  was_typing = is_typing;
   const node = caret && box.host_.contains(caret) ? caret : box.host_;
   if (/^history/.test(input_type)) return after_walk(box, input_type === "historyUndo", node);
   // Again here, because the edit of a page script sends no `beforeinput`.
@@ -111,7 +114,8 @@ export function newest_run(): Run | undefined {
 
 // Once edits that began above `run` are all taken back. The markup cannot tell where the page left an attribute behind, and a run that stays would let `u` take a step of the box below.
 export function drop_run_above(run: Run | undefined): void {
-  if (newest_run() !== run) to_undo.pop();
+  // Not `newest_run`, which can end `run` itself and so leave the box below on top.
+  if (next_of(to_undo) !== run) to_undo.pop();
 }
 
 // Why the box must not take the next step, "" where it has none of its own left. Undefined where it may: the step is its own, or nobody knows whose it is.
