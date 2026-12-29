@@ -210,6 +210,8 @@ export const slate: Adapter<Slate> = {
     } finally {
       undos.push(...history.undos!);
       history.undos = undos;
+      // `slate-history` holds 100 steps, and trims only a list it adds to itself.
+      if (refusal === undefined) undos.splice(0, undos.length - 100);
     }
     return refusal;
   },
