@@ -1,7 +1,7 @@
 // The `vim` bundle: vim mode inside a textarea or an input. The key grammar is the engine in `src/shared/vim_edit/`, the edits land through `direct_adapter.ts`, and `session.ts` joins them. Behavior is in `docs/design/keys.md`, section "Vim mode".
 
 import type { PageHostApi } from "../bundle_host.ts";
-import { editor_root_of } from "../editor_roots.ts";
+import { editor_root_of, SLATE_HOST } from "../editor_roots.ts";
 import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { row_boxes_of } from "../lib/text_boxes.ts";
@@ -28,7 +28,7 @@ declare const browser: MessagingBrowser;
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
 // `desertfox_insert` is what the `text` bundle reads of the insert of the session, to record its keys for a macro.
-// `desertfox_editor` is the `vim_editor` bundle, once loaded: the same for a code editor, whose hidden textarea is no box of the text.
+// `desertfox_editor` is the `vim_editor` bundle, once loaded: the same for a code editor, whose hidden textarea is no box of the text, and for a Slate editor.
 type BoxHook = { box_: (field: Element) => TextBox | undefined };
 type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
 type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps; desertfox_insert?: InsertView };
@@ -39,7 +39,7 @@ const NATIVE = { box_: (field: Element) => field as Element & TextBox } as BoxHo
 // The kind of bundle that holds a field's box, none for a native one.
 const kind_of = (field: Element) => {
   const at = (field as HTMLInputElement).selectionStart;
-  return editor_root_of(field) ? "editor" : at === null ? "virtual" : at === undefined && "rich";
+  return field.matches(SLATE_HOST) || editor_root_of(field) ? "editor" : at === null ? "virtual" : at === undefined && "rich";
 };
 const hook_of = (field: Element): BoxHook | undefined => {
   const kind = kind_of(field);

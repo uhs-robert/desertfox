@@ -1,6 +1,6 @@
 # vim_editor
 
-The `vim_editor` bundle (`vim_editor.js`): vim mode in a code editor that keeps its own text, such as CodeMirror, Ace and Monaco. Behavior is in `docs/design/keys.md`, section "Vim mode".
+The `vim_editor` bundle (`vim_editor.js`): vim mode in an editor that keeps its own text: CodeMirror, Ace, Monaco and Slate. Behavior is in `docs/design/keys.md`, section "Vim mode".
 The measured Firefox behavior is in `docs/firefox-behavior.md`, "Page editor objects from a content script".
 
 - `main.ts`: sets `window.desertfox_editor` for the `vim` bundle and answers `vim_editor.ready`, the call that loads this bundle.
@@ -11,6 +11,7 @@ The measured Firefox behavior is in `docs/firefox-behavior.md`, "Page editor obj
 - `cm6.ts`: the CodeMirror 6 adapter. Open it when a new version hides the view under another name.
 - `ace.ts`: the Ace adapter.
 - `monaco.ts`: the Monaco adapter.
+- `slate.ts`: the Slate adapter: the document as rows, the cuts of an edit, the way back from a refused one and the drawn place of an index.
 
 Rules across files:
 

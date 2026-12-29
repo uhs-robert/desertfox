@@ -35,8 +35,9 @@ test("a child inside an editing host and a contenteditable=false element do not"
   assert.equal(takes_vim_mode(host({ editable: false })), false);
 });
 
-test("the host of a Draft.js or a Slate editor does not", () => {
-  for (const marker of [".public-DraftEditor-content", "[data-slate-editor]"]) assert.equal(takes_vim_mode(host({ marker })), false, marker);
+test("the host of a Draft.js editor does not, and the host of a Slate editor does", () => {
+  assert.equal(takes_vim_mode(host({ marker: ".public-DraftEditor-content" })), false);
+  assert.equal(takes_vim_mode(host({ marker: "[data-slate-editor]" })), true);
 });
 
 test("a host inside the root of a code editor does", () => {

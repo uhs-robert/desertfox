@@ -286,7 +286,7 @@ const no_effect_patterns = no_effect_globs.map(glob_to_regex);
 
 // A change to these runs every piece: the test machinery with everything it serves or imports, the build, and the recipes and packages that run both. The harness installs the config host, and every piece loads its config through it. Every run's Firefox loads the browser module, so a module file counts too.
 // .gitignore decides which new files the selection sees.
-const harness_globs = ["test/key/**", "test/fixtures/pane_page.mjs", "test/support/tmp_dir.ts", "host/{desertfox,desertfox-bridge,desertfox-host,install.sh}", "browser_module/**", "tools/{build,grey_svg,write_commands_json}.mjs", "tools/render_docs.ts", "{package,package-lock,tsconfig}.json", "justfile", ".gitignore"];
+const harness_globs = ["test/key/**", "test/fixtures/pane_page.mjs", "test/support/{tmp_dir,fake_slate}.ts", "host/{desertfox,desertfox-bridge,desertfox-host,install.sh}", "browser_module/**", "tools/{build,grey_svg,write_commands_json}.mjs", "tools/render_docs.ts", "{package,package-lock,tsconfig}.json", "justfile", ".gitignore"];
 const harness_patterns = harness_globs.map(glob_to_regex);
 
 const matches = (patterns, path) => patterns.some((pattern) => pattern.test(path));

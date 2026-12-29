@@ -21,6 +21,7 @@ class FakeInput {
   getAttribute = () => this.autocomplete;
   selectionStart = null;
   validity = { badInput: false };
+  matches = () => false;
   closest = () => null;
   getRootNode = () => ({});
   dispatchEvent = () => true;
