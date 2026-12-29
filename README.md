@@ -133,7 +133,7 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 | Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
 | Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
 | Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 uses the Firefox find bar | ✅ |
+| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
 | Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
 | Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
@@ -143,6 +143,8 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 | Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
 
 ✅ yes · ❌ no · 🟡 partial
+
+Page search. Tridactyl has its own `:find` and `:findnext`, but binds no key to them by default, so `/` opens Firefox's quick find.
 
 Item mode. None of the five documents a command that steps through a page's list items, comments or sections. The closest keys are the `n` and `N` keys of Vimium and Surfingkeys for find matches, Tridactyl's `hint -c` to hint chosen elements, and qutebrowser's caret moves by block of text. This comes from reading each project's docs and command source, not from running each one. See the [item mode guide](docs/item_mode.md).
 
@@ -157,12 +159,12 @@ Keyboard drag keys. `;` starts the hint keys, and `;g` and `;G` are modifiers th
 
 Hints typically appear in under a tenth of a second.
 
-Sources, read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026.
+Sources, read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
 
 - Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
 - Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
 - Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
-- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`).
+- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
 - Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
 - qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
 
