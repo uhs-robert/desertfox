@@ -466,6 +466,24 @@ test("a page that leaves an attribute behind at each edit gets no step of the ot
   await walks(page, [["u", left, NOT_POSSIBLE], ["u", left, NOT_POSSIBLE], ["<C-r>", left, "Nothing to redo"], ["u", left, NOT_POSSIBLE]]);
 });
 
+test("a page that sets a new style at each edit gets a refused u as any other, and the command comes back once the other editor has drawn its text again", async (t) => {
+  const page = open_page(t, "*abc* def");
+  let height = 0;
+  page.page.on_event = (event, host) => {
+    if (event.type === "input" && host === page.a) page.a.attribute = ` style="min-height: ${++height}px"`;
+  };
+  await page.press("x");
+  page.type(page.b, "new");
+  const text = () => page.a.innerHTML.replace(/ style="[^"]*"/, "");
+  assert.equal(await page.press("u"), NOT_POSSIBLE);
+  assert.equal(text(), "<p><b>bc</b> def</p>");
+  page.b.isConnected = false;
+  assert.equal(await page.press("u"), undefined);
+  assert.equal(text(), "<p><b>abc</b> def</p>");
+  assert.equal(await page.press("<C-r>"), undefined);
+  assert.equal(text(), "<p><b>bc</b> def</p>");
+});
+
 test("a Ctrl+R that the page refuses leaves the older text, and works once the page takes it", async (t) => {
   const page = open_page(t, "one\ntwo");
   await page.press("yyp");

@@ -3,13 +3,15 @@
 import type { History } from "../vim_session/vim_history.ts";
 import { cuts_of, run_command } from "./box.ts";
 import type { RichBox, RichCommand } from "./box.ts";
-import { drop_run_above, is_buried, newest_run, own_markup, sure_steps_made } from "./edit_order.ts";
+import { drop_run_above, is_buried, newest_run, sure_steps_made } from "./edit_order.ts";
 import type { RichWindow } from "./text.ts";
 
 // Firefox types a blank at the edge of a row as a no-break space, also where the place had a plain one.
 const plain_blanks = (form: string): string => form.replaceAll("&nbsp;", " ");
 // The tags that typing cannot bring back.
 const marks_of = (form: string): string => "" + form.match(/<(?!\/|(p|div|br|li)\b)[^>]*>/g);
+// Without any attribute, because a page can set a new style at each edit, and what was typed here is taken back by count.
+const shape_of = (form: string): string => form.replace(/(<\w+)[^>]*/g, "$1");
 
 // Answers as `walk` does. False from here means that the box could not take the text and is as it was, with the reason in `refusal_`.
 export function retype(win: RichWindow, box: RichBox, history: History, is_undo: boolean, walk: () => boolean | string): boolean | string {
@@ -25,8 +27,8 @@ export function retype(win: RichWindow, box: RichBox, history: History, is_undo:
   const { value, form_: form, host_: host } = box;
   let caret = box.selectionStart;
   const goal_form = plain_blanks((is_undo ? goal.left_ : goal.came_)!);
-  const shape = own_markup(form);
-  const is_restored = (): boolean => own_markup(box.form_) === shape;
+  const shape = shape_of(form);
+  const is_restored = (): boolean => shape_of(box.form_) === shape;
   // From here on the page's history leads to none of the places.
   const leave_page_history = (): void => {
     const run = newest_run();
