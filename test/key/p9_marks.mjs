@@ -129,22 +129,6 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
     expect(last_scroll_y("p9g_b") > 0, "j did not scroll the old tab after 'A switched away");
   });
 
-  await run_case("a key pressed after 'A, while the old tab is still in view, does not run there", async () => {
-    const second = await tab_of("p9g_b");
-    for (let round = 0; round < 5; round++) {
-      await in_background(`browser.tabs.update(${second}, { active: true })`);
-      await wait_active_tab("p9g_b", "the second tab to be active");
-      await settle_focus();
-      const before = last_scroll_y("p9g_b");
-      // A press of its own, so it comes after the first one was sent. Firefox may give it to either tab.
-      await press_keys("'", "A");
-      await press_keys("G");
-      await wait_active_tab("p9g_a", "the first tab after 'A");
-      await sleep(700);
-      expect(last_scroll_y("p9g_b") === before, `G scrolled the tab that 'A left, in round ${round}`);
-    }
-  });
-
   const quickmark_url = (key) => in_background(`browser.storage.local.get("desertfox_quickmarks").then((stored) => stored.desertfox_quickmarks?.["${key}"])`);
 
   // Escape in list mode goes back to typing first, which only changes the prompt, so the steps are pressed here.

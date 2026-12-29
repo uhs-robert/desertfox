@@ -28,7 +28,7 @@ export type RunRequest = {
   from_line?: true;
   // Set by the command line for a run it keeps open. `.` and a macro never keep it, so a list of tab ids it named never replays.
   skip_repeat?: true;
-  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it. Only a key of the page's key flow says it, true or false, and the answer to false can wait (`user_left` in `content_messages.ts`).
+  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it. Only a key of the page's key flow says it, true or false, and only the answer to false can carry `left`.
   repeat?: boolean;
 };
 

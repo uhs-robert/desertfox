@@ -119,10 +119,6 @@ async function set_field_caret(tab_id: number, frame_id: number, hidden: boolean
   wanted_field_caret.delete(frame);
 }
 
-// How long the answer to a key that moved the user to another tab waits, longer than Firefox takes to show a tab that is slow to paint.
-const LEFT_TAB_HOLD_MS = 500;
-const LEFT_TAB_POLL_MS = 25;
-
 // The messages content scripts, bundles and the command line page send, one entry per type. A handler that checks its own sender or request (`inspect_pick`, `find_scan`) is `any`: the other guards can only answer nothing.
 export const content_handlers = (deps: ContentDeps) => {
   const { get_config, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, external_editor, jump_step, jump_leave, cmdline, complete_items, inspect_relay, router, router_deps, repeat_memory } = deps;
@@ -219,13 +215,7 @@ export const content_handlers = (deps: ContentDeps) => {
         });
         // Only a leaf of the page's key flow says `repeat`, and only its first press can hold the keys behind it.
         if (in_surface || request.repeat !== false) return answer;
-        return answer.then(async (response) => {
-          if (!(await user_left(sender.tab?.id))) return response;
-          // The tab left stays in view, and gets the keys, until Firefox shows the new one. Its page ends the hold once it is hidden, so the late answer keeps the hold up to then. A tab that stays in view, as in another window, gets no such event, and its hold ends here.
-          // Nor does a tab the user comes straight back to, so the wait ends at the return and the keys typed from then on run.
-          for (let waited = 0; waited < LEFT_TAB_HOLD_MS && (await user_left(sender.tab?.id)); waited += LEFT_TAB_POLL_MS) await new Promise((resolve) => setTimeout(resolve, LEFT_TAB_POLL_MS));
-          return { ...response, left: true as const };
-        });
+        return answer.then(async (response) => ((await user_left(sender.tab?.id)) ? { ...response, left: true as const } : response));
       },
     },
     mode_changed: {
