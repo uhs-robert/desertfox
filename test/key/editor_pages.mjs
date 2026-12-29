@@ -8,11 +8,13 @@
 //   ace:      the DOM shape of Ace (an `.ace_editor` root with a hidden `.ace_text-input` textarea), the instance as `env.editor` on the root, and the calls the adapter makes. `noenv` leaves the instance off the root, as a page that builds its editor by hand does. `vim` sets the vim keyboard handler.
 //   monaco:   the DOM shape of Monaco (a `.monaco-editor` root with a hidden `.inputarea` textarea), the `monaco` global with the editor list, and the calls the adapter makes. `two` adds a second editor (its textarea is `input2`) with its own text. `noglobal` leaves the global off, as a bundled page does. `vim` adds the status bar of the Monaco vim add-on.
 //   keys:     with any of the four, the editor takes the keys an editor binds itself, on keydown: Backspace (which takes back an empty pair), Left, Right, an Enter that indents as the line above, and `(`, which adds its `)`.
+//   slate:    a Slate editor, with words of its own (slate_page.mjs).
 //   hint_*:   an id that starts with `hint_` is a stand-in for the hint pieces, with the real hidden-input CSS (editor_hint_pages.mjs).
 // The script names its globals apart from the page reporter's (`root` is one), because both share the page's global scope.
 // The history merges a typed change into the one before it when both come within a second and a quarter, as CodeMirror's does. A change the extension makes has its own origin and never merges.
 // The page publishes its state on the body: `data-doc` is the text as a JSON array of lines, `data-undo-steps` the number of undo steps, and `data-caret` the flat index of the selection head. The second editor of `two` publishes `data-doc-two`.
 import { hinted_editor_page } from "./editor_hint_pages.mjs";
+import { slate_page } from "./slate_page.mjs";
 
 // The text model that the Ace, Monaco and CodeMirror 6 stand-ins share, as page script: the text, a selection, the history and the state on the body. The history keeps groups, and `edit` joins a change to the open group or starts a new one. `suffix` names the data attributes of a second editor.
 const MODEL_SCRIPT = `
@@ -273,6 +275,7 @@ export function editor_page(id) {
   if (words.includes("ace")) return ace_page(words);
   if (words.includes("monaco")) return monaco_page(words);
   if (words.includes("cm6")) return cm6_page(words);
+  if (words.includes("slate")) return slate_page(words);
   const root_html = '<div class="CodeMirror" style="border:1px solid;width:400px;height:6em"><div style="overflow:hidden;position:relative;width:3px;height:0"><textarea id="input" autocapitalize="off" autocorrect="off" spellcheck="false" style="position:absolute;width:1000px"></textarea></div><pre id="view" style="margin:0"></pre></div>';
   const script = `<script>
     const text_lines = ["one two", "three four", "five"];

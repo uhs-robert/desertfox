@@ -21,6 +21,7 @@ class FakeTextarea {
   constructor(root: Element) {
     this.root = root;
   }
+  matches = () => false;
   closest(selector: string) {
     return selector.split(",").includes(".CodeMirror") ? this.root : null;
   }

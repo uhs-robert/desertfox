@@ -220,7 +220,7 @@ function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText
 // ProseMirror and Quill are known to draw before an undo or redo key returns.
 const DRAWS_AT_ONCE = ".ProseMirror,.ql-editor";
 
-// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
+// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
 const has_own_history = (host: HTMLElement): boolean => !!host.closest(`${DRAWS_AT_ONCE},[data-lexical-editor],.DraftEditor-root`);
 
 // The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the page took a step, also one that only formats, such as a bold. Where an editor may draw after the key, a key it took counts as a step.
@@ -323,6 +323,9 @@ export function cuts_of(was: string, now: string, at: number): Cut[] {
   const start = at + old_chars.slice(0, head).join("").length;
   return [{ start_: start, end_: start + text_of(old_chars).length, insert_: text_of(new_chars) }];
 }
+
+// `cuts_of`, with the line breaks that `J` removes as cuts of their own.
+export const cuts_for = (was: string, now: string, at: number): Cut[] => (now && join_cuts(was, now, at)) || cuts_of(was, now, at);
 
 // A text goes in as an `insertText` for each line with an `insertParagraph` between them. A "\n" inside `insertText` would make a `<br>` on a bare host and nothing on a framework's.
 function write_over_selection(win: RichWindow, insert: string | undefined): boolean {

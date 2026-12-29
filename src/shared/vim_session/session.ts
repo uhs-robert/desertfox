@@ -502,6 +502,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       leave("insert");
       return { ok: false, message: "The field has no cursor to place" };
     }
+    const typing_refusal = !has_plain_boxes && result.insert && target.typing_refusal_;
+    if (typing_refusal) return refuse({ ok: false, why: "refused", message: typing_refusal }, target, result, before_key, replay);
     // The run goes on over the text the editor left, or the next key would take it for a paste and start another run.
     // One cell for each break the editor added before its caret to an Enter, so Backspace takes them back one by one.
     if (changed && state.replace) Object.assign(state.replace, { at: caret_of(target), text: target.value, cells: state.replace.cells.concat(Array.from(target.value.slice(result.caret, caret_of(target)), () => ["", ""])) });

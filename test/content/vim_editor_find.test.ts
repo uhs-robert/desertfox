@@ -10,9 +10,9 @@ import { monaco } from "../../src/content/vim_editor/monaco.ts";
 
 const in_root = (name: string) => {
   const root = { matches: (selector: string) => selector === name };
-  return { root, element: { closest: (selector: string) => (selector.split(",").includes(name) ? root : null) } as unknown as Element };
+  return { root, element: { matches: () => false, closest: (selector: string) => (selector.split(",").includes(name) ? root : null) } as unknown as Element };
 };
-const outside = { closest: () => null } as unknown as Element;
+const outside = { matches: () => false, closest: () => null } as unknown as Element;
 
 test("a field inside a CodeMirror 5, Ace or Monaco root finds the root and the adapter of its kind", () => {
   for (const [name, adapter] of [[".CodeMirror", cm5], [".ace_editor", ace], [".monaco-editor", monaco]] as const) {
@@ -27,7 +27,7 @@ test("the content of CodeMirror 6 is its own root, and a field that a widget dra
   const content = { closest: (selector: string) => (selector.split(",").includes(".cm-content") ? content : null), matches: (selector: string) => selector === ".cm-content" } as unknown as Element;
   assert.equal(editor_of(content)?.root, content);
   assert.equal(editor_of(content)?.adapter, cm6 as unknown);
-  assert.equal(editor_of({ closest: () => content } as unknown as Element), undefined);
+  assert.equal(editor_of({ matches: () => false, closest: () => content } as unknown as Element), undefined);
 });
 
 test("a field outside any editor and nothing focused find none", () => {

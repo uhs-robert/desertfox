@@ -157,6 +157,9 @@ Measured with a content-script probe (`tabs.executeScript`) on real pages in the
 - A Ctrl+Z `keydown` made in the content script and sent to `.cm-content` undoes in CodeMirror 6 when the page binds `historyKeymap`, and changes nothing when it does not. The binding prevents the default with nothing to undo too, so that flag does not tell whether a step was taken. The Mac keys (Cmd+Z, Cmd+Shift+Z) are read from the sources, not measured.
 - A CodeMirror 6 document of 5000 lines draws about 40 of them. With `scrollIntoView` in the spec, `G` and `gg` scroll to both ends, and edits there and a delete of the whole text undo to the exact text.
 - `@replit/codemirror-vim` 6.4.0 adds a `.cm-vimCursorLayer` element to the scroller of the editor and keeps it in insert mode, where it takes its `.cm-vimMode` class off. The mode stays out of such an editor, and the add-on gets the keys.
+- A Slate editor object is reached from its host through React's own link: `__reactFiber$` with a random end in React 18 and 19, `__reactInternalInstance$` in React 16, then up the `return` links to the component with the `editor` property. Measured with the built bundle and real keys on local pages with the real libraries: Slate 0.94 with React 16, Slate 0.148 with React 18.3 and 19.3.
+- A call on a Slate editor changes `editor.children` before it returns, always to a new array, and the page draws it in a later task. Slate cancels most `beforeinput` events, and then no `input` event follows.
+- `slate-history` joins an edit to the step before it while operations wait for the next draw, or where it touches the text of that step (three `X` were one step). With an empty list put in place of `history.undos` for the edit, and its step moved to the old list afterwards, each edit is one step.
 
 ## Extension pages and `tabs.sendMessage` (0.1.1)
 

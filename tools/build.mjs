@@ -52,8 +52,8 @@ const MAX_BYTES = {
   "vim_rich.js": 12.75 * 1024,
   // Block visual mode of vim mode: the block operations and the drawn rectangle. Loads on the first Ctrl-V.
   "vim_block.js": 14 * 1024,
-  // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters. Loads on entry to the mode in such an editor.
-  "vim_editor.js": 4 * 1024,
+  // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace, Monaco and Slate adapters. Slate is over half of it: its document is a tree, and it takes no edit as a range of text. Loads on entry to the mode in such an editor.
+  "vim_editor.js": 8.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 62 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
