@@ -6,7 +6,8 @@ import type { RichBox } from "./box.ts";
 // `before_` is the markup below the first of them, `COUNTED` where a script of the page made it, and missing where nobody can say what ends the run. `positions_` holds where each element of the box stood then, weakly, because the page can take one out. `node_` is where the last step stood: the steps on a node that the page took out change nothing.
 // `sure_` counts the steps that are surely left to undo, and goes below 0 where typing made more than were counted. `whole_` is that count from before the first undo, so a redo is through once it is back.
 // `is_typed_back_` marks one that typed an older text back, so `u` in its box never undoes it.
-type Run = { box_: RichBox; before_?: string | typeof COUNTED | undefined; positions_?: WeakMap<Element, number>; node_: Node; sure_: number; whole_?: number; is_typed_back_?: boolean };
+// Above a counted run, `was_back_` says that the markup looked restored after one of the inputs, and `is_unsure_` that one input may be a step that `sure_` missed. They can come in either order.
+type Run = { box_: RichBox; before_?: string | typeof COUNTED | undefined; positions_?: WeakMap<Element, number>; node_: Node; sure_: number; whole_?: number; is_typed_back_?: boolean; is_unsure_?: boolean; was_back_?: boolean };
 
 // In place of the markup, for a run that began with no `beforeinput`: a command of a page script, such as that of a Bold button. Each of its inputs is one undo step at the most, so `sure_` counts them all and no markup is needed.
 const COUNTED = 0;
@@ -78,8 +79,12 @@ export function after_edit(box: RichBox, input_type: string, caret: Node | null 
     to_undo.push((run = { ...(start ?? { box_: box, before_: COUNTED }), node_: node, sure_: 1 }));
   }
   else if (run!.before_ === COUNTED || (maker && (own_edit.is_on_ || (last_maker && maker !== last_maker)))) run!.sure_++;
-  // An undo can only give back what some input left. Where that already looks like the markup from before the run, the markup cannot tell its end, and the counted run below would take the step that is left.
-  if (to_undo.at(-2)?.before_ === COUNTED && is_back(run!)) run!.before_ = undefined;
+  else if (!(maker && last_maker)) run!.is_unsure_ = true;
+  // An undo can only give back what some input left. Where that already looked like the markup from before the run, and a step may be uncounted, neither tells its end, and the counted run below would take a step that is left.
+  if (to_undo.at(-2)?.before_ === COUNTED) {
+    run!.was_back_ ||= is_back(run!);
+    if (run!.was_back_ && run!.is_unsure_) run!.before_ = undefined;
+  }
   run!.node_ = node;
   last_maker = own_edit.is_on_ && maker === "insertText" ? "own" : maker;
   while (to_undo.length > MAX_RUNS || (to_undo.length > 1 && to_undo.reduce((sum, { before_ }) => sum + (before_ || "").length, 0) > MAX_CHARS)) is_cut = !!to_undo.shift();
@@ -145,8 +150,8 @@ export function step_refusal(box: RichBox, command: "undo" | "redo"): string | u
   end_if_undone();
   const live = (is_undo ? to_undo : to_redo).filter((run) => !is_gone(run));
   const is_unknown = is_undo && is_cut;
-  // Not "in the way": the edits in question are this box's own.
-  if (is_undo && is_next(live, box) && is_spent_over_counted(live)) return "";
+  // With no live edit of another box, no step can be another's. Not "in the way": the edits in question are this box's own.
+  if (is_undo && is_next(live, box) && is_spent_over_counted(live) && live.some((run) => run.box_ !== box)) return "";
   if (live.length ? is_next(live, box) : !is_unknown) return undefined;
   return is_unknown || last_own(live, box) ? "Edits in another box are in the way" : "";
 }

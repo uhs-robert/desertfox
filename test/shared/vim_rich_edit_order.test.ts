@@ -595,3 +595,67 @@ test("random edits with page buttons and new rows: no key takes a step of anothe
   }
   assert.deepEqual(wrong, KNOWN_WRONG_ROUNDS);
 });
+
+test("a letter and a Backspace in one box leave a button's edit in another box to be taken back", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(b, "b1", BUTTON);
+  edit(a, "a0h", TYPED);
+  edit(a, "a0", BACKSPACE);
+  assert.equal(press(a), a);
+  assert.equal(press(a), a);
+  assert.equal(press(b), b);
+});
+
+test("in the one edited box, u reaches a button's edit under a new row and a Backspace", async () => {
+  const { box, edit, press } = await open_page();
+  const b = box("b0");
+  edit(b, "b1", BUTTON);
+  edit(b, "b1 and a row", ENTER);
+  edit(b, "b1", BACKSPACE);
+  for (let count = 0; count < 3; count++) assert.equal(press(b), b);
+  assert.equal(b.form_, "b0");
+});
+
+// The other side of the random test above, where nothing excuses a refusal.
+// With `edits_first`, no edit follows an undo, since Firefox would begin a step for it that the order does not count.
+const refused_own_step = async (box_count: number, edits_first: boolean, kinds: readonly ("button" | "enter" | "delete" | "type")[]): Promise<number[]> => {
+  let state = 7919;
+  const below = (count: number): number => (state = (state * 48271) % 2147483647) % count;
+  const refused: number[] = [];
+  for (let round = 0; round < 500; round++) {
+    const { box, edit, press, next } = await open_page();
+    const boxes = Array.from({ length: box_count }, () => box("x"));
+    const edited = new Set<Box>();
+    for (let turn = 0; turn < 30; turn++) {
+      const target = boxes[below(box_count)]!;
+      if (edits_first ? turn < 15 : below(5) < 3) {
+        const kind = kinds[below(kinds.length)]!;
+        // With several boxes a button's edit only begins one, so every later edit of it is counted.
+        if (kind === "button") {
+          if (box_count === 1 || !edited.has(target)) edit(target, `${target.form_}*`, BUTTON);
+        } else if (kind === "enter") edit(target, `${target.form_}/`, ENTER);
+        else if (kind === "type") edit(target, `${target.form_}x`, TYPED);
+        else if (target.form_.length > 1) edit(target, target.form_.slice(0, -1), BACKSPACE);
+        edited.add(target);
+        continue;
+      }
+      const command = below(4) ? "undo" : "redo";
+      const own = next(command)?.box;
+      const answer = press(target, command);
+      if (own === target && answer !== target) {
+        refused.push(round);
+        break;
+      }
+    }
+  }
+  return refused;
+};
+
+test("random edits in one box: no key is ever refused the box's next step", async () => {
+  assert.deepEqual(await refused_own_step(1, false, ["button", "enter", "delete", "type", "type"]), []);
+});
+
+test("random letters and Backspaces in three boxes, some begun by a button's edit, then undo: no box is refused its own step", async () => {
+  assert.deepEqual(await refused_own_step(3, true, ["button", "delete", "type", "type"]), []);
+});

@@ -828,6 +828,35 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(["u"], [p("<br>") + p("abc"), bold], "Nothing to undo");
   });
 
+  await run_case("two boxes: after a page button's bold in the other box, a letter and a Backspace here, u twice here leaves u there free to take the bold", async () => {
+    const { go, press, read } = await two_boxes("rich_two_boxes_button_typo", p("abc"), p("uvw xyz"));
+    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    const bold = p("<b>uvw</b> xyz");
+    await go("b");
+    await click_element(rdp, in_active_tab, "bold", 10, 8);
+    await poll_until("the bold", async () => (await read())[1] === bold);
+    await go("a");
+    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
+    await press(["u"], [p("habc"), bold]);
+    await press(["u"], [p("abc"), bold]);
+    await go("b");
+    await press(["u"], [p("abc"), p("uvw xyz")]);
+  });
+
+  await run_case("two boxes: in the one box that was edited, u reaches a page button's bold under a letter and a Backspace", async () => {
+    const { go, press, read } = await two_boxes("rich_two_boxes_button_own_typo", p("abc"), p("uvw xyz"));
+    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    const bold = p("<b>uvw</b> xyz");
+    await go("b");
+    await click_element(rdp, in_active_tab, "bold", 10, 8);
+    await poll_until("the bold", async () => (await read())[1] === bold);
+    await go("b");
+    await press(["i", "h", "-k", "BackSpace", "-k", "Escape"], [p("abc"), bold]);
+    await press(["u"], [p("abc"), p("<b>huvw</b> xyz")]);
+    await press(["u"], [p("abc"), bold]);
+    await press(["u"], [p("abc"), p("uvw xyz")]);
+  });
+
   // The text of the other box after the edit and after each `u` there.
   for (const [name, edit, texts] of [
     ["vim commands", ["x", "x", "x"], [p("xyz"), p("wxyz"), p("vwxyz"), p("uvwxyz")]],
