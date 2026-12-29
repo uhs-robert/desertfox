@@ -537,6 +537,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   function feed_token(token: string): Outcome {
     const target = current_box();
     if (!target) return NO_BOX;
+    // Read once: a page that moves the focus mid-edit must not let the checks of one key disagree.
+    const secret = deps.is_secret_(target);
+    drop_if_secret(secret);
     // A selection made with the mouse is a visual selection, as in Vim, and it replaces the range of a visual mode already on.
     const from_normal = state.mode === "normal";
     const mouse_took = mouse_selected && (from_normal || state.mode.startsWith("visual")) && has_selection(target);
@@ -554,9 +557,6 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       draw_visual(target, backward);
       return DONE;
     }
-    // Read once: a page that moves the focus mid-edit must not let the checks of one key disagree.
-    const secret = deps.is_secret_(target);
-    drop_if_secret(secret);
     const view = { ...read_box(target, secret), block: deps.block(), indent: deps.indent(), writable_: writable(target), row_boxes_: deps.row_boxes_ && (() => deps.row_boxes_!(target)), wrapped_rows_: deps.wrapped_rows_?.(), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a command of its own.
@@ -701,11 +701,14 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     },
     // An input event in the page, during an insert of the session: typing, Enter, a paste.
     count_input_: (event?: Event): void => {
-      if (!insert) return;
-      insert.inputs++;
-      // The page's own undo in the insert can take the typing, and then the deletion of a change stands alone.
-      if ((event as InputEvent | undefined)?.inputType?.startsWith("history")) insert.cut = false;
-      else unbar();
+      const is_walk = (event as InputEvent | undefined)?.inputType?.startsWith("history");
+      if (insert) {
+        insert.inputs++;
+        // The page's own undo in the insert can take the typing, and then the deletion of a change stands alone.
+        if (is_walk) insert.cut = false;
+      }
+      // Any edit empties the page's redo, also a paste or a bold by the page. An event that a page script sends is no edit.
+      if (!is_walk && (insert || event?.isTrusted)) unbar();
     },
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual. In an insert, the click moved the caret.
     mouse_up_: (): void =>

@@ -630,6 +630,17 @@ test("the block on an edit refused before or in a replay lasts to the next edit,
     }
 });
 
+test("the block on a refused edit goes with an edit that no command made, and stays after an event of a page script or an undo", async () => {
+  for (const [isTrusted, inputType, message] of [[true, "formatBold", undefined], [true, "insertFromPaste", undefined], [false, "insertText", "Nothing to redo"], [true, "historyUndo", "Nothing to redo"]] as const) {
+    const page = open_undo_page("bare", "abcdef");
+    await page.press("x");
+    rewrite_edit(page, 1);
+    await page.press("x");
+    page.session.count_input_({ isTrusted, inputType } as InputEvent);
+    assert.equal((await page.press("<C-r>")).message, message, inputType);
+  }
+});
+
 test("a field that turns into a password in the replay keeps no text of an edit refused in it", async () => {
   const page = open_undo_page("bare", "abcdef");
   const undo = create_replay_undo({ focused_: () => page.box, as_box_: (field) => field ?? undefined, is_secret_: () => page.page.is_secret, session_: () => page.session });
