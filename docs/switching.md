@@ -424,7 +424,7 @@ DesertFox is modal and has counts, registers, marks, macros and `.`. On a page t
 ### What works differently
 
 - Modes are tied to the page. `i` passes keys to the page and `Escape` comes back. `<S-Escape>` passes every key to the page, `Escape` included, until you press it again. `<A-o>` still runs one command.
-- Registers work before a command, so `"ayy` copies the page address into register `a` and `"app` opens it.
+- Registers work before a command, so `"ayy` copies the page address into register `a`, `"ay` in visual mode copies the selection into it and `"app` opens it.
 - To copy text from a page, press `v` for a caret, move with Vim motions, press `v` again to select, then `y`.
 
 ### What DesertFox does not have
