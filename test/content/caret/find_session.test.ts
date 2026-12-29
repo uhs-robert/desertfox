@@ -802,7 +802,7 @@ test("a counted jump (3*) lands on the third match from the word, forward and ba
   assert.equal(page.toasts.length, 2);
 });
 
-test("Enter follows the match to its link before the query is stored, and Escape or no match follows nothing", async () => {
+test("Enter follows the match to its link before the query is stored, and Escape or no match leaves no link", async () => {
   const page = fake_page();
   const find = create_find(page.host, page.deps);
   let focused_when_stored: number | undefined;
@@ -810,17 +810,28 @@ test("Enter follows the match to its link before the query is stored, and Escape
   find.begin("forward");
   find.update("ab", () => {});
   await page.settle();
-  assert.deepEqual(page.focused, [], "typing moved the focus");
+  // Each new search starts by dropping the link of the old match.
+  assert.deepEqual(page.focused, [undefined], "typing moved the focus");
   await find.end(true);
-  assert.deepEqual(page.focused, [0]);
-  assert.equal(focused_when_stored, 1);
+  assert.deepEqual(page.focused, [undefined, 0]);
+  assert.equal(focused_when_stored, 2);
   for (const [text, keep] of [["ab", false], ["zz", true]] as const) {
     find.begin("forward");
     find.update(text, () => {});
     await page.settle();
     await find.end(keep);
   }
-  assert.deepEqual(page.focused, [0]);
+  assert.deepEqual(page.focused, [undefined, 0, undefined, undefined]);
+});
+
+test("n drops the link of a match whose text left the page", async () => {
+  const page = fake_page();
+  page.registers.set("/", "zz");
+  page.registers.set("/:direction", "forward");
+  const stepping = create_find(page.host, page.deps).step(false);
+  await page.settle();
+  assert.equal((await stepping).ok, false);
+  assert.deepEqual(page.focused, [undefined]);
 });
 
 test("n, N, a count and a jump follow each match they land on, once", async () => {
@@ -836,5 +847,5 @@ test("n, N, a count and a jump follow each match they land on, once", async () =
   const jumped = find.jump("ab", "forward", { node: { index: 0 } as unknown as Node, offset: 0 });
   await page.settle();
   await jumped;
-  assert.deepEqual(page.focused, [0, 3, 0, 6, 3]);
+  assert.deepEqual(page.focused, [undefined, 0, 3, 0, 6, 3]);
 });

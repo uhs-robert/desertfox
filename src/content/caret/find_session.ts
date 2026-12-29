@@ -64,8 +64,8 @@ export type FindDeps = {
   in_panel: () => boolean;
   // Tells whether a document's own selection moved since the search stood on its match. A click or a drag (from the same anchor too) moves it, which makes a later position win over an older match.
   selections: Pick<SelectionMirror, "mark" | "moved_since_">;
-  // The search stands on a match that starts at `node`. `line_holds_mode` is true while the ended search line still has the mode.
-  focus_link_: (node: Node | undefined, line_holds_mode?: () => boolean) => void;
+  // The search stands on a match that starts at `node`, or on none without it. `line_holds_mode` is true while the ended search line still has the mode.
+  focus_link_: (node?: Node, line_holds_mode?: () => boolean) => void;
 };
 
 const SLICE_MS = 8;
@@ -237,7 +237,6 @@ export function create_find(host: Host, deps: FindDeps) {
       wrapped = stepped.wrapped;
     } else {
       const query = found ? undefined : compile_query(previous.query);
-      if (!found && !query) return { ok: false, message: "No previous search" };
       const model = found?.model_ ?? page_text.current();
       const scan = (search: Search) => collect_matches(model.text, search, deps.slicing(() => run !== step_generation), deps.scan_regex);
       let fallback = found ? found.fallback : query!.fallback;
@@ -254,7 +253,11 @@ export function create_find(host: Host, deps: FindDeps) {
       const carried = kept && carry_match(kept, model);
       const start = from_origin(model, direction) ?? (carried === undefined ? deps.start_index_(model) : direction === "forward" ? carried + 1 : carried);
       const first = nearest_match(matches.from, start, direction);
-      if (!first) return { ok: false, message: deps.in_panel() ? "Not found" : describe_match(previous.query, 0, 0, fallback) };
+      if (!first) {
+        // The old match has left the page, and its link can still be there.
+        deps.focus_link_();
+        return { ok: false, message: deps.in_panel() ? "Not found" : describe_match(previous.query, 0, 0, fallback) };
+      }
       // The first step lands from the caret or the carried match, and the rest go on from it.
       const landed = step_match(first.index, matches.from.length, direction, count - 1);
       found = { model_: model, query: previous.query, fallback, direction: previous.direction, matches, current: landed.index };
@@ -272,8 +275,9 @@ export function create_find(host: Host, deps: FindDeps) {
     // `from` is where a visual session has its caret, so the search goes on from there and not from the top of the screen.
     begin(direction: Direction, from?: DomPoint): void {
       drop_highlights();
-      // The old match belongs to the old search, so a search that finds nothing must not leave it as the position.
+      // The old match belongs to the old search, so a search that finds nothing must not leave it as the position, nor its link focused.
       shown = undefined;
+      deps.focus_link_();
       step_generation++;
       const model = page_text.read();
       origin = from;

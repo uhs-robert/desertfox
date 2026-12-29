@@ -760,17 +760,147 @@ export async function run_cases(context) {
     await expect_nothing_opened(mark, page_id, "Enter in caret mode");
   });
 
-  await run_case("in item mode a search leaves the focus to the mode, and Enter opens the item", async () => {
-    const page_id = "find_link_item";
-    await open_page("item_list", page_id, { new_tab: true });
-    await press_keys("I");
-    await poll_until("the first item to hold the focus", async () => (await focused_link()) === "c0");
-    await type_search("/number 3");
-    await wait_highlights((read) => read.top_current.length === 1, "the match in the fourth item");
+  await run_case("after a search that finds nothing or ends with Escape, and after n once the match left the page, Enter opens no old link", async () => {
+    const page_id = "find_link_nowhere";
+    await search_for(page_id, "kilo one");
     await press_enter_and_wait_for_close();
-    await sleep(300);
-    expect((await focused_link()) !== "c3", "the search moved the focus in item mode");
+    await wait_focus("one", "the link of the match to hold the focus");
+    await in_active_tab(`document.getElementById("one").textContent = "gone"; 0`);
+    const mark = events.length;
+    await press_keys("n");
+    await wait_toast(/Not found/, "n to find nothing");
+    await wait_focus("", "the focus to leave the old link");
     await press_keys(...ENTER);
-    await poll_until("Enter to open the item the mode stands on", async () => (await in_active_tab("location.hash")) === "#c0");
+    await expect_nothing_opened(mark, page_id, "Enter after n found nothing");
+    for (const [text, end] of [["nowhere", ENTER], ["kilo", ESCAPE]]) {
+      const frame_page = `find_link_nowhere_${text}`;
+      await open_page("find_link", frame_page, { new_tab: true });
+      await in_active_tab(`document.getElementById("frame").contentWindow.focus(); 0`);
+      await poll_until("the frame to show its FRAME badge", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? ""`)).includes("FRAME"));
+      const frame_focus = () => in_active_tab(`(() => { const inner = document.getElementById("frame").contentDocument; return inner.hasFocus() && inner.activeElement.id; })()`);
+      await type_search("/kilo");
+      await wait_highlights((read) => read.frame_current.length === 1, "the match in the frame");
+      await press_enter_and_wait_for_close();
+      await poll_reads(frame_focus, (read) => read === "frame", "the frame's link to hold the focus");
+      await type_search(`/${text}`);
+      await press_keys(...end);
+      await wait_cmdline((line) => !line.open, "the search line to close");
+      await poll_reads(frame_focus, (read) => read === "", "the frame to hold the focus with no link");
+      await press_keys(...ENTER);
+      await sleep(OPEN_SETTLE_MS);
+      expect((await in_active_tab(`document.getElementById("frame").contentDocument.location.href`)) === "about:srcdoc", `Enter after /${text} opened the old link`);
+    }
+  });
+
+  await run_case("Shift+Enter stays taken after another tab was shown, and is Firefox's once the focus has left the link and come back", async () => {
+    const page_id = "find_link_return";
+    await search_for(page_id, "kilo");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    const tab_id = await evaluate_in_background(rdp, extension_id, "browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab.id)");
+    const show = (code) => evaluate_in_background(rdp, extension_id, code);
+    const other = await show("browser.tabs.create({ url: 'about:blank' }).then((tab) => tab.id)");
+    await sleep(500);
+    await show(`browser.tabs.update(${tab_id}, { active: true }).then(() => browser.tabs.remove(${other})).then(() => true)`);
+    await poll_until("the page to hold the focus again", () => in_active_tab("document.hasFocus() && document.activeElement.id === 'one'"));
+    let mark = events.length;
+    await press_keys(...SHIFT_ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "Shift+Enter to open the link");
+    await expect_still_active(page_id);
+    // Stands in for Firefox's new window: the page hears the key only when DesertFox leaves it, and cancels it.
+    await in_active_tab(`document.addEventListener("keydown", (event) => event.shiftKey && event.key === "Enter" && event.preventDefault()); document.activeElement.blur(); document.getElementById("one").focus(); 0`);
+    mark = events.length;
+    await press_keys(...SHIFT_ENTER);
+    await poll_until("the page to hear Shift+Enter", async () => (await in_active_tab("document.documentElement.dataset.heard")) === "shift ");
+    await expect_nothing_opened(mark, page_id, "Shift+Enter on a link the search no longer holds");
+  });
+
+  // Item mode on ten cards, with a second link in card 3 and a link above the list. The box stands on card 0.
+  const open_item_page = async (page_id) => {
+    await open_page("item_list", page_id, { new_tab: true });
+    await in_active_tab(`(() => {
+      const add = (id, parent, first) => { const link = Object.assign(document.createElement("a"), { id, href: "#" + id, textContent: "extra " + id }); first ? parent.prepend(link) : parent.append(link); };
+      add("side", document.querySelectorAll(".card")[3]);
+      add("outside", document.body, true);
+      return true;
+    })()`);
+    await press_keys("I");
+    await wait_focus("c0", "the first item to hold the focus");
+  };
+  const search_in_items = async (text) => {
+    await type_search(`/${text}`);
+    await wait_highlights((read) => read.top_current.length === 1, `the match of ${text}`);
+    await press_enter_and_wait_for_close();
+  };
+  const hash = () => in_active_tab("location.hash");
+  const wait_hash = (wanted, what) => poll_reads(hash, (read) => read === wanted, what);
+  const item_badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? ""`);
+
+  await run_case("in item mode Enter opens the link the search landed on, in an item or outside every item, and j gives Enter back to the item", async () => {
+    await open_item_page("find_item_enter");
+    await search_in_items("extra side");
+    await wait_focus("side", "the second link of the item to hold the focus");
+    expect((await item_badge()) === "ITEM" && (await hash()) === "", "the search left item mode or opened something");
+    if (shot_dir) await take_shot(`${shot_dir}/find-link-item.png`);
+    await press_keys(...ENTER);
+    await wait_hash("#side", "Enter to open the match's link");
+    await press_keys("j");
+    await wait_focus("c4", "j to go on from the match's item");
+    await press_keys(...ENTER);
+    await wait_hash("#c4", "Enter to open the item in the box");
+    await search_in_items("extra outside");
+    await wait_focus("outside", "the link above the list to hold the focus");
+    await press_keys(...ENTER);
+    await wait_hash("#outside", "Enter to open the link outside every item");
+    await search_in_items("number");
+    const first = Number((await poll_reads(focused_link, (read) => /^c\d$/.test(read), "the search to land on a title")).slice(1));
+    await press_keys("n");
+    await wait_focus(`c${first + 1}`, "n to land on the next title");
+    await press_keys(...ENTER);
+    await wait_hash(`#c${first + 1}`, "Enter to open the title n landed on");
+  });
+
+  await run_case("in item mode Shift+Enter and Ctrl+Enter open the match's link in a background tab, and a held Enter opens nothing", async () => {
+    const page_id = "find_item_tab";
+    await open_item_page(page_id);
+    const tab_with = (end) => evaluate_in_background(rdp, extension_id, `browser.tabs.query({}).then((tabs) => tabs.filter((tab) => tab.url.endsWith(${JSON.stringify(end)}) && !tab.active).length)`);
+    await type_search("/extra side");
+    await wait_highlights((read) => read.top_current.length === 1, "the match");
+    await press_keys("-P", "Return", "-s", "1500", "-p", "Return");
+    await wait_focus("side", "the match's link to hold the focus");
+    await sleep(300);
+    expect((await hash()) === "", `the held Enter opened ${await hash()}`);
+    for (const [name, keys, count] of [["Shift+Enter", SHIFT_ENTER, 1], ["Ctrl+Enter", CTRL_ENTER, 2]]) {
+      await press_keys(...keys);
+      await poll_until(`${name} to open the link in a background tab`, async () => (await tab_with(`${page_id}#side`)) === count);
+      expect((await hash()) === "" && (await focused_link()) === "side", `${name} changed the page`);
+    }
+  });
+
+  await run_case("in item mode Enter opens the item when the match is in no link, and after Escape on the line, and Escape after the search ends the mode", async () => {
+    await open_item_page("find_item_plain");
+    await search_in_items("extra side");
+    await wait_focus("side", "the match's link to hold the focus");
+    await search_in_items("snippet 5");
+    await wait_focus("", "the focus to leave the old link");
+    await press_keys(...ENTER);
+    await wait_hash("#c0", "Enter to open the last item");
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const boxed = await focused_link();
+    await type_search("/extra side");
+    await wait_highlights((read) => read.top_current.length === 1, "the match");
+    await press_keys(...ESCAPE);
+    await wait_cmdline((line) => !line.open, "the search line to close after Escape");
+    expect((await item_badge()) === "ITEM", "Escape on the line left item mode");
+    await press_keys(...ENTER);
+    await wait_hash(`#${boxed}`, "Enter to open the item after Escape on the line");
+    await search_in_items("extra side");
+    await wait_focus("side", "the match's link to hold the focus");
+    await press_keys(...ESCAPE);
+    await poll_until("normal mode after Escape", async () => (await item_badge()) !== "ITEM");
+    await press_keys(...ENTER);
+    await sleep(500);
+    expect((await hash()) === `#${boxed}`, `Enter after Escape opened ${await hash()}`);
   });
 }

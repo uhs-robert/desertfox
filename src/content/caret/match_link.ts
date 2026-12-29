@@ -1,5 +1,6 @@
-// The link a page search stands on. It takes the focus, so Enter and Ctrl+Enter on it are Firefox's own.
+// The link a page search stands on. It takes the focus, so in normal mode Enter and Ctrl+Enter on it are Firefox's own.
 
+import type { Mode } from "../../shared/command.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 
 const LINK = "a[href]";
@@ -11,33 +12,65 @@ export function link_around(node: Node | null | undefined): HTMLAnchorElement | 
   return undefined;
 }
 
-export function create_match_link(host: Pick<PageHostApi, "get_mode" | "focused_">, open_in_background: (url: string) => void) {
-  let match_link: HTMLAnchorElement | undefined;
+// The modes whose Enter opens the link: Firefox's own Enter in normal mode, and `page.item_action` in item mode, through `match_link_`.
+export const opens_links = (mode: Mode): boolean => mode === "normal" || mode === "item";
 
-  // Not a keymap row: a row takes its key wherever the focus is, and Shift+Enter on any other link belongs to Firefox.
-  // On the window, as content.js listens there first, so a key the user bound never comes here and the page's own handlers hear a taken key as little as any DesertFox key.
-  const on_keydown = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" || !event.isTrusted || event.ctrlKey || event.altKey || event.metaKey || !match_link || host.get_mode() !== "normal" || host.focused_() !== match_link) return;
-    // The repeats of a held Enter that ended the search land on the link too, and would open it.
-    if (!event.repeat && !event.shiftKey) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (event.repeat) return;
-    // An SVG link's `href` is an object, so the attribute is read for both kinds.
-    const url = URL.parse(match_link.getAttribute("href")!, match_link.baseURI)?.href;
-    if (!url || /^javascript:/.test(url)) match_link.click?.();
-    else open_in_background(url);
+export function create_match_link(host: Pick<PageHostApi, "get_mode" | "focused_" | "pressed_keys_" | "match_link_">, open_in_background: (url: string) => void) {
+  let landed: HTMLAnchorElement | undefined;
+  let watching = new AbortController();
+  // A call with no node came last: a search line opened, so its Enter makes the next landing.
+  let lands_by_enter = false;
+
+  const forget = () => {
+    watching.abort();
+    host.match_link_ = landed = undefined;
   };
 
-  // The search stands on a match that starts at `node`. Outside a link no link keeps the focus, so Enter cannot open one the user has moved past.
-  return (node: Node | undefined): void => {
-    const link = link_around(node);
+  function watch(link: HTMLAnchorElement): void {
+    const { signal } = (watching = new AbortController());
+    // Only after the line: an Enter typed right behind `n` can be read once `n` has landed, and it must open the link.
+    const keys_at_landing = lands_by_enter && host.pressed_keys_();
+    // A removed link loses the focus with no blur, so each reader asks again.
+    const has_focus = () => host.focused_() === link;
+    landed = link;
+    host.match_link_ = () => {
+      // Only repeats came since, which the count leaves out: the Enter that ended the search is still held. A refusal with no message shows nothing.
+      if (host.pressed_keys_() === keys_at_landing) throw new Error("");
+      return has_focus() ? link : undefined;
+    };
+    // Another window or tab blurs the link too, and there it stays the focused element of its page.
+    link.addEventListener("blur", () => has_focus() || forget(), { signal });
+    // Not a keymap row: a row takes its key wherever the focus is, and Shift+Enter on any other link belongs to Firefox.
+    // content.js listens on the window first, so a key the user bound never comes here. A capture listener the page put on the window before this one hears the key too.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        // The repeats of a held Enter that ended the search land on the link too, and would open it.
+        if (event.key !== "Enter" || !event.isTrusted || event.ctrlKey || event.altKey || event.metaKey || !(event.repeat || event.shiftKey) || !host.match_link_ || !has_focus() || !opens_links(host.get_mode())) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
+        // An SVG link's `href` is an object, so the attribute is read for both kinds.
+        const url = URL.parse(link.getAttribute("href")!, link.baseURI)?.href;
+        if (!url || /^javascript:/.test(url)) link.click?.();
+        else open_in_background(url);
+      },
+      { capture: true, signal },
+    );
+  }
+
+  // The search stands on a match that starts at `node`, or on none without it. A match outside any link takes the focus off every link, so Enter cannot open one the user has moved past. No match takes it off the search's own link only.
+  return (node?: Node): void => {
+    const around = link_around(node);
     // Focus in a frame would send the keys to that frame, and its `n` searches the frame alone.
-    match_link = link?.ownerDocument === document ? link : undefined;
+    const link = around?.ownerDocument === document ? around : undefined;
+    const last = landed;
+    forget();
     // The search has already placed the page.
-    match_link?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
-    window.addEventListener("keydown", on_keydown, true);
+    link?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     const focused = host.focused_() as HTMLElement | null;
-    if (focused !== match_link && link_around(focused)) focused!.blur();
+    if (link && focused === link) watch(link);
+    else if (node ? link_around(focused) : last && focused === last) focused!.blur();
+    lands_by_enter = !node;
   };
 }
