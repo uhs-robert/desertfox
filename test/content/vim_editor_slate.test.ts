@@ -16,8 +16,8 @@ const { slate } = await import("../../src/content/vim_editor/slate.ts");
 
 const LINK = "__reactFiber$k3x";
 // The host with React's link on it. The component with the editor is two steps up.
-const root_of = (editor: unknown, { link = LINK, has_table = false, parts = [] as unknown[] } = {}): Element => {
-  const fiber = { memoizedProps: { id: "f" }, return: { memoizedProps: null, return: { memoizedProps: { editor }, return: null } } };
+const root_of = (editor: unknown, { link = LINK, has_table = false, parts = [] as unknown[], other_copy = undefined as unknown } = {}): Element => {
+  const fiber = { memoizedProps: { id: "f" }, return: { memoizedProps: null, return: { memoizedProps: { editor }, alternate: other_copy === undefined ? null : { memoizedProps: { editor: other_copy } }, return: null } } };
   return { wrappedJSObject: { __reactProps$k3x: {}, [link]: fiber }, matches: (selector: string) => selector === "[data-slate-editor]", closest: () => null, querySelector: () => (has_table ? {} : null), querySelectorAll: () => parts } as unknown as Element;
 };
 
@@ -30,7 +30,7 @@ function open(content: FakeNode[], options: FakeSlateOptions = {}) {
 }
 
 // The keys of a session on the box, and what each key left. The operations of a key are done before the next one, as in a page.
-function drive(kit: ReturnType<typeof open>) {
+function drive(kit: ReturnType<typeof open>, store: Partial<Pick<Parameters<typeof create_session>[0], "read_register_" | "write_registers_">> = {}) {
   const toasts: string[] = [];
   const modes: string[] = [];
   const registers = new Map<string, Register>();
@@ -49,6 +49,7 @@ function drive(kit: ReturnType<typeof open>) {
     read_register_: async (name) => registers.get(name),
     write_registers_: (wrote) => wrote.forEach(({ name, register }) => registers.set(name, register)),
     exec: (command, text) => run_editor_command(slate, kit.root, command, text, kit.box),
+    ...store,
   });
   kit.box.setSelectionRange(0, 0);
   session.start();
@@ -210,6 +211,21 @@ test("a history of another shape walks too, and the session takes a refused edit
   assert.equal(kit.doc(), "ne two three");
 });
 
+test("the text goes in where the removed run stood, though the delete left the caret in the mention behind it", () => {
+  const { editor, edit, doc } = open([{ type: "p", children: [{ text: "gh ij", bold: true }, { text: "zcd ef" }, { type: "mention", children: [{ text: "" }] }, { text: "" }] }]);
+  const { deleteFragment, insertText } = editor;
+  const in_mention = { path: [0, 2, 0], offset: 0 };
+  editor.deleteFragment = () => {
+    deleteFragment();
+    editor.selection = fake_clone_into({ anchor: in_mention, focus: in_mention });
+  };
+  editor.insertText = (text) => {
+    if (editor.selection!.anchor.path.length < 3) insertText(text);
+  };
+  assert.equal(edit(5, 11, "XY"), true);
+  assert.equal(doc(), "*gh ijXY*@");
+});
+
 test("a line break goes in as the soft one, so a chat that sends on the break of Enter sends nothing", () => {
   const { editor, edit, doc } = open(paragraphs("one"));
   editor.insertBreak = () => assert.fail("the message went out");
@@ -240,13 +256,23 @@ test("an undo of a format alone is a step", async () => {
   assert.deepEqual(await press("u"), { ok: false, message: "Nothing to undo" });
 });
 
-test("a put leaves the placeholder of a mention out and says so", async () => {
+test("a put of a yanked row drops its mention with no toast, since the register store keeps no placeholder", async () => {
+  const stored = new Map<string, Register>();
+  Object.assign(globalThis, {
+    document: { activeElement: { isContentEditable: true, localName: "div" } },
+    browser: {
+      runtime: {
+        sendMessage: async ({ type, name, text, linewise }: { type: string; name: string; text: string; linewise: boolean }) => (type === "register_read" ? stored.get(name) : void stored.set(name || '"', { text, linewise })),
+      },
+    },
+  });
+  const { read_stored, write_stored } = await import("../../src/content/vim/registers.ts");
   const kit = open(RICH_CONTENT);
-  const { press, toasts } = drive(kit);
+  const { press, toasts } = drive(kit, { read_register_: read_stored, write_registers_: write_stored });
   kit.box.setSelectionRange(at("a bold"), at("a bold"));
   await press("y", "y", "p");
   assert.equal(kit.box.value.split("\n")[4], "a bold b  c link d");
-  assert.deepEqual(toasts, ["An embedded item was left out"]);
+  assert.deepEqual(toasts, []);
 });
 
 test("the host of a Slate editor is its own root, and React's link names the editor in each version", () => {
@@ -255,6 +281,30 @@ test("the host of a Slate editor is its own root, and React's link names the edi
   assert.deepEqual(editor_of(root), { adapter: slate, root });
   assert.equal(accepts(slate, root), true);
   assert.equal(accepts(slate, root_of(editor, { link: "__reactInternalInstance$k3x" })), true, "React 16");
+});
+
+test("an editor that the other copy of the component does not name has no box", () => {
+  const editor = make_fake_slate(paragraphs("ab"));
+  assert.equal(accepts(slate, root_of(editor, { other_copy: make_fake_slate(paragraphs("cd")) })), false);
+  assert.equal(accepts(slate, root_of(editor, { other_copy: editor })), true);
+});
+
+test("an editor without a method that is not asked for takes each edit whole or not at all", () => {
+  const original_warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const name of ["isInline", "insertText", "deleteFragment", "deleteBackward", "redo"] as const) {
+      for (const [start, end, insert] of [[0, 0, "x"], [0, 2, ""], [1, 2, "y\nz"], [2, 5, "-"], [3, 4, ""], [0, 8, ""], [0, 11, "a\nb"]] as const) {
+        const { editor, box, edit } = open(paragraphs("one", "two", "six"));
+        editor[name] = undefined as never;
+        const before = box.value;
+        const landed = edit(start, end, insert);
+        assert.equal(box.value, landed ? before.slice(0, start) + insert + before.slice(end) : before, `no ${name}: ${start} ${end}`);
+      }
+    }
+  } finally {
+    console.warn = original_warn;
+  }
 });
 
 test("an editor that is not as expected has no box", () => {
@@ -273,7 +323,7 @@ test("an editor that is not as expected has no box", () => {
   assert.ok(refused(root_of(undefined)), "no editor");
   assert.ok(refused(root_of({ children: [] })), "an object that is no editor");
   assert.ok(refused(root_of(editor(), { has_table: true })), "a table");
-  for (const name of ["isInline", "isVoid", "apply", "insertText", "insertSoftBreak", "deleteFragment", "deleteBackward", "undo", "redo"]) assert.ok(refused(root_of({ ...editor(), [name]: undefined })), `no ${name}`);
+  for (const name of ["isVoid", "apply", "insertSoftBreak", "undo"]) assert.ok(refused(root_of({ ...editor(), [name]: undefined })), `no ${name}`);
   const looped: { memoizedProps: null; return?: unknown } = { memoizedProps: null };
   looped.return = looped;
   assert.ok(refused({ ...root_of(editor()), wrappedJSObject: { [LINK]: looped } } as unknown as Element), "a tree with no end");

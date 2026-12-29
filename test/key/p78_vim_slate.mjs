@@ -121,10 +121,12 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     ]);
   });
 
-  await run_case("a row with a mention puts as text, without the mention", async () => {
+  await run_case("a row with a mention puts as text, without the mention and with no message", async () => {
     await enter("editor_slate_rich_put");
     await press_keys("3", "j", "y", "y", "p");
     await poll_until("the put row", async () => (await data("doc")).split("|")[4].startsWith("a bold b  c link d"));
+    await sleep(300);
+    expect((await toast_text()) === "", `a toast showed: ${await toast_text()}`);
   });
 
   await run_case("an image row takes no typing and says so, and the keys after that type nothing", async () => {
