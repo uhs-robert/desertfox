@@ -58,8 +58,8 @@ export function retype(win: RichWindow, box: RichBox, history: History, is_undo:
         history.at_ = to;
         return true;
       }
-      // Never a step more than the typing made, because the next one is the other box's. The count can be too low, and the old text is then typed.
-      for (let left = sure_steps_made - steps_before; left-- && !is_restored() && run_over_all("undo"); );
+      // Never a step more than the typing made, because the next one is the other box's. The count can be too low, and the old text is then typed. It is read again at each turn, because the page can undo too. `left` ends the loop where the page hides the events.
+      for (let left = sure_steps_made; left-- > steps_before && sure_steps_made > steps_before && !is_restored() && run_over_all("undo"); );
       if (is_restored() && !box.undo_broke_off_) drop_run_above(below);
       else {
         // Steps are left, or Firefox broke off its undo of a new row and left the text half changed. It was never seen to do that right after the typing, only once the page had run in between.

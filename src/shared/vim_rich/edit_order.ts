@@ -43,20 +43,17 @@ export function before_edit(box: RichBox): void {
   run_start = !is_next(to_undo, box) || is_gone(next_of(to_undo)) ? { box_: box, form_: box.form_ } : undefined;
 }
 
-// Grows by no more than the undo steps that the edits make, so `retype` can take its own back and none below. Firefox joins new rows and line breaks at one caret into one step, and deletions too, so only typing, the edit right after it and the first edit above another box surely make one each. No two `insertText` commands joined in 2000 random runs of editing commands.
+// Between two readings it grows by no more than the undo steps that were added and are still there, so `retype` can take its own back and none below. Firefox joins new rows and line breaks at one caret into one step, and deletions too, so only typing by a command, the edit right after it and the first edit above another box surely make one each. No two `insertText` commands joined in 2000 random runs of editing commands. An undo takes one off, whoever asked for it, and a redo adds none. An event that a listener of the page hides is not counted.
 export let sure_steps_made = 0;
-let was_typing = false;
 
 // For each `input` event. `caret` is the node the browser left the caret in.
 export function after_edit(box: RichBox, input_type: string, caret: Node | null | undefined): void {
   const before = run_start?.box_ === box && run_start.form_;
   run_start = undefined;
   box.count_edit_();
-  const is_typing = input_type === "insertText";
-  if (is_typing || was_typing || !is_next(to_undo, box)) sure_steps_made++;
-  was_typing = is_typing;
   const node = caret && box.host_.contains(caret) ? caret : box.host_;
   if (/^history/.test(input_type)) return after_walk(box, input_type === "historyUndo", node);
+  if (input_type === "insertText" || last_maker === "own" || !is_next(to_undo, box)) sure_steps_made++;
   // Again here, because the edit of a page script sends no `beforeinput`.
   end_if_undone();
   to_redo.length = 0;
@@ -74,6 +71,7 @@ export function after_edit(box: RichBox, input_type: string, caret: Node | null 
 function after_walk(box: RichBox, is_undo: boolean, node: Node): void {
   const [from, to] = is_undo ? [to_undo, to_redo] : [to_redo, to_undo];
   last_maker = undefined;
+  if (is_undo) sure_steps_made--;
   // Markup that showed too early ended this run before its last step.
   if (!is_next(from, box) && !is_gone(next_of(from)) && is_next(to, box)) from.push(next_of(to)!);
   if (!last_own(from, box)) {
