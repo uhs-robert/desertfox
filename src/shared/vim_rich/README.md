@@ -5,6 +5,7 @@ The measured Firefox behavior is in `docs/firefox-behavior.md`, "Edits and undo 
 
 - `box.ts`: the box the `vim` bundle edits through: flat text, selection, caret scroll and edit commands (`execCommand`, Ctrl+Z or Ctrl+Y `keydown` for undo). `cuts_of` picks what an edit replaces.
 - `edit_order.ts`: the order in which the boxes of a page were edited, which says whose the next undo step is. Open it for a `u` that is refused or lands in another box.
+- `retype.ts`: `u` and `<C-r>` by typing the older or newer text, for a box below edits that no undo takes out. Only DesertFox's `vim_rich` bundle imports it.
 - `text.ts`: the flat text of one editing host, the map between a flat boundary and a DOM point, and `writable_text`. The caret bundle's `text_model.ts` is another model: it drops editable text.
 
 Rules across files:

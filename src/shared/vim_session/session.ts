@@ -14,6 +14,8 @@ import type { History, Shot, Way } from "./vim_history.ts";
 
 // `tools/build.mjs` defines it: true for the background, false for the page scripts, whose sessions live in memory.
 declare const __VIM_SESSION_SAVES__: boolean | undefined;
+// The same file defines it: true for the command line, whose one box is a plain input. The parts for a box with formats or an editor of its own then stay out of the script.
+declare const __VIM_PLAIN_BOXES__: boolean | undefined;
 
 // `Field` is what the host calls its field: an element in a page, the box itself in a host that has only one.
 export type SessionDeps<Field = Element> = {
@@ -91,8 +93,9 @@ const saved_history = (history: History | undefined): SavedHistory | undefined =
 let last_failure = "";
 
 export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?: SavedSession) {
-  // False leaves `save` and `saved` out of the script. With no define (the unit tests, another host's build) both are there.
-  // It stays the first statement, because esbuild folds a constant into its uses only there.
+  // These two stay the first statements, because esbuild folds a constant into its uses only there. With no define (the unit tests, another host's build) every part is there.
+  const has_plain_boxes = typeof __VIM_PLAIN_BOXES__ !== "undefined" && __VIM_PLAIN_BOXES__;
+  // False leaves `save` and `saved` out of the script.
   const can_save = typeof __VIM_SESSION_SAVES__ === "undefined" || __VIM_SESSION_SAVES__;
   const page_exec = deps.exec ?? real_exec;
   const focused_box = (): TextBox | undefined => deps.as_box_(deps.focused_());
@@ -148,7 +151,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (target.value !== before) unbar(key);
     // A refused edit leaves nothing behind where the editor can change what was asked or land it in steps. A rich box has `writable_`.
     const after = target.value;
-    if (!landing.ok && (deps.accept_changed_ || target.writable_)) {
+    if (!has_plain_boxes && !landing.ok && (deps.accept_changed_ || target.writable_)) {
       // An edit that moved the focus must not send the walk into the field it moved to.
       walking = target;
       walk_turn = target.turn_;
@@ -309,7 +312,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         const form = is_undo ? places[at - 1]?.left_ : far?.came_;
         if (target.value === goal) return (histories.set(key, { ...history_at(target), floor_: target.undo_broke_off_ ? goal : undefined }), DONE);
         // A box with formats takes the text only after an undo that the browser broke off, and only where that gives the wanted markup.
-        if ((!target.rich_ || (target.undo_broke_off_ && form)) && type_in(target, goal, key) && target.form_ === form) {
+        if ((has_plain_boxes || !target.rich_ || (target.undo_broke_off_ && form)) && type_in(target, goal, key) && target.form_ === form) {
           if (far?.way_.replay_ && !form) {
             // The text on the other side is one page undo away.
             const near = histories.get(key)!.places_[0]!;
@@ -354,9 +357,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
         const way = (is_undo ? history.places_[history.at_] : below)?.way_;
         // Only an undo of this walk may say so, or a real end of the history would pass for broken off.
         target.undo_broke_off_ = false;
-        took = walk_place(history, target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
+        const walk_page = () => walk_place(history, target, kind, step, () => !target.rich_ && !deps.is_secret_(target));
+        took = has_plain_boxes || !target.retype_ ? walk_page() : as_own_edit(() => target.retype_!(history, is_undo, walk_page));
         // Broken off at its first step, a walk answers as at the end of the history, though the page changed. What shows is kept where there is no place to reach, or a loose way to it: that one can be many steps of the page long, and its text would take back edits that no `u` asked for.
-        if (!took && target.undo_broke_off_) took = (way?.loose_ ? undefined : below?.text_) ?? target.value;
+        if (!has_plain_boxes && !took && target.undo_broke_off_) took = (way?.loose_ ? undefined : below?.text_) ?? target.value;
       }
       if (strayed || typeof took === "string") {
         const outcome = lost(took as string);

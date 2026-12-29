@@ -3,6 +3,7 @@
 import type { PageHostApi } from "../bundle_host.ts";
 import { create_rich_box, run_command } from "../../shared/vim_rich/box.ts";
 import type { RichBox, RichCommand } from "../../shared/vim_rich/box.ts";
+import { retype } from "../../shared/vim_rich/retype.ts";
 import { after_edit, before_edit } from "../../shared/vim_rich/edit_order.ts";
 
 type RichWindow = { desertfox_host?: PageHostApi; desertfox_rich?: { box_: (host: Element) => RichBox | undefined; exec_: (command: RichCommand, text?: string) => boolean | null | undefined } };
@@ -15,7 +16,11 @@ function start(host: PageHostApi): void {
     box_: (element: Element) => {
       if (!(element as HTMLElement).isContentEditable) return undefined;
       let box = boxes.get(element);
-      if (!box) boxes.set(element, (box = create_rich_box(window, element as HTMLElement)));
+      if (!box) {
+        const made = create_rich_box(window, element as HTMLElement);
+        made.retype_ = (history, is_undo, walk) => retype(window, made, history, is_undo, walk);
+        boxes.set(element, (box = made));
+      }
       return box;
     },
     // Undefined when the focus is in no open host, so the `vim` bundle runs the page's own command.

@@ -995,6 +995,83 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(["i", "Z", "-k", "Escape"], [p("Zxy def"), p("newuvwxyz")]);
   });
 
+  // An editor that undoes with a history of its own leaves what was typed there in the shared one for good. The class is what vim mode knows such an editor by. The focus ends in the first box.
+  async function beside_editor(page_id, first, commands) {
+    const boxes = await two_boxes(page_id, first, p("uvwxyz"));
+    await in_active_tab(`document.getElementById("b").className = "ProseMirror"; 0`);
+    await boxes.go("a");
+    let changed = first;
+    for (const [keys, markup] of commands) await boxes.press(keys, [(changed = markup), p("uvwxyz")]);
+    await boxes.go("b", false);
+    await boxes.press(["n", "e", "w"], [changed, p("newuvwxyz")]);
+    await boxes.go("a");
+    return { ...boxes, press_a: (keys, markup, toast) => boxes.press(keys, [markup, p("newuvwxyz")], toast) };
+  }
+  const NOT_UNDONE = "Cannot be undone after the edits in another box";
+
+  await run_case("two boxes: after typing in an editor with a history of its own, u here types each older text back, Ctrl+R the newer one, and the editor keeps its text", async () => {
+    const [first, changed, last] = [p("abc def") + p("row"), p("xy def") + p("row"), p("xy def")];
+    const { press_a } = await beside_editor("rich_beside_editor", first, [[["c", "w", "x", "y", ...ESCAPE], changed], [["j", "d", "d"], last]]);
+    await press_a(["u"], changed);
+    await press_a(["u"], first);
+    await press_a(["u"], first, "Nothing to undo");
+    await press_a(["2", ...CTRL("r")], last);
+    await press_a(CTRL("r"), last, "Nothing to redo");
+    await press_a(["0", "x"], p("y def"));
+    await press_a(["3", "u"], first);
+    await press_a(CTRL("r"), changed);
+    await press_a(["0", "x"], p("y def") + p("row"));
+    await press_a(CTRL("r"), p("y def") + p("row"), "Nothing to redo");
+    await press_a(["2", "u"], first);
+  });
+
+  await run_case("two boxes: beside such an editor, a u that would lose a bold word changes nothing, and gives it back once the editor has drawn its text again", async () => {
+    const [first, changed] = ["<p>abc <b>def</b> ghi</p>", "<p>abc ghi</p>"];
+    const { press_a, press } = await beside_editor("rich_beside_editor_bold", first, [[["w", "d", "w"], changed]]);
+    await press_a(["u"], changed, NOT_UNDONE);
+    await press_a(["u"], changed, NOT_UNDONE);
+    await press_a(CTRL("r"), changed, "Nothing to redo");
+    await in_active_tab(`document.getElementById("b").innerHTML = "<p><br></p>"; 0`);
+    await press(["u"], [first, "<p><br></p>"]);
+  });
+
+  for (const [name, script] of [
+    ["cancels new rows", `document.getElementById("a").addEventListener("beforeinput", (event) => { if (event.inputType === "insertParagraph") event.preventDefault(); })`],
+    ["moves the focus to that editor at each input event", `document.getElementById("a").addEventListener("input", () => document.getElementById("b").focus())`],
+  ])
+    await run_case(`two boxes: beside such an editor, a page that ${name} gets the box back as it was after u, and no text goes into the editor`, async () => {
+      const { press_a, go } = await beside_editor(`rich_beside_editor_${name.split(" ")[0]}`, p("one") + p("two") + p("three"), [[["j", "d", "j"], p("one")]]);
+      await in_active_tab(`${script}; 0`);
+      for (const _ of [1, 2]) {
+        await press_a(["u"], p("one"), NOT_UNDONE);
+        await go("a");
+      }
+    });
+
+  await run_case("two boxes: beside such an editor, a third box goes back too, below the text that u typed here", async () => {
+    const page_id = "rich_beside_editor_third";
+    const { press_a, press, go } = await two_boxes(page_id, p("abc"), p("uvwxyz")).then(async (boxes) => {
+      await in_active_tab(`{ const box = document.createElement("div"); box.id = "c"; box.contentEditable = "true"; box.innerHTML = "<p>123</p>"; document.body.append(box); document.getElementById("b").className = "ProseMirror"; } 0`);
+      return { ...boxes, press_a: (keys, markup) => boxes.press(keys, [markup, p("newuvwxyz")]) };
+    });
+    const wait_third = (text) => poll_until(`${text} in the third box`, async () => (await in_active_tab(`document.getElementById("c").textContent`)) === text);
+    await go("c");
+    await press_keys("x");
+    await wait_third("23");
+    await go("a");
+    await press(["x"], [p("bc"), p("uvwxyz")]);
+    await go("b", false);
+    await press(["n", "e", "w"], [p("bc"), p("newuvwxyz")]);
+    await go("a");
+    await press_a(["u"], p("abc"));
+    await go("c");
+    await press_a(["u"], p("abc"));
+    await wait_third("123");
+    await go("a");
+    await press_a(CTRL("r"), p("bc"));
+    await wait_third("123");
+  });
+
   await run_case("two boxes: typing in a textarea inside another box is no edit of the shared history, and u still takes the whole command", async () => {
     const page = "rich_two_boxes_textarea";
     const second = '<p>uvwxyz</p><textarea id="inner"></textarea>';
