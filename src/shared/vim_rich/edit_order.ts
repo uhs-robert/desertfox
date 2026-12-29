@@ -3,11 +3,13 @@
 import type { RichBox } from "./box.ts";
 
 // The edits of one box with none in another box between them.
-// `before_` is the markup below the first of them, missing where nobody read it. `positions_` holds where each element of the box stood then, weakly, because the page can take one out. `node_` is where the last step stood: the steps on a node that the page took out change nothing.
+// `before_` is the markup below the first of them, `COUNTED` where a script of the page made it, and missing where nobody can say what ends the run. `positions_` holds where each element of the box stood then, weakly, because the page can take one out. `node_` is where the last step stood: the steps on a node that the page took out change nothing.
 // `sure_` counts the steps that are surely left to undo, and goes below 0 where typing made more than were counted. `whole_` is that count from before the first undo, so a redo is through once it is back.
 // `is_typed_back_` marks one that typed an older text back, so `u` in its box never undoes it.
-type Run = { box_: RichBox; before_?: string | undefined; positions_?: WeakMap<Element, number>; node_: Node; sure_: number; whole_?: number; is_typed_back_?: boolean };
+type Run = { box_: RichBox; before_?: string | typeof COUNTED | undefined; positions_?: WeakMap<Element, number>; node_: Node; sure_: number; whole_?: number; is_typed_back_?: boolean };
 
+// In place of the markup, for a run that began with no `beforeinput`: a command of a page script, such as that of a Bold button. Each of its inputs is one undo step at the most, so `sure_` counts them all and no markup is needed.
+const COUNTED = 0;
 const MAX_RUNS = 100;
 // The markup of all runs, in characters. A pasted image can put megabytes into it.
 const MAX_CHARS = 8_000_000;
@@ -17,7 +19,7 @@ const to_undo: Run[] = [];
 const to_redo: Run[] = [];
 // Older runs were dropped, so below the first of `to_undo` lies another box.
 let is_cut = false;
-// The markup and the elements from before an edit that begins a run.
+// What `beforeinput` saw of the edit under way: its box, and the markup and the elements from before it where it begins a run.
 let run_start: Pick<Run, "box_" | "before_" | "positions_"> | undefined;
 // What made the last step, undefined where the next edit may join it.
 let last_maker: string | undefined;
@@ -28,7 +30,7 @@ export const own_edit = { is_on_: false };
 // The markup without the attributes that a page sets for itself and an undo leaves there. The browser's commands write none of them on an element that stays, so a format such as an alignment still shows. Tag by tag, because text can look like an attribute too.
 const own_markup = (form: string | undefined): string | undefined => form && form.replace(/<[^>]+/g, (tag) => tag.replace(/ (class|id|(data|aria)-[^=]+)="[^"]*"/g, ""));
 
-const elements_in = ({ host_ }: RichBox): Element[] => Array.from(host_.querySelectorAll("*"));
+const elements_in = ({ host_ }: RichBox): Element[] => [...host_.querySelectorAll("*")];
 
 const next_of = (runs: Run[]): Run | undefined => runs.at(-1);
 const is_next = (runs: Run[], box: RichBox): boolean => next_of(runs)?.box_ === box;
@@ -36,7 +38,7 @@ const last_own = (runs: Run[], box: RichBox): Run | undefined => runs.findLast((
 const is_gone = (run: Run | undefined): boolean => run?.node_.isConnected === false;
 
 // A paste or a put row can change a class too, but it brings new elements. A page that sets one keeps the element, and where it draws a new one the run stays in the way.
-const is_back = ({ box_, before_, positions_ }: Run): boolean => box_.form_ === before_ || (own_markup(box_.form_) === own_markup(before_) && elements_in(box_).every((element, at) => positions_!.get(element) === at));
+const is_back = ({ box_, before_, positions_ }: Run): boolean => before_ === COUNTED || box_.form_ === before_ || (own_markup(box_.form_) === own_markup(before_) && elements_in(box_).every((element, at) => positions_!.get(element) === at));
 
 // Ends the next run once an undo gave back the markup from before it. It is read as late as the next key, because the page can set a class back (an empty box with a placeholder) in its own listener for the undo.
 // An editor with a history of its own can show the old markup while its steps are still here, so only a run with a step undone by the browser ends.
@@ -48,7 +50,9 @@ function end_if_undone(): void {
 // For each `beforeinput` event.
 export function before_edit(box: RichBox): void {
   end_if_undone();
-  run_start = !is_next(to_undo, box) || is_gone(next_of(to_undo)) ? { box_: box, before_: box.form_, positions_: new WeakMap(elements_in(box).map((element, at) => [element, at])) } : undefined;
+  const run = next_of(to_undo);
+  // Set for every edit, so `after_edit` can tell one that sent no `beforeinput`. A heard edit above a counted run begins a run of its own, which has markup to end by.
+  run_start = !is_next(to_undo, box) || run!.before_ === COUNTED || is_gone(run) ? { box_: box, before_: box.form_, positions_: new WeakMap(elements_in(box).map((element, at) => [element, at])) } : { box_: box };
 }
 
 // Between two readings it grows by no more than the undo steps that were added and are still there, so `retype` can take its own back and none below. Firefox joins new rows and line breaks at one caret into one step, and deletions too, so only typing by a command, the edit right after it and the first edit above another box surely make one each. No two `insertText` commands joined in 2000 random runs of editing commands. An undo takes one off, whoever asked for it, and a redo adds none. An event that a listener of the page hides is not counted.
@@ -65,13 +69,18 @@ export function after_edit(box: RichBox, input_type: string, caret: Node | null 
   // Again here, because the edit of a page script sends no `beforeinput`.
   end_if_undone();
   to_redo.length = 0;
-  // A run whose nodes the page took out has nothing left to undo, so the new one takes its place.
-  if (start && is_next(to_undo, box)) to_undo.pop();
   // Typing joins the typing before it, a Backspace or Delete joins the deletion before it, two new rows at one caret are one step, and other kinds of input are not known well enough. Too low a count can end a run early, and too high a one never ends it.
   const maker = /^(insertText|delete(?=Cont|Word|Soft|Hard))/.exec(input_type)?.[0];
-  if (!is_next(to_undo, box)) to_undo.push({ box_: box, ...start, node_: node, sure_: 1 });
-  else if (maker && (own_edit.is_on_ || (last_maker && maker !== last_maker))) next_of(to_undo)!.sure_++;
-  next_of(to_undo)!.node_ = node;
+  let run = next_of(to_undo);
+  if (start?.positions_ || !is_next(to_undo, box)) {
+    // A run whose nodes the page took out has nothing left to undo, so the new one takes its place. A counted one stays below the typing that follows it, which has markup to end by.
+    if (is_next(to_undo, box) && run!.before_ !== COUNTED) to_undo.pop();
+    to_undo.push((run = { ...(start ?? { box_: box, before_: COUNTED }), node_: node, sure_: 1 }));
+  }
+  else if (run!.before_ === COUNTED || (maker && (own_edit.is_on_ || (last_maker && maker !== last_maker)))) run!.sure_++;
+  // This input may be a step that `sure_` missed, so the markup can look restored too early. The counted run below would then end with a step left, and `u` in another box would take it.
+  else if (!(maker && last_maker) && to_undo.at(-2)?.before_ === COUNTED) run!.before_ = undefined;
+  run!.node_ = node;
   last_maker = own_edit.is_on_ && maker === "insertText" ? "own" : maker;
   while (to_undo.length > MAX_RUNS || (to_undo.length > 1 && to_undo.reduce((sum, { before_ }) => sum + (before_ || "").length, 0) > MAX_CHARS)) is_cut = !!to_undo.shift();
 }

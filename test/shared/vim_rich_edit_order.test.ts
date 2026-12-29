@@ -297,15 +297,14 @@ test("an edit from before the script loaded is known from its first step on", as
   assert.equal(press(b), b);
 });
 
-test("a run whose markup nobody read ends once another box takes a step", async () => {
+test("a run that a page script began ends once its step is undone, with no markup read", async () => {
   const { box, edit, step, press } = await open_page();
   const [a, b] = [box("a0"), box("b0")];
   edit(a, "a1");
   edit(a, "a2");
   edit(b, "b1", { is_heard_before: false });
   step("undo");
-  assert.equal(press(a), IN_THE_WAY);
-  step("undo");
+  assert.equal(press(a), a);
   assert.equal(press(a), a);
 });
 
@@ -407,4 +406,97 @@ test("edits that were taken back go from the order, also where the page left oth
   assert.equal(refusal(a, "undo"), IN_THE_WAY);
   order.drop_run_above(below);
   assert.equal(press(b), b);
+});
+
+// A page button's format: an `input` with no `beforeinput`, and one step of its own.
+const BUTTON = { type: "formatBold", is_heard_before: false };
+const TYPED = { is_own: false };
+const ENTER = { type: "insertParagraph", is_own: false };
+const BACKSPACE = { type: "deleteContentBackward", is_own: false };
+
+test("a page button's format as a box's first edit ends once it is undone, and takes no step of the other box", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", BUTTON);
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+  assert.equal(press(a, "redo"), a);
+  assert.equal(press(b, "redo"), b);
+});
+
+test("typing after a page button's format is taken back first, and then the format", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", BUTTON);
+  edit(b, "b2", TYPED);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
+});
+
+test("two commands of page buttons are two steps", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", BUTTON);
+  edit(b, "b2", BUTTON);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(a), a);
+});
+
+test("after a page button's format, edits that cancel each other out stay in the way where one of them was not counted", async () => {
+  const { box, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", BUTTON);
+  edit(b, "b1 and a row", ENTER);
+  edit(b, "b1", BACKSPACE);
+  edit(b, "b1 and a row", ENTER);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY);
+});
+
+test("two deletions of one button click, which Firefox makes one step, stay in the way", async () => {
+  const { box, order, real, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  edit(b, "b1", { type: "deleteContentBackward", is_heard_before: false });
+  order.after_edit(real(b), "deleteContentBackward", null);
+  assert.equal(press(b), b);
+  assert.equal(press(a), IN_THE_WAY);
+});
+
+test("a command that a page runs after it cancelled the typing keeps the markup read for the typing", async () => {
+  const { box, order, real, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  edit(a, "a1");
+  order.before_edit(real(b));
+  edit(b, "b1", { is_heard_before: false });
+  b.form_ = "b1 as the page left it";
+  assert.equal(press(a), IN_THE_WAY);
+  assert.equal(press(b), b);
+  b.form_ = "b0 with an element of the page";
+  assert.equal(press(a), IN_THE_WAY, "not counted, so the markup has to be back");
+});
+
+test("the input that an input method sends with no beforeinput after it composed adds no step", async () => {
+  const { box, order, real, edit, press } = await open_page();
+  const [a, b] = [box("a0"), box("b0")];
+  const row = { isConnected: true };
+  edit(a, "a1");
+  edit(b, "b1", { type: "insertCompositionText", is_own: false, node: row });
+  order.after_edit(real(b), "insertCompositionText", row as unknown as Node);
+  assert.equal(press(b), b);
+  assert.equal(press(b), "");
+  assert.equal(press(a), a);
 });

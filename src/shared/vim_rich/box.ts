@@ -188,7 +188,7 @@ function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText
   const range = win.document.createRange();
   range.setStart(from.node, from.offset);
   if (to) range.setEnd(to.node, to.offset);
-  const pieces = Array.from(range.getClientRects());
+  const pieces = [...range.getClientRects()];
   const rect = pieces.find((piece) => piece.width) ?? pieces[0] ?? element_at(from).getBoundingClientRect();
   let { left, right, top, bottom } = rect;
   const root = win.document.documentElement;
@@ -200,20 +200,26 @@ function reveal(win: RichWindow, host: HTMLElement, { text, edge_at_ }: RichText
     const { overflowX, overflowY, position } = win.getComputedStyle(box);
     if (out_of_flow && position === "static") continue;
     const edge = box.getBoundingClientRect();
-    const [x, y] = [edge.left + box.clientLeft, edge.top + box.clientTop];
+    const x = edge.left + box.clientLeft;
+    const y = edge.top + box.clientTop;
     const move_x = scrolls(overflowX) ? overshoot(left, right, x, x + box.clientWidth) : 0;
     const move_y = scrolls(overflowY) ? overshoot(top, bottom, y, y + box.clientHeight) : 0;
     if (move_x || move_y) {
       const { scrollLeft, scrollTop } = box;
       scroll_by(box, move_x, move_y);
-      const [moved_x, moved_y] = [box.scrollLeft - scrollLeft, box.scrollTop - scrollTop];
-      [left, right, top, bottom] = [left - moved_x, right - moved_x, top - moved_y, bottom - moved_y];
+      const moved_x = box.scrollLeft - scrollLeft;
+      const moved_y = box.scrollTop - scrollTop;
+      left -= moved_x;
+      right -= moved_x;
+      top -= moved_y;
+      bottom -= moved_y;
     }
     // Nothing further out moves a fixed element, the page included.
     if (position === "fixed") return;
     out_of_flow = position === "absolute";
   }
-  const [page_x, page_y] = [overshoot(left, right, 0, page.clientWidth), overshoot(top, bottom, 0, page.clientHeight)];
+  const page_x = overshoot(left, right, 0, page.clientWidth);
+  const page_y = overshoot(top, bottom, 0, page.clientHeight);
   if (page_x || page_y) scroll_by(win, page_x, page_y);
 }
 
@@ -446,7 +452,7 @@ function run_in_host(win: RichWindow, host: HTMLElement, box: RichBox, command: 
   // Whether the row that ends at `end` has a `<br>` of its own, which the text model leaves out where it ends a block. `below` is the start of the next row. The selection is free here, since every edit sets its own.
   const has_break_between = (end: DomPoint, below: DomPoint = { node: host, offset: host.childNodes.length }): boolean => {
     select(win, end, below);
-    return Array.from(host.querySelectorAll("br")).some((br) => win.getSelection()!.containsNode(br));
+    return [...host.querySelectorAll("br")].some((br) => win.getSelection()!.containsNode(br));
   };
   // Every point comes from the one model of the text before the edit. A new model for each cut would read the whole host again, which takes minutes over thousands of rows.
   const placed = (joins ?? cuts_of(was, text, selectionStart)).map((cut): PlacedCut => {

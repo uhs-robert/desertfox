@@ -1,11 +1,12 @@
 // Vim mode in contenteditable boxes: the `vim_rich` bundle reads the host as flat text and edits it with the page's own editing commands. Real key presses, Alt+N as the entry. The /rich fixture (rich_pages.mjs) has a bare host and a small stand-in for a framework editor that rebuilds its DOM from its own model and keeps its own history.
 import { ALT, CTRL } from "./harness.mjs";
+import { click_element } from "./native_click.mjs";
 
 export const areas = ["keys", "vim"];
 
 const START = ["one two", "three four", "five"];
 
-export async function run_cases({ open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case }) {
+export async function run_cases({ open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case, rdp }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const lines_of = () => in_active_tab(`document.body.dataset.doc`);
@@ -770,6 +771,32 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   const p = (text) => `<p>${text}</p>`;
 
   const IN_THE_WAY = "Edits in another box are in the way";
+
+  // The buttons are wired in the page's own world: a command of a page script sends no `beforeinput`, while one from a content script does.
+  await run_case("two boxes: after a page button's bold in the other box, clicked with the focus there, clicked with the focus here and pressed by key, u there takes the bold alone and then u here works", async () => {
+    const { go, press, read } = await two_boxes("rich_two_boxes_button", p("abc def"), p("uvw xyz"));
+    await in_active_tab(`window.eval(${JSON.stringify(`{ const button = document.createElement("button"); button.id = "bold"; button.textContent = "Bold"; document.body.prepend(button); button.addEventListener("mousedown", (event) => event.preventDefault()); button.addEventListener("click", () => { const b = document.getElementById("b"); b.focus(); const text = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(text, 0, text, 3); document.execCommand("bold"); }); }`)}); 0`);
+    const changed = p("xy def");
+    const bold = p("<b>uvw</b> xyz");
+    await go("a");
+    await press(["c", "w", "x", "y", "-k", "Escape"], [changed, p("uvw xyz")]);
+    const click = () => click_element(rdp, in_active_tab, "bold", 10, 8);
+    const key = async () => {
+      await in_active_tab(`document.getElementById("bold").focus(); 0`);
+      await press_keys("-k", "Return");
+    };
+    for (const [from, make_bold] of [["b", click], ["a", click], ["b", key]]) {
+      await go(from);
+      await make_bold();
+      await poll_until("the bold", async () => (await read())[1] === bold);
+      await go("b");
+      await press(["u"], [changed, p("uvw xyz")]);
+      await press(["u"], [changed, p("uvw xyz")], "Nothing to undo");
+      await go("a");
+      await press(["u"], [p("abc def"), p("uvw xyz")]);
+      await press(CTRL("r"), [changed, p("uvw xyz")]);
+    }
+  });
 
   // The text of the other box after the edit and after each `u` there.
   for (const [name, edit, texts] of [
