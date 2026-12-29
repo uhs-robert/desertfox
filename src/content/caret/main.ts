@@ -348,10 +348,10 @@ function follow_search(open: Session, take_match: boolean): void {
   if (landed !== undefined || open.model_ !== model_before) paint(open);
 }
 
-const found_match = (outcome: Outcome) => outcome.ok && !("cancelled" in outcome && outcome.cancelled);
+const found_match = (outcome: Outcome) => outcome.ok && !(outcome as { cancelled?: true }).cancelled;
 
 // The count the router put in the args of a find command that counts itself. Absent means one.
-const counted = (args: Record<string, unknown>): number => (typeof args.count === "number" && Number.isSafeInteger(args.count) && args.count > 1 ? args.count : 1);
+const counted = (args: Record<string, unknown>): number => (Number.isSafeInteger(args.count) && (args.count as number) > 1 ? (args.count as number) : 1);
 
 // Runs `search` from the open session, which first catches up with the page and takes its caret to the match after. Normal mode has no session. A string from `search` is its refusal.
 async function find_from_session(search: (started: Session | undefined) => Promise<Outcome> | string): Promise<Outcome> {
@@ -421,7 +421,7 @@ if (!page.desertfox_caret_ready) {
   register_handler_("find.prev", (args) => find_step(true, counted(args)));
   // Called by the command line while it is open, and not by any key.
   register_handler_("find.live", (args) => find.update(args.text, args.report));
-  register_handler_("find.line_box", (args) => find.place_line(args));
+  register_handler_("find.line_box", find.place_line);
   register_handler_("find.end", end_search);
-  register_handler_("find.clear", () => find.clear());
+  register_handler_("find.clear", find.clear);
 }

@@ -35,6 +35,7 @@ The tables compare default keys only. The other tools' defaults were read from t
 - `u` reopens what you closed last. It does not scroll up.
 - `w` starts the workspace keys and `W` starts the window keys. `WW` opens an address in a new window. `wo` closes every other workspace, so do not use it to open a window.
 - `<C-f>` finds text on the page. It does not page down.
+- When a `/` search lands on a link, the `Enter` that ends the search opens nothing. Press `Enter` again to open the link, or `Shift+Enter` to open it in a background tab.
 
 To swap `J` and `K` back, put this in [`keymap.toml`](#where-the-config-lives):
 
