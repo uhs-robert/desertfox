@@ -40,8 +40,7 @@ function start(host: PageHostApi): void {
     if (event.type === "input") after_edit(box, (event as InputEvent).inputType, getSelection()?.focusNode);
     else before_edit(box);
   };
-  window.addEventListener("beforeinput", heard, true);
-  window.addEventListener("input", heard, true);
+  for (const type of ["beforeinput", "input"]) window.addEventListener(type, heard, true);
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
   host.register_handler_("vim_rich.ready", () => {});
 }
