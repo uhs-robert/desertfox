@@ -26,7 +26,7 @@ let last_maker: string | undefined;
 export const own_edit = { is_on_: false };
 
 // The markup without the attributes that a page sets for itself and an undo leaves there. The browser's commands write none of them on an element that stays, so a format such as an alignment still shows. Tag by tag, because text can look like an attribute too.
-export const own_markup = (form: string | undefined): string | undefined => form && form.replace(/<[^>]+/g, (tag) => tag.replace(/ (class|id|(data|aria)-[^=]+)="[^"]*"/g, ""));
+const own_markup = (form: string | undefined): string | undefined => form && form.replace(/<[^>]+/g, (tag) => tag.replace(/ (class|id|(data|aria)-[^=]+)="[^"]*"/g, ""));
 
 const elements_in = ({ host_ }: RichBox): Element[] => Array.from(host_.querySelectorAll("*"));
 
