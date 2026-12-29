@@ -112,6 +112,7 @@ import shlex
 import signal
 import socket
 import ssl
+import stat
 import string
 import sys
 import tempfile
@@ -1496,6 +1497,12 @@ COMPOSE_SET_UNKNOWN_OUTCOME = ("the extension did not answer in time", "the exte
 COMPOSE_SET_CHANGED_NOTE = "the text in the compose window may have been replaced. Run `mail compose` to read what it holds now"
 
 
+# The replaced texts that stay on disk. The pattern matches only the names save_previous_text makes, so nothing else in
+# the folder is ever deleted.
+KEPT_PREVIOUS_TEXTS = 20
+PREVIOUS_TEXT_PATTERN = re.compile(r"compose-previous-[0-9]{8}T[0-9]{6}-[0-9a-f]{8}\.txt")
+
+
 def save_previous_text(text):
     """The path of a new file that holds `text` exactly. Its name is unique and never reuses an earlier one: the
     descriptor opens with O_EXCL and mode 0600, so no other user can read it even for a moment. It sits in the bridge's
@@ -1519,6 +1526,32 @@ def save_previous_text(text):
             raise
         return path
     raise OSError("no unused file name in %s" % folder)
+
+
+def prune_previous_texts(saved_path):
+    """Deletes the older files of replaced text beside `saved_path`, which always stays, whatever its time says. A file
+    system error is ignored, because the new text is saved by now. Calls that run at once need no lock: each deletes a
+    file only after it saw enough newer ones."""
+    folder, saved_name = os.path.split(saved_path)
+    others = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name == saved_name or not PREVIOUS_TEXT_PATTERN.fullmatch(entry.name):
+                    continue
+                try:
+                    status = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(status.st_mode):
+                    others.append((status.st_mtime_ns, entry.name, entry.path))
+    except OSError:
+        return
+    for _, _, path in sorted(others, reverse=True)[KEPT_PREVIOUS_TEXTS - 1:]:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def compose_set_reply_problem(reply):
@@ -1624,6 +1657,8 @@ def mail_compose_set(words):
             saved_path = save_previous_text(previous)
         except (OSError, UnicodeEncodeError, BridgeDown) as error:
             save_error = getattr(error, "strerror", None) or str(error)
+    if saved_path:
+        prune_previous_texts(saved_path)
     if problem:
         sys.stderr.write("desertfox: the bridge sent a reply that is not valid: %s. The request was sent and is not repeated; %s\n" % (problem, COMPOSE_SET_CHANGED_NOTE))
     elif saved_path:
