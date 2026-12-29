@@ -605,6 +605,16 @@ test("a field that turns into a password loses its texts at the next key or star
   }
 });
 
+test("a field that turns into a password loses its texts at a v over a mouse selection too", async () => {
+  const page = open_undo_page("field", "abc");
+  await page.press("x");
+  page.page.is_secret = true;
+  page.box.setSelectionRange(0, 2);
+  page.session.mouse_up_();
+  await page.press("v");
+  assert.equal(page.session.save().history, undefined);
+});
+
 test("a field that turns into a password in an insert keeps nothing of it, when Escape ends it and when the focus leaves", async () => {
   for (const end of ["Escape", "focus"] as const) {
     const page = open_undo_page("field", "ab");

@@ -928,6 +928,20 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press(["u"], [p("abc"), rows("thick", "thin")]);
   });
 
+  await run_case("plain: Ctrl+R after a refused put brings back a bold that the page made and u took, and never the put", async () => {
+    const rows = (first) => `<p>${first}<br>two</p><p>x</p><p>y</p>`;
+    const { go, press } = await two_boxes("rich_refused_then_bold", rows("one"), p("other"));
+    await go("a");
+    await press(["x"], [rows("ne"), p("other")]);
+    await press(["y", "y", "j", "V", "j", "p"], [rows("ne"), p("other")], "The field changed the edit");
+    await press(CTRL("r"), [rows("ne"), p("other")], "Nothing to redo");
+    await in_active_tab(`{ const text = document.querySelector("#a p").firstChild; getSelection().setBaseAndExtent(text, 0, text, 2); document.execCommand("bold"); getSelection().collapse(document.querySelector("#a b").firstChild, 0); } 0`);
+    await press(["u"], [rows("ne"), p("other")]);
+    await press(CTRL("r"), [rows("<b>ne</b>"), p("other")]);
+    await press(CTRL("r"), [rows("<b>ne</b>"), p("other")], "Nothing to redo");
+    await press(["2", "u"], [rows("one"), p("other")]);
+  });
+
   for (const [name, script, other] of [
     ["clears", `document.getElementById("b").innerHTML = "<p><br></p>"`, "<p><br></p>"],
     ["replaces", `{ const box = document.getElementById("b"); box.replaceWith(box.cloneNode(true)); }`, p("newuvwxyz")],
