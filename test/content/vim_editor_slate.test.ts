@@ -211,20 +211,14 @@ test("a history of another shape walks too, and the session takes a refused edit
   assert.equal(kit.doc(), "ne two three");
 });
 
-test("an edit keeps the history at the 100 steps of slate-history, and a refused one leaves the list as it was", () => {
-  const { editor, edit, steps } = open(paragraphs("one"));
-  const old = Array.from({ length: 100 }, () => ({ operations: [{ type: "set_node" }], before: editor.children, selection: null }));
-  const { undos } = editor.history;
-  undos!.push(...old);
-  const { insertText } = editor;
-  editor.insertText = () => {};
-  assert.equal(edit(0, 0, "x"), false);
-  assert.equal(editor.history.undos, undos);
-  assert.deepEqual([...undos!], old);
-  editor.insertText = insertText;
-  assert.equal(edit(0, 0, "x"), true);
-  assert.equal(steps(), 100);
-  assert.equal(undos![0], old[1]);
+test("one u takes back a Replace run of more keys than slate-history holds steps", async () => {
+  const text = "a".repeat(120);
+  const kit = open(paragraphs(text));
+  const { press } = drive(kit);
+  await press("R", ..."b".repeat(110), "<Escape>");
+  assert.equal(kit.doc(), "b".repeat(110) + "a".repeat(10));
+  assert.deepEqual(await press("u"), { ok: true });
+  assert.equal(kit.doc(), text);
 });
 
 test("the text goes in where the removed run stood, though the delete left the caret in the mention behind it", () => {

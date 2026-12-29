@@ -210,8 +210,7 @@ export const slate: Adapter<Slate> = {
     } finally {
       undos.push(...history.undos!);
       history.undos = undos;
-      // `slate-history` holds 100 steps, and trims only a list it adds to itself.
-      if (refusal === undefined) undos.splice(0, undos.length - 100);
+      // Not trimmed to the 100 steps of `slate-history`: each key of a Replace run is a step here, and one `u` walks them all.
     }
     return refusal;
   },
