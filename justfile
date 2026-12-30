@@ -248,7 +248,7 @@ readme-demo: build build-key-test
     fi
     exec flock -o -w 900 "$lock_file" node test/key/demo.mjs
 
-# Film the launch video take and cut it: take.mkv and film.json, then main.mp4 (about 73 s) and short.mp4 (30 s), in `out_dir` (never in git). Plays the five shots of the video with scripted keys in a key-test session, with this checkout's build and browser module in a private copy of Firefox, local pages and live Brave Images. Check out the release commit first, because about:addons shows the version. A failed take leaves take_failed.png in `out_dir`. Needs wf-recorder and ffmpeg. Takes the key-test lock, so never wrap it in `flock`.
+# Film the launch video take and cut it: take.mkv and film.json, then main.mp4 (about 73 s) and short.mp4 (30 s), in `out_dir` (never in git). Plays the five shots of the video with scripted keys in a key-test session, with this checkout's build and browser module in a private copy of Firefox, local pages and live Brave Images. Merge the release commit into the branch that holds these tools (launch-video) first, because about:addons shows the version. DEMO_SKIP_PAGES=1 leaves out the shot of Firefox's own pages and the browser module it needs. A failed take leaves take_failed.png in `out_dir`. Needs wf-recorder and ffmpeg. Takes the key-test lock, so never wrap it in `flock`.
 launch-video out_dir: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail

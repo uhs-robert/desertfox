@@ -20,6 +20,8 @@ const PAGE_LABELS_SEEN_MS = 400;
 const SETTINGS_SECTION = "#category-tabs-browsing";
 const SECTION_CONTROL = "#ctrlTabRecentlyUsedOrder";
 const TABS_TO_CLOSE = 3;
+// For a session where the browser module does not work: the take leaves the module off and Firefox's own pages out, and the cuts close the gap.
+const SKIPS_FIREFOX_PAGES = process.env.DEMO_SKIP_PAGES === "1";
 
 // A failed take leaves a shot of the screen it stopped on. The server closes on every path, because an open one keeps the process, and with it the key-test lock, alive.
 export async function run_take(context) {
@@ -108,6 +110,7 @@ async function play_take(context, server) {
   await plain_sleep(1500);
 
   for (const [name, shot] of Object.entries({ opener: shot_opener, grid: shot_grid, pages: shot_pages, tabs: shot_tabs, vim: shot_vim })) {
+    if (name === "pages" && SKIPS_FIREFOX_PAGES) continue;
     console.log(`shot: ${name}`);
     await shot();
     kit.end_beat();
@@ -120,6 +123,8 @@ async function play_take(context, server) {
     const config_dir = write_demo_config(kit, DEMO_SETTINGS);
     writeFileSync(join(config_dir, "keymap.toml"), DEMO_KEYMAP);
     await kit.set_dark_mode();
+    // set_dark_mode reaches web pages only. This darkens the toolbar, about:addons and the settings.
+    await chrome(`Services.prefs.setIntPref("ui.systemUsesDarkTheme", 1)`);
     // about:addons opens on the list of extensions, with none of Mozilla's recommendations.
     for (const [kind, pref, value] of [["Char", "extensions.ui.lastCategory", "addons://list/extension"], ["Bool", "extensions.getAddons.showPane", false], ["Bool", "extensions.htmlaboutaddons.recommendations.enabled", false]]) {
       await chrome(`Services.prefs.set${kind}Pref(${JSON.stringify(pref)}, ${JSON.stringify(value)})`);
@@ -128,8 +133,10 @@ async function play_take(context, server) {
     await open_tabs([server.url_of(TAB_PATHS[0])]);
     await wait_ready();
     await load_config_dir(config_dir);
-    await steps.turn_on_module();
-    await poll_until("the module to answer hints on Firefox's pages", async () => (await steps.session_value("desertfox_browser_module_state"))?.page_hints === true, { timeout_ms: 8000 });
+    if (!SKIPS_FIREFOX_PAGES) {
+      await steps.turn_on_module();
+      await poll_until("the module to answer hints on Firefox's pages", async () => (await steps.session_value("desertfox_browser_module_state"))?.page_hints === true, { timeout_ms: 8000 });
+    }
     await float_window(kit);
     await hide_debug_stripes(kit);
   }
