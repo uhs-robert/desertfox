@@ -559,6 +559,7 @@ const browser_module = create_browser_module({
   is_live_surface: async (surface) => (await chat_page.owns(surface_frame_of(surface))) || browser_module_rpc.is_live_surface(surface_frame_of(surface)),
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
+  read_relative_tab_numbers: () => stored_setting_on(browser.storage.local, "browser_relative_tab_numbers"),
   read_vim_on_escape: () => stored_setting_on(browser.storage.local, "vim_on_escape"),
   read_keymap: () => stored_keymap(browser.storage.local),
   read_recording: async () => (await browser_macro_recorder.register_of(false)) !== undefined || (await browser_macro_recorder.register_of(true)) !== undefined,

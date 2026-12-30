@@ -671,6 +671,13 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "values": TOGGLE_VALUES
   },
   {
+    "name": "browser_relative_tab_numbers",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
+  },
+  {
     "name": "history_completion_max",
     "settable": true,
     "is_toggle": false,
