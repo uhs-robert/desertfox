@@ -98,12 +98,10 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("in the icon-only strip the badge stays clear of the audio icon and takes no click", async () => {
+  await run_case("no number covers an audio icon or takes a click, in the expanded and the icon-only strip", async () => {
     on_teardown(steps.turn_vertical_tabs_off);
     await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
-    await chrome(`(async () => { ${W}.SidebarController._state.launcherExpanded = false; })()`);
-    await poll_until("the strip to collapse", () => chrome(`(async () => !${W}.gBrowser.tabContainer.hasAttribute("expanded"))()`));
     // Enough tabs for two digits, each with one of the three audio icons.
     await tabs(`for (let i = 0; i < 8; i++) w.gBrowser.addTrustedTab("about:blank"); w.gBrowser.selectedTab = w.gBrowser.tabs[0];`);
     // A load that finishes takes a tab's audio attributes away, so they are set once every tab has loaded.
@@ -111,22 +109,32 @@ export async function run_cases(context) {
     await sleep(500);
     await tabs(`w.gBrowser.tabs.slice(1).forEach((tab, at) => tab.setAttribute(["soundplaying", "muted", "activemedia-blocked"][at % 3], "true"));`);
     await poll_until("a two digit number", async () => (await strip()).numbers.includes("13"), { timeout_ms: 5000 });
-    // The box of each badge from its computed style, beside the box of the audio icon on the same tab.
-    const badges = await tabs(`return tabs.slice(1).map((tab) => {
-      const content = tab.querySelector(".tab-content");
-      const style = w.getComputedStyle(content, "::before");
-      const box = content.getBoundingClientRect();
-      const px = (value) => parseFloat(value) || 0;
-      const left = box.x + px(style.left) + px(style.marginLeft);
-      const top = box.y + px(style.top);
-      const right = left + px(style.width) + px(style.paddingLeft) + px(style.paddingRight);
-      const icon = tab.querySelector(".tab-icon-overlay").getBoundingClientRect();
-      return { number: content.getAttribute("desertfox-tab-number"), shown: icon.width > 0, hit: left < icon.right && right > icon.x && top < icon.bottom && top + px(style.height) > icon.y, events: style.pointerEvents };
-    });`);
-    expect(badges.every((badge) => badge.shown), `a tab shows no audio icon: ${JSON.stringify(badges)}`);
-    expect(badges.every((badge) => !badge.hit), `a badge covers an audio icon: ${JSON.stringify(badges)}`);
-    expect(badges.every((badge) => badge.events === "none"), `a badge takes clicks: ${JSON.stringify(badges)}`);
-    await shot("vertical-collapsed-audio");
+    for (const expanded of [true, false]) {
+      const where = expanded ? "expanded" : "collapsed";
+      await chrome(`(async () => { ${W}.SidebarController._state.launcherExpanded = ${expanded}; })()`);
+      await poll_until(`the strip to be ${where}`, () => chrome(`(async () => ${W}.gBrowser.tabContainer.hasAttribute("expanded") === ${expanded})()`));
+      await sleep(300);
+      // The box of each number from its computed style, beside the boxes of the audio icon over the tab's icon and of the audio button after it.
+      const numbers = await tabs(`return tabs.slice(1).map((tab) => {
+        const content = tab.querySelector(".tab-content");
+        const style = w.getComputedStyle(content, "::before");
+        const box = content.getBoundingClientRect();
+        const px = (value) => parseFloat(value) || 0;
+        const height = px(style.height);
+        const left = box.x + px(style.left) + px(style.marginLeft);
+        const top = box.y + px(style.top) - (style.transform === "none" ? 0 : height / 2);
+        const right = left + px(style.width) + px(style.paddingLeft) + px(style.paddingRight);
+        const audio = [".tab-icon-overlay", ".tab-audio-button"].map((selector) => tab.querySelector(selector)?.getBoundingClientRect()).filter((rect) => rect?.width > 0);
+        const icon = tab.querySelector(".tab-icon-stack").getBoundingClientRect();
+        return { number: content.getAttribute("desertfox-tab-number"), shown: audio.length > 0, hit: audio.some((rect) => left < rect.right && right > rect.left && top < rect.bottom && top + height > rect.top), on_icon: right > icon.left + 1, events: style.pointerEvents };
+      });`);
+      expect(numbers.every((each) => each.shown), `${where}: a tab shows no audio icon: ${JSON.stringify(numbers)}`);
+      expect(numbers.every((each) => !each.hit), `${where}: a number covers an audio icon: ${JSON.stringify(numbers)}`);
+      expect(numbers.every((each) => each.events === "none"), `${where}: a number takes clicks: ${JSON.stringify(numbers)}`);
+      // Expanded, one digit stands before the icon and two sit on its corner.
+      if (expanded) expect(numbers.every((each) => each.on_icon === each.number.length > 1), `expanded: a number is in the wrong place: ${JSON.stringify(numbers)}`);
+      await shot(`vertical-${where}-audio`);
+    }
     await close_other_tabs();
   });
 }

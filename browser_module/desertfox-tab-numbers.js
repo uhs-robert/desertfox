@@ -10,6 +10,8 @@
   const PROTOCOL_VERSION = 1;
   const ENABLED_PREF = "desertfox.browser_module.enabled";
   const NUMBER_ATTRIBUTE = "desertfox-tab-number";
+  // Set beside the number from 10 up, because no selector reads a value's digit count.
+  const TWO_DIGITS_ATTRIBUTE = "desertfox-tab-number-two-digits";
   // Two digits are all that fits beside an icon.
   const MAX_NUMBER = 99;
   // Every event after which a tab's place, or whether J and K stop on it, can differ. TabAttrModified fires far too often and changes neither.
@@ -17,8 +19,8 @@
   // The attribute sits on .tab-content because attr() reads the pseudo-element's own element. The sheet's rules, in order:
   // 1. A corner badge on a centred icon: pinned tabs and the icon-only strip. It is placed by its end, so a second digit grows away from the audio icon on the icon's end corner.
   // 2. The same badge on a horizontal tab, whose icon is at the start.
-  // 3. No badge but a number before the content, in the expanded vertical strip and on a horizontal tab with no favicon (its title starts there). With no inline inset it stands where the content starts, whatever padding Firefox or a theme gives the tab, and the negative margin puts it just before, with a gap.
-  // 4. A badge again on split view tabs, where a number before the content reaches the divider. It stands at the content start as rule 3 does, because their padding is not --tab-padding-inline.
+  // 3. No badge but a number before the content, in the expanded vertical strip and on a horizontal tab with no favicon (its title starts there, split view or not). With no inline inset it stands where the content starts, whatever padding Firefox or a theme gives the tab, and the negative margin puts it just before, with a gap.
+  // 4. A badge again where a number before the content does not fit: on split view tabs it reaches the divider (all but the no favicon one of rule 3, which has no icon to carry a badge), and from 10 up in the expanded strip it reaches past the tab's highlight and into a theme's group line. It stands at the content start as rule 3 does, because a split tab's padding is not --tab-padding-inline.
   // Logical properties, so right to left holds too.
   const TAB_CONTENT = `.tab-content[${NUMBER_ATTRIBUTE}]`;
   const SHEET_CSS = `
@@ -53,6 +55,7 @@ ${TAB_CONTENT}::before {
   color: color-mix(in srgb, currentColor 70%, transparent);
 }
 #tabbrowser-tabs[orient="vertical"][expanded] tab-split-view-wrapper ${TAB_CONTENT}:not([pinned])::before,
+#tabbrowser-tabs[orient="vertical"][expanded] ${TAB_CONTENT}[${TWO_DIGITS_ATTRIBUTE}]:not([pinned])::before,
 #tabbrowser-tabs[orient="horizontal"] tab-split-view-wrapper .tabbrowser-tab:is([image], [busy]) ${TAB_CONTENT}:not([pinned])::before {
   inset-inline: auto;
   transform: none;
@@ -96,6 +99,8 @@ ${TAB_CONTENT}::before {
     if (content.getAttribute(NUMBER_ATTRIBUTE) === wanted) return;
     if (wanted === null) content.removeAttribute(NUMBER_ATTRIBUTE);
     else content.setAttribute(NUMBER_ATTRIBUTE, wanted);
+    if (wanted?.length === 2) content.setAttribute(TWO_DIGITS_ATTRIBUTE, "");
+    else content.removeAttribute(TWO_DIGITS_ATTRIBUTE);
   };
 
   // The rule of `switch_target` in src/commands/tab.ts: J and K stop on the open tabs that are shown and not in a collapsed group, and count from the current tab even when it is in one. A selected tab that is not open (Firefox View) has no place to count from.
