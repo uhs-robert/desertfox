@@ -1095,6 +1095,30 @@ export async function run_cases(context) {
     await box_is_on("side");
   });
 
+  await run_case("in item mode holding the Enter that presses a found button presses it once, and a new Enter presses it again", async () => {
+    await open_item_page("find_item_hold");
+    await in_active_tab(`(() => {
+      const root = document.documentElement;
+      root.dataset.presses = "0";
+      const button = (id) => Object.assign(document.createElement("button"), { id, textContent: "extra " + id, onclick: () => (root.dataset.presses = String(Number(root.dataset.presses) + 1)) });
+      document.querySelectorAll(".card")[3].append(button("press"));
+      document.body.prepend(button("above"));
+      return true;
+    })()`);
+    const presses = async () => Number(await in_active_tab("document.documentElement.dataset.presses"));
+    let expected = 0;
+    for (const id of ["press", "above"]) {
+      await search_in_items(`extra ${id}`);
+      await wait_focused_id(id);
+      for (const [name, keys] of [["holding Enter", ["-P", "Return", "-s", "1500", "-p", "Return"]], ["a new Enter", ENTER]]) {
+        await press_keys(...keys);
+        await sleep(CLICK_SETTLE_MS);
+        expected++;
+        expect((await presses()) === expected, `${await presses()} presses after ${name} on ${id}, not ${expected}`);
+      }
+    }
+  });
+
   await run_case("in item mode a j that scrolls a long item takes the focus back from a found link with the box", async () => {
     await open_item_page("find_item_long");
     await in_active_tab(`document.querySelectorAll(".card")[3].style.height = "3000px"; 0`);
