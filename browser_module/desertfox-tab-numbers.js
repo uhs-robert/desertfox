@@ -15,10 +15,11 @@
   // Every event after which a tab's place, or whether J and K stop on it, can differ. TabAttrModified fires far too often and changes neither.
   const TAB_EVENTS = ["TabSelect", "TabOpen", "TabClose", "TabMove", "TabPinned", "TabUnpinned", "TabShow", "TabHide", "TabGroupCollapse", "TabGroupExpand", "TabGroupCreate", "TabGroupRemoved", "TabGrouped", "TabUngrouped", "SplitViewCreated", "SplitViewRemoved", "SSTabRestoring"];
   // The attribute sits on .tab-content because attr() reads the pseudo-element's own element. The sheet's rules, in order:
-  // 1. A corner badge on a centred icon: pinned tabs and the icon-only strip.
+  // 1. A corner badge on a centred icon: pinned tabs and the icon-only strip. It is placed by its end, so a second digit grows away from the audio icon on the icon's end corner.
   // 2. The same badge on a horizontal tab, whose icon is at the start.
-  // 3. No badge but a number before the content, in the expanded vertical strip, on a horizontal tab with no favicon (its title starts there) and on a horizontal split view tab (no room beside the divider). With no inline inset it stands where the content starts, whatever padding Firefox or a theme gives the tab, and the negative margin puts it just before. Logical properties, so right to left holds too.
-  // 4. A title has no icon margin, so a gap.
+  // 3. No badge but a number before the content, in the expanded vertical strip and on a horizontal tab with no favicon (its title starts there). With no inline inset it stands where the content starts, whatever padding Firefox or a theme gives the tab, and the negative margin puts it just before, with a gap.
+  // 4. A badge again on split view tabs, where a number before the content reaches the divider. It stands at the content start as rule 3 does, because their padding is not --tab-padding-inline.
+  // Logical properties, so right to left holds too.
   const TAB_CONTENT = `.tab-content[${NUMBER_ATTRIBUTE}]`;
   const SHEET_CSS = `
 ${TAB_CONTENT}::before {
@@ -26,7 +27,7 @@ ${TAB_CONTENT}::before {
   position: absolute;
   z-index: 1;
   inset-block-start: 50%;
-  inset-inline-start: calc(50% - 13px);
+  inset-inline-end: calc(50% + 5px);
   padding-inline: 1px;
   border-radius: 3px;
   background-color: Canvas;
@@ -38,22 +39,28 @@ ${TAB_CONTENT}::before {
   pointer-events: none;
 }
 #tabbrowser-tabs[orient="horizontal"] ${TAB_CONTENT}:not([pinned])::before {
-  inset-inline-start: calc(var(--tab-padding-inline) - 5px);
+  inset-inline: calc(var(--tab-padding-inline) - 5px) auto;
 }
 #tabbrowser-tabs[orient="vertical"][expanded] ${TAB_CONTENT}:not([pinned])::before,
-#tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:not([image], [busy]) ${TAB_CONTENT}:not([pinned])::before,
-#tabbrowser-tabs[orient="horizontal"] tab-split-view-wrapper ${TAB_CONTENT}:not([pinned])::before {
+#tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:not([image], [busy]) ${TAB_CONTENT}:not([pinned])::before {
   inset-inline: auto;
   transform: translateY(-50%);
   width: 12px;
-  margin-inline-start: -12px;
+  margin-inline-start: -14px;
   padding-inline: 0;
   text-align: end;
   background-color: transparent;
   color: color-mix(in srgb, currentColor 70%, transparent);
 }
-#tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:not([image], [busy]) ${TAB_CONTENT}:not([pinned])::before {
-  margin-inline-start: -14px;
+#tabbrowser-tabs[orient="vertical"][expanded] tab-split-view-wrapper ${TAB_CONTENT}:not([pinned])::before,
+#tabbrowser-tabs[orient="horizontal"] tab-split-view-wrapper .tabbrowser-tab:is([image], [busy]) ${TAB_CONTENT}:not([pinned])::before {
+  inset-inline: auto;
+  transform: none;
+  width: auto;
+  margin-inline-start: -5px;
+  padding-inline: 1px;
+  background-color: Canvas;
+  color: CanvasText;
 }
 `;
   const sheet_uri = "data:text/css;charset=utf-8," + encodeURIComponent(SHEET_CSS);
@@ -156,10 +163,11 @@ ${TAB_CONTENT}::before {
       return extension === stopping ? undefined : extension;
     };
 
+    const core_on = () => typeof Services.desertfox_browser_module === "object" && Services.desertfox_browser_module !== null;
+
     // The consent pref, private window access, the toolbar switch and the setting. The flag is absent while the setting is off.
     const wanted = (extension) => {
-      const core = Services.desertfox_browser_module;
-      if (typeof core !== "object" || core === null || Services.prefs.getBoolPref(ENABLED_PREF, false) !== true) return false;
+      if (!core_on() || Services.prefs.getBoolPref(ENABLED_PREF, false) !== true) return false;
       if (!extension || (PrivateBrowsingUtils.isWindowPrivate(scope) && !extension.privateBrowsingAllowed)) return false;
       const holder = extensionStorageSession.get(extension, [STATE_KEY])[STATE_KEY];
       const state = typeof holder?.deserialize === "function" ? holder.deserialize(scope, true) : holder;
@@ -168,7 +176,7 @@ ${TAB_CONTENT}::before {
 
     let listening_to;
     let stop_listening = () => undefined;
-    // Everything that can turn the numbers on or off comes here: a state write, the pref, the add-on starting or stopping.
+    // Everything that can turn the numbers on or off comes here: a state write, the pref, the add-on starting or stopping, the core turning itself off.
     const refresh = () => {
       if (closed) return;
       const extension = extension_now();
@@ -196,6 +204,8 @@ ${TAB_CONTENT}::before {
 
     undo.push(() => hide());
     undo.push(() => stop_listening());
+    // A core that turns itself off writes no state. It ends the key walks of every window on the way, which this hears.
+    undo.push(Services.desertfox_browser_module.watch_pending(() => core_on() || refresh_safely()));
     Services.prefs.addObserver(ENABLED_PREF, refresh_safely);
     undo.push(() => Services.prefs.removeObserver(ENABLED_PREF, refresh_safely));
     const on_ready = (_name, extension) => extension?.id === EXTENSION_ID && refresh_safely();
