@@ -131,9 +131,10 @@ export function read_cursor(page: ItemPage, shown_: boolean): ItemCursor | undef
 export const LINK = "a[href]";
 
 // A row that names a link and finds none has no link: the row's items are not all stories (a comment holds a vote link first).
+// Where a row names none, a button item with no link inside is what Enter clicks, as on a Brave image tile. It has no `href`, so the commands that open an address still skip it.
 export const link_in = (page: ItemPage) => (item: Element): Element | null | undefined => {
   const { link, selector } = last_move?.args_ ?? {};
-  return link ? item.querySelector(link) : selector ? (item.matches(LINK) ? item : item.querySelector(LINK)) : page.derived?.link_of_(item);
+  return link ? item.querySelector(link) : selector ? (item.matches(LINK) ? item : (item.querySelector(LINK) ?? (item.matches("button") ? item : null))) : page.derived?.link_of_(item);
 };
 
 // The item that item mode treats as current, and its link, for an action on that item (the item-first hint labels, Space, Enter). The item that holds the focus wins over the last one moved to, as for a move, so a click or Tab into another item counts. Nothing once the last item has left the page.

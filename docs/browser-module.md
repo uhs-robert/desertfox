@@ -112,6 +112,7 @@ The settings page and `:set` show the full help text of each one.
 | `browser_bar_mode_style` | `text`                           | Show the mode as text or as a badge.                                                                                         |
 | `browser_bar_look`       | `bar`                            | `strip` draws joined colored sections with arrow separators. Run `:browser_module.update` for it. |
 | `browser_focus_edge`     | `true`                           | A colored edge on the focused sidebar, vertical tab strip or docked DevTools. Needs the module and the bar.                  |
+| `browser_relative_tab_numbers` | `false`                    | Number each tab with the steps `J` or `K` take to reach it. Needs the module only. Run `:browser_module.update` for it.       |
 
 Other settings, such as the font, item mode and `focus_on_load`, work without the module. The settings page documents them.
 

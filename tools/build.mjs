@@ -59,7 +59,7 @@ const MAX_BYTES = {
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.
-  "cmdline_settings.js": 11.5 * 1024,
+  "cmdline_settings.js": 12 * 1024,
   // The finder (`,,`) ranking of the command line page. Loads on the first `,,` completion.
   "cmdline_finder.js": 4.25 * 1024,
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.

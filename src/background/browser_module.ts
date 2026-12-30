@@ -712,7 +712,7 @@ export const tab_state_of = (record: TabModeRecord, with_vim = false, with_repla
 export const tab_id_of_key = (key: string): string | undefined => (key.startsWith(TAB_MODE_STORAGE_PREFIX) && /^\d{1,10}$/.test(key.slice(TAB_MODE_STORAGE_PREFIX.length)) ? key.slice(TAB_MODE_STORAGE_PREFIX.length) : undefined);
 
 // Whether a boolean setting is on in the stored config status, which holds the settings in force. The status is written in the same `set` as the change event that asks, while `get_config` updates after it.
-export async function stored_setting_on(storage: Pick<typeof browser.storage.local, "get">, name: "browser_module" | "blur_on_load" | "vim_on_escape"): Promise<boolean> {
+export async function stored_setting_on(storage: Pick<typeof browser.storage.local, "get">, name: "browser_module" | "blur_on_load" | "vim_on_escape" | "browser_relative_tab_numbers"): Promise<boolean> {
   const status = (await storage.get(CONFIG_STATUS_STORAGE_KEY))[CONFIG_STATUS_STORAGE_KEY] as { settings?: Record<string, unknown> } | undefined;
   return status?.settings?.[name] === true;
 }
@@ -737,6 +737,8 @@ export type BrowserModuleDeps = {
   read_disabled: () => Promise<boolean>;
   // The global `blur_on_load`. Locked pages match no site rule, so the global value is the one in force there.
   read_blur_on_load?: () => Promise<boolean>;
+  // The `browser_relative_tab_numbers` setting.
+  read_relative_tab_numbers?: () => Promise<boolean>;
   // The `vim_on_escape` setting, which lets Escape start vim mode in a sidebar search box too.
   read_vim_on_escape?: () => Promise<boolean>;
   read_keymap: () => Promise<CompiledKeymap | undefined>;
@@ -1275,6 +1277,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const bar_theme = bar_theme_of(stored_theme);
     const ui_style = ui_style_of((stored_theme as { ui_style?: { name?: unknown } } | undefined)?.ui_style?.name);
     const blur_on_load = (await deps.read_blur_on_load?.()) === true;
+    const relative_tab_numbers = (await deps.read_relative_tab_numbers?.()) === true;
     const stored = disabled ? undefined : await deps.read_keymap();
     const recording = (await deps.read_recording?.()) === true;
     const keymap = keymap_while_recording(stored, recording);
@@ -1330,7 +1333,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const insert_timeout_ms = insert_keys?.some((row) => "keys" in row) && keymap?.timeoutlen !== undefined ? keymap.timeoutlen : undefined;
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }), ...(vim_field && { vim_field }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(relative_tab_numbers && { relative_tab_numbers: true as const }), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }), ...(vim_field && { vim_field }) });
     repair_due = false;
     request_hello_read();
     request_messages_read();

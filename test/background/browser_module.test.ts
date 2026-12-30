@@ -78,7 +78,7 @@ const TEST_KINDS: { from_module: KindTable; from_extension: KindTable } = {
 
 const BAR_CONFIG = { left: ["mode", "pending"] as ("mode" | "pending")[], right: ["tabs"] as "tabs"[], border: "auto" as const };
 
-function setup(options: { on?: boolean; disabled?: boolean; records?: Record<string, TabModeRecord>; bar_setting?: boolean; theme?: unknown; blur_on_load?: boolean; kinds?: typeof TEST_KINDS; more?: Partial<Parameters<typeof create_browser_module>[0]> } = {}) {
+function setup(options: { on?: boolean; disabled?: boolean; records?: Record<string, TabModeRecord>; bar_setting?: boolean; theme?: unknown; blur_on_load?: boolean; relative_tab_numbers?: boolean; kinds?: typeof TEST_KINDS; more?: Partial<Parameters<typeof create_browser_module>[0]> } = {}) {
   const data = new Map<string, unknown>();
   const bar_changes = { count: 0 };
   const config = { bar_setting: options.bar_setting ?? true, theme: options.theme as unknown, on: options.on ?? true, disabled: options.disabled ?? false, records: options.records ?? {}, now: 10_000, gets: [] as string[], refuse: false, refusal: "No mark z" };
@@ -99,6 +99,7 @@ function setup(options: { on?: boolean; disabled?: boolean; records?: Record<str
     is_on: async () => config.on,
     read_disabled: async () => config.disabled,
     ...(options.blur_on_load === undefined ? {} : { read_blur_on_load: async () => options.blur_on_load! }),
+    ...(options.relative_tab_numbers === undefined ? {} : { read_relative_tab_numbers: async () => options.relative_tab_numbers! }),
     read_keymap: async () => keymap({ J: leaf("tab.next") }),
     read_tab_records: async () => config.records,
     check_args: real_check,
@@ -192,6 +193,14 @@ test("the state carries blur_on_load only while the setting is on, read from the
   assert.equal(await stored_setting_on(status({ blur_on_load: "yes", browser_module: true }), "blur_on_load"), false);
 });
 
+
+test("the state carries relative_tab_numbers only while the setting is on, with or without the status bar", async () => {
+  for (const [relative_tab_numbers, expected] of [[true, true], [false, undefined], [undefined, undefined]] as const) {
+    const { data, module } = setup({ bar_setting: false, ...(relative_tab_numbers !== undefined && { relative_tab_numbers }) });
+    await module.sync();
+    assert.equal((data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as { relative_tab_numbers?: boolean }).relative_tab_numbers, expected, String(relative_tab_numbers));
+  }
+});
 
 test("the toolbar switch off writes enabled false and no keys", async () => {
   const { data, module } = setup({ disabled: true });

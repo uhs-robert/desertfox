@@ -103,6 +103,15 @@ import {
 
 const state = (patch: Record<string, unknown> = {}) => ({ v: V, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: { "7": { mode: "normal", live: false } }, ...patch });
 
+test("relative_tab_numbers is kept only when true, so anything else reads as off and fails nothing", () => {
+  const on = validate_module_state(state({ relative_tab_numbers: true }));
+  assert.ok(on.ok && on.value.relative_tab_numbers === true);
+  for (const relative_tab_numbers of [undefined, false, "yes"]) {
+    const checked = validate_module_state(state({ relative_tab_numbers }));
+    assert.ok(checked.ok && !("relative_tab_numbers" in checked.value), String(relative_tab_numbers));
+  }
+});
+
 test("blur_on_load is optional: kept when true or false, absent when not given, and any other value fails", () => {
   for (const blur_on_load of [true, false]) {
     const checked = validate_module_state(state({ blur_on_load }));
@@ -986,7 +995,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "cmdline_keys" && feature !== "strip_line_hold" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "cmdline_keys" && feature !== "strip_line_hold" && feature !== "relative_tab_numbers" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
   assert.equal(has_hello_feature(checked_hello({ level: 25 }), "vim_field"), false, "level 26 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 26 }), "vim_field"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 26, off: ["vim-field"] }), "vim_field"), false, "a failed vim field part turns it off");
@@ -997,6 +1006,8 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   assert.equal(has_hello_feature(checked_hello({ level: 28 }), "cmdline_keys"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 28 }), "strip_line_hold"), false, "level 29 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 29 }), "strip_line_hold"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 29 }), "relative_tab_numbers"), false, "level 30 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 30 }), "relative_tab_numbers"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 26 }), "history_jump"), false, "level 27 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 27 }), "history_jump"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
