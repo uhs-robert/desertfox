@@ -6,6 +6,7 @@ import { COMMANDS_FILE, create_firefox, source_of, type FakeExtension } from "./
 
 const FILE = "desertfox-tab-numbers.js";
 const ATTRIBUTE = "desertfox-tab-number";
+const TWO_DIGITS = "desertfox-tab-number-two-digits";
 const STATE_KEY = "desertfox_browser_module_state";
 const EVENTS = ["TabSelect", "TabOpen", "TabClose", "TabMove", "TabPinned", "TabUnpinned", "TabShow", "TabHide", "TabGroupCollapse", "TabGroupExpand", "TabGroupCreate", "TabGroupRemoved", "TabGrouped", "TabUngrouped", "SplitViewCreated", "SplitViewRemoved", "SSTabRestoring"];
 
@@ -30,6 +31,7 @@ function make_tab(spec: Spec = {}) {
     },
     querySelector: (selector: string) => (selector === ".tab-content" ? content : null),
     number: () => attributes.get(ATTRIBUTE) ?? "",
+    two_digits: () => attributes.has(TWO_DIGITS),
     writes,
   };
 }
@@ -119,6 +121,7 @@ function world(options: World = {}) {
 const on = (options: World = {}) => world({ written: state(), ...options });
 const nothing_drawn = (w: ReturnType<typeof world>) => {
   assert.deepEqual(w.numbers(), w.tabs.map(() => ""));
+  assert.ok(w.tabs.every((tab) => !tab.two_digits()));
   assert.deepEqual(w.sheets, []);
   assert.equal(w.tab_listener_count(), 0);
 };
@@ -151,6 +154,19 @@ test("a number past 99 is left out", () => {
   const w = on({ tabs: Array.from({ length: 102 }, () => ({})), selected: 0 });
   assert.equal(w.tabs[99]!.number(), "99");
   assert.equal(w.tabs[100]!.number(), "");
+});
+
+test("only a number of two digits is marked, and the mark follows the tab across 9 and 10 both ways", () => {
+  const w = on({ tabs: Array.from({ length: 12 }, () => ({})), selected: 0 });
+  const marked = () => w.tabs.map((tab) => tab.two_digits());
+  const from_ten_up = () => w.tabs.map((tab) => Number(tab.number()) >= 10);
+  assert.deepEqual([w.tabs[9]!.number(), w.tabs[9]!.two_digits(), w.tabs[10]!.number(), w.tabs[10]!.two_digits()], ["9", false, "10", true]);
+  for (const [current, tenth] of [[1, "9"], [0, "10"], [11, "1"], [0, "10"]] as const) {
+    w.select(current);
+    w.run_frames();
+    assert.equal(w.tabs[10]!.number(), tenth);
+    assert.deepEqual(marked(), from_ten_up(), `current ${current}`);
+  }
 });
 
 test("the numbers are the counts that reach each tab by the web page rule of J and K", () => {
