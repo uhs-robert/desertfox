@@ -183,6 +183,8 @@ export const SETTINGS_TABLE = {
   browser_bar_look: { kind: "enum", values: BROWSER_BAR_LOOKS, default: "bar" },
   // The module draws a colored edge on the region that has the keyboard focus (the sidebar, docked DevTools, the focused pane of a split), so the focus place shows without a label.
   browser_focus_edge: { kind: "boolean", default: true },
+  // The module numbers each tab with its distance from the current one, so a count for J or K can be read off the strip.
+  browser_relative_tab_numbers: { kind: "boolean", default: false },
   history_completion_max: { kind: "number", whole: true, min: 0, default: 10 },
   history_list_max: { kind: "number", whole: true, min: 0, default: 20 },
   // `true` means analog, as it did before the digital face.
