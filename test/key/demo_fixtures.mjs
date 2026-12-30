@@ -1,17 +1,14 @@
-// What the launch video films besides live sites: the pages, their server, the demo config and the small add-ons that fill about:addons.
-import { mkdirSync, writeFileSync } from "node:fs";
+// What the launch video films besides live sites and the project site (demo_board.mjs): the other pages, the server that gives them all normal addresses, the demo config and the small add-ons that fill about:addons.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as create_tls_server } from "node:https";
+import { connect } from "node:net";
 import { join } from "node:path";
+import { BOARD_PAGES, GRAB_STEP_PX, PROJECT_PATH } from "./demo_board.mjs";
 
-// One grab key moves a card this far. Four steps right carry a card into the next column.
-export const GRAB_STEP_PX = 96;
-const COLUMN_GAP_PX = 28;
-// Less than the four steps, so the board also fits beside a sidebar of vertical tabs. The card still hangs over the next column when it drops.
-const COLUMN_PITCH_PX = 328;
-const CARD_GAP_PX = 12;
-
-// The film turns `vim_on_escape` on itself, in DesertFox's popup, and later shows the browser module's bar, so both start off. Panels and hint letters at their own size are too small to read in a 1280 px video on a phone.
-export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = false\nbrowser_bar = false\nfont_scale = 130\ngrab_step_px = ${GRAB_STEP_PX}\n`;
+// The browser module's bar shows only in the looks clip, so it starts off. Panels and hint letters at their own size are too small to read on a phone, and above 104 the panel of `;` is taller than the film's window.
+export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\nbrowser_bar = false\nfont_scale = 104\ngrab_step_px = ${GRAB_STEP_PX}\n`;
 // The shipped keymap names neither group, and which-key would show both without a name.
 export const DEMO_KEYMAP = `[group_names]\n";g" = "Grab and drop"\n";G" = "Grab and move"\n`;
 
@@ -19,70 +16,16 @@ const THEME = "body{margin:0;background:#1e1e2e;color:#cdd6f4;font:18px/1.6 syst
 const icon_link = (color) => `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${color}"/></svg>`)}">`;
 const page = ({ title, color, style = "", body }) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>${icon_link(color)}<style>${THEME}${style}</style></head><body>${body}</body></html>`;
 
-// Runs in the page, so it uses nothing from this module. `;G` presses a card with no `draggable` through synthetic pointer events: one pointermove a key, sent to whatever lies under the pointer, so the document listens. No setPointerCapture: Firefox can refuse it for a pointer that is not real.
-export function run_board(document) {
-  let held;
-  let grabbed_at;
-  const columns = [...document.querySelectorAll(".column")];
-  const column_at = (x) => columns.find((column) => {
-    const box = column.getBoundingClientRect();
-    return x >= box.left && x < box.left + box.width;
-  });
-  const mark_target = (target) => {
-    for (const column of columns) column.classList.toggle("target", column === target);
-  };
-  document.addEventListener("pointerdown", (event) => {
-    held = event.target.closest(".card") ?? undefined;
-    grabbed_at = { x: event.clientX, y: event.clientY };
-    held?.classList.toggle("held", true);
-  });
-  document.addEventListener("pointermove", (event) => {
-    if (!held) return;
-    held.style.transform = `translate(${event.clientX - grabbed_at.x}px, ${event.clientY - grabbed_at.y}px)`;
-    mark_target(column_at(event.clientX));
-  });
-  document.addEventListener("pointerup", (event) => {
-    if (!held) return;
-    column_at(event.clientX)?.append(held);
-    held.classList.toggle("held", false);
-    held.style.transform = "";
-    held = undefined;
-    mark_target(undefined);
-  });
-}
-
-export const BOARD_CARD = "#fix-the-bug";
-export const BOARD_TARGET = "#doing";
-const BOARD_COLUMNS = [
-  { id: "to-do", name: "To do", color: "#f9e2af", cards: ["Write the post", "Fix the bug", "Plan the demo"] },
-  { id: "doing", name: "Doing", color: "#89b4fa", cards: ["Review the PR", "Update the docs"] },
-  { id: "done", name: "Done", color: "#a6e3a1", cards: ["Ship it"] },
-];
-// The captions cover the top of the page and the key strip its bottom, so the board keeps clear of both.
-const BOARD_STYLE = `
-.board{display:flex;gap:${COLUMN_GAP_PX}px;justify-content:center;padding-top:96px}
-.column{box-sizing:border-box;width:${COLUMN_PITCH_PX - COLUMN_GAP_PX}px;height:440px;padding:18px;border:2px solid #313244;border-radius:16px;background:#181825}
-.column.target{border-color:#89b4fa}
-.column h2{margin:0 0 14px;font-size:22px;line-height:32px}
-.card{box-sizing:border-box;height:${GRAB_STEP_PX - CARD_GAP_PX}px;margin-bottom:${CARD_GAP_PX}px;padding:0 20px;border-left:6px solid;border-radius:10px;background:#313244;color:#cdd6f4;font-size:22px;line-height:${GRAB_STEP_PX - CARD_GAP_PX}px;cursor:grab;position:relative}
-.card.held{z-index:1;background:#45475a;box-shadow:0 14px 32px #000a;cursor:grabbing;transition:transform 140ms ease-out}`;
-const board_page = page({
-  title: "Team board",
-  color: "#89b4fa",
-  style: BOARD_STYLE,
-  body: `<main class="board">${BOARD_COLUMNS.map(({ id, name, color, cards }) => `<section class="column" id="${id}"><h2 style="color:${color}">${name}</h2>${cards.map((card) => `<div class="card" id="${card.toLowerCase().replaceAll(" ", "-")}" style="border-color:${color}">${card}</div>`).join("")}</section>`).join("")}</main><script>(${run_board})(document);</script>`,
-});
-
 const TAB_PAGES = [
-  { title: "Sourdough starter guide", color: "#fab387", text: "Feed the starter once a day with equal weights of flour and water, and keep it somewhere warm." },
-  { title: "Train times to the coast", color: "#f38ba8", text: "Trains leave every half hour in the morning and every hour after noon." },
-  { title: "Weekly meal plan", color: "#a6e3a1", text: "Soup on Monday, pasta on Tuesday, and whatever is left on Friday." },
-  { title: "Bike repair basics", color: "#89b4fa", text: "Clean the chain first. Most noises are gone after that." },
-  { title: "North Ridge trail map", color: "#94e2d5", text: "The loop is nine kilometres long and climbs four hundred metres." },
-  { title: "Library opening hours", color: "#cba6f7", text: "Open from nine to six on weekdays and from ten to two on Saturday." },
-  { title: "Garden planner", color: "#f9e2af", text: "Sow the beans after the last frost, about a hand apart." },
+  { host: "sourdough", title: "Sourdough starter guide", color: "#fab387", text: "Feed the starter once a day with equal weights of flour and water, and keep it somewhere warm." },
+  { host: "trains", title: "Train times to the coast", color: "#f38ba8", text: "Trains leave every half hour in the morning and every hour after noon." },
+  { host: "mealplan", title: "Weekly meal plan", color: "#a6e3a1", text: "Soup on Monday, pasta on Tuesday, and whatever is left on Friday." },
+  { host: "bikes", title: "Bike repair basics", color: "#89b4fa", text: "Clean the chain first. Most noises are gone after that." },
+  { host: "northridge", title: "North Ridge trail map", color: "#94e2d5", text: "The loop is nine kilometres long and climbs four hundred metres." },
+  { host: "library", title: "Library opening hours", color: "#cba6f7", text: "Open from nine to six on weekdays and from ten to two on Saturday." },
+  { host: "garden", title: "Garden planner", color: "#f9e2af", text: "Sow the beans after the last frost, about a hand apart." },
 ];
-const ARTICLE_STYLE = "main{max-width:720px;margin:0 auto;padding:110px 40px}";
+const ARTICLE_STYLE = "main{max-width:720px;margin:0 auto;padding:70px 40px}";
 // The page behind the popup panels and the changing looks. The panels open at the right, so the text keeps to the left.
 const ARTICLE_PARAGRAPHS = [
   "The fennec is the smallest fox in the world. It weighs less than a house cat and lives in the sand of the Sahara, where the ground can reach seventy degrees at noon.",
@@ -93,45 +36,78 @@ const ARTICLE_PARAGRAPHS = [
 const article_page = page({
   title: "The fox with the big ears",
   color: "#fab387",
-  style: "main{max-width:620px;margin:0 0 0 70px;padding:56px 0}h1{font-size:36px;color:#fab387}p{font-size:19px;line-height:1.6;color:#bac2de}",
+  style: "main{max-width:620px;margin:0 0 0 70px;padding:44px 0}h1{font-size:36px;color:#fab387}p{font-size:19px;line-height:1.6;color:#bac2de}",
   body: `<main><h1>The fox with the big ears</h1>${ARTICLE_PARAGRAPHS.map((text) => `<p>${text}</p>`).join("")}</main>`,
 });
 const tab_page = ({ title, color, text }) => page({ title, color, style: ARTICLE_STYLE, body: `<main><h1>${title}</h1><p>${text}</p></main>` });
 
-export const REPLY_FIELD = "#reply";
-export const REPLY_SENTENCE = "The slow red fox jumps";
-export const NOTE_ITEMS = ["buy oat milk", "call the vet", "fix the bike", "water the plants"];
-// Spell checking would underline half-typed words in red.
-const text_box_page = ({ title, hint, text, box_height_px }) => page({
-  title,
+export const LIST_FIELD = "#list";
+export const LIST_ITEMS = ["buy oat milk", "call the vet", "fix the bike", "water the plants"];
+// Spell checking would underline words in red.
+const list_page = page({
+  title: "Weekend list",
   color: "#cba6f7",
-  style: `${ARTICLE_STYLE}textarea{box-sizing:border-box;width:100%;height:${box_height_px}px;margin-top:10px;padding:18px 22px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:30px/1.5 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
-  body: `<main><h1>${title}</h1><p>${hint}</p><textarea id="reply" aria-label="Your text" spellcheck="false" autocomplete="off">${text}</textarea></main>`,
+  style: `main{max-width:760px;margin:0 auto;padding:52px 40px}h1{font-size:34px}textarea{box-sizing:border-box;width:100%;height:270px;margin-top:14px;padding:22px 26px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:34px/1.6 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
+  body: `<main><h1>Weekend list</h1><textarea id="${LIST_FIELD.slice(1)}" aria-label="Your list" spellcheck="false" autocomplete="off">${LIST_ITEMS.join("\n")}</textarea></main>`,
 });
 
-export const ARTICLE_PATH = "/article";
-// The article is the last tab, so the tab list's shots end on a full page.
-export const TAB_PATHS = [...TAB_PAGES.map((_, index) => `/tab/${index + 1}`), ARTICLE_PATH];
+const url_on = (name, path = "/") => `https://${name}.example.com${path}`;
+export const PROJECT_URL = url_on("northlane", PROJECT_PATH);
+export const LIST_URL = url_on("notes");
+export const ARTICLE_URL = url_on("fennec");
+// The article is the last tab, so the tab list's clip ends on a full page.
+export const TAB_URLS = [...TAB_PAGES.map(({ host }) => url_on(host)), ARTICLE_URL];
 const PAGES = new Map([
-  ["/board", board_page],
-  ["/reply", text_box_page({ title: "What does the fox do?", hint: "One sentence is enough.", text: REPLY_SENTENCE, box_height_px: 190 })],
-  ["/notes", text_box_page({ title: "Weekend notes", hint: "Everything for Saturday.", text: [REPLY_SENTENCE, ...NOTE_ITEMS].join("\n"), box_height_px: 270 })],
-  [ARTICLE_PATH, article_page],
-  ...TAB_PAGES.map((each, index) => [TAB_PATHS[index], tab_page(each)]),
+  ...[...BOARD_PAGES].map(([path, html]) => [url_on("northlane", path), html]),
+  [LIST_URL, list_page],
+  [ARTICLE_URL, article_page],
+  ...TAB_PAGES.map((each) => [url_on(each.host), tab_page(each)]),
 ]);
 
-export async function start_demo_server() {
-  const server = createServer((request, response) => {
-    const html = PAGES.get(request.url);
+// A throwaway authority and one certificate for every name of the film, valid for a day. The film's profile trusts the authority, so the address bar shows the plain name with no warning.
+function make_certificates(dir) {
+  const path_of = (name) => join(dir, name);
+  const make = (name, subject, ...extensions) => execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", `/CN=${subject}`, "-keyout", path_of(`${name}.key`), "-out", path_of(`${name}.pem`), ...extensions.flatMap((each) => ["-addext", each]), ...(name === "site" ? ["-CA", path_of("authority.pem"), "-CAkey", path_of("authority.key")] : [])], { stdio: "pipe" });
+  make("authority", "Film authority", "basicConstraints=critical,CA:TRUE");
+  make("site", "example.com", "subjectAltName=DNS:*.example.com", "basicConstraints=critical,CA:FALSE");
+  return { authority: readFileSync(path_of("authority.pem"), "utf8"), key: readFileSync(path_of("site.key")), cert: readFileSync(path_of("site.pem")) };
+}
+
+const listening = (server) => new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", () => resolve(server.address().port)));
+
+// Serves the pages under their https addresses. `proxy_script_url` sends Firefox here for example.com and leaves every other site alone, and `authority` is what Firefox has to trust. `certificate_dir` is an empty folder that the caller removes.
+export async function start_demo_server(certificate_dir) {
+  const { authority, key, cert } = make_certificates(certificate_dir);
+  const pages = create_tls_server({ key, cert }, (request, response) => {
+    const html = PAGES.get(`https://${request.headers.host}${request.url}`);
     response.writeHead(html ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
     response.end(html ?? "");
   });
-  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const pages_port = await listening(pages);
+  const sockets = new Set();
+  const proxy = createServer().on("connect", (_, client, head) => {
+    const page_socket = connect(pages_port, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      page_socket.write(head);
+      page_socket.pipe(client).pipe(page_socket);
+    });
+    for (const [socket, other] of [[client, page_socket], [page_socket, client]]) {
+      sockets.add(socket);
+      socket.on("error", () => other.destroy()).on("close", () => { sockets.delete(socket); other.destroy(); });
+    }
+  });
+  const proxy_port = await listening(proxy);
+  const script = `function FindProxyForURL(url, host) { return dnsDomainIs(host, ".example.com") ? "PROXY 127.0.0.1:${proxy_port}" : "DIRECT"; }`;
   return {
-    // The address bar is in the film, and localhost reads better there than 127.0.0.1.
-    url_of: (path) => `http://localhost:${server.address().port}${path}`,
+    authority,
+    proxy_port,
+    proxy_script_url: `data:application/x-ns-proxy-autoconfig,${encodeURIComponent(script)}`,
     // Firefox keeps its connections open, and one of them would keep this process alive.
-    close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }),
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      pages.closeAllConnections();
+      await Promise.all([pages, proxy].map((server) => new Promise((resolve) => server.close(resolve))));
+    },
   };
 }
 

@@ -198,10 +198,10 @@ export async function hide_debug_stripes(kit) {
   await evaluate_in_chrome(kit.context.rdp, `(() => { for (const window of Services.wm.getEnumerator("navigator:browser")) window.document.documentElement.removeAttribute("remotecontrol"); Services.prefs.setCharPref("browser.toolbars.bookmarks.visibility", "never"); })()`);
 }
 
-// Float the window to the still size. The rest of the output stays the dark backdrop. Sets kit.region, the window's corner and kit.still.
-export async function float_window(kit) {
+// Float the window to the still size, or to another one. The rest of the output stays the dark backdrop. Sets kit.region, the window's corner and kit.still.
+export async function float_window(kit, size = SIZE) {
   const { sleep: plain_sleep } = kit.context;
-  await kit.run_client(["sh", "-c", "hyprctl dispatch 'hl.dsp.window.float({ action = \"enable\" })'; hyprctl dispatch 'hl.dsp.window.resize({ x = " + SIZE.width + ", y = " + SIZE.height + ", exact = true })'; hyprctl dispatch 'hl.dsp.window.center()'"]);
+  await kit.run_client(["sh", "-c", "hyprctl dispatch 'hl.dsp.window.float({ action = \"enable\" })'; hyprctl dispatch 'hl.dsp.window.resize({ x = " + size.width + ", y = " + size.height + ", exact = true })'; hyprctl dispatch 'hl.dsp.window.center()'"]);
   await plain_sleep(800);
   await hide_debug_stripes(kit);
   const clients_path = join(stage_dir, "clients.json");

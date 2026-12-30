@@ -248,19 +248,20 @@ readme-demo: build build-key-test
     fi
     exec flock -o -w 900 "$lock_file" node test/key/demo.mjs
 
-# Film the launch video take and cut it: take.mkv and film.json, then main.mp4 (about 68 s) and short.mp4 (about 31 s), in `out_dir` (never in git). Plays the clips of the video with scripted keys in a key-test session, with this checkout's build and browser module in a private copy of Firefox, local pages, live Brave Images and live DuckDuckGo results. Merge the release commit into the branch that holds these tools (launch-video) first, because about:addons shows the version. DEMO_THEME_DIR=<folder with userChrome.css> films the slower part in that Firefox theme, copied into the session's profile and deleted after the take. A failed take leaves take_failed.png in `out_dir`. Needs wf-recorder and ffmpeg. Takes the key-test lock, so never wrap it in `flock`.
+# Film the launch video take and cut it: take.mkv and film.json, then main.mp4 (about 56 s) and short.mp4 (about 31 s), both 1920x1080, in `out_dir` (never in git). Plays the clips of the video with scripted keys in a key-test session, with this checkout's build and browser module in a private copy of Firefox, local pages under example.com names, live Brave Images and live DuckDuckGo results. Merge the release commit into the branch that holds these tools (launch-video) first, because about:addons shows the version. DEMO_THEME_DIR=<folder with userChrome.css> ends the looks clip in that Firefox theme, copied into the session's profile and deleted after the take. DEMO_CLIPS=<clip,clip> films only those clips of demo_take.mjs. A failed take leaves take_failed.png in `out_dir`. Needs wf-recorder, ffmpeg, ImageMagick and openssl. Takes the key-test lock, so never wrap it in `flock`; KEY_TEST_LOCK_WAIT_S sets how long it waits for it (900).
 launch-video out_dir: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
     export DEMO_TAKE=1 DEMO_OUT_DIR="$(realpath -m "{{out_dir}}")"
     lock_file=/tmp/desertfox-key-test.lock
+    lock_wait_s="${KEY_TEST_LOCK_WAIT_S:-900}"
     if ! flock -n -o "$lock_file" true; then
-        echo "launch-video: the lock $lock_file is busy, waiting up to 900 s. Holders:" >&2
+        echo "launch-video: the lock $lock_file is busy, waiting up to $lock_wait_s s. Holders:" >&2
         for holder_pid in $(fuser "$lock_file" 2>/dev/null); do
             ps -o pid=,args= -p "$holder_pid" >&2 || true
         done
     fi
-    flock -o -w 900 "$lock_file" node test/key/demo.mjs
+    flock -o -w "$lock_wait_s" "$lock_file" node test/key/demo.mjs
     node test/key/demo_trim.mjs "$DEMO_OUT_DIR"
 
 # Replay the key-test lifecycle probes: signals at startup and mid-run, a killed worker, a crashed Firefox, the deadline, distinct ports, a foreign sweep and a SIGKILLed run followed by a rerun. Serial, about 2 minutes, one probe at a time. Takes the key-test lock like `just key-test`, so never wrap it in `flock`. Name probes to run only those: `just key-test-lifecycle deadline kill-worker`.

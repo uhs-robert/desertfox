@@ -2,13 +2,12 @@
 // Run through `just readme-demo`. The stills and the GIF land in docs/images, or in DEMO_OUT_DIR, and only after the whole run worked.
 // With DEMO_TAKE=1 (`just launch-video`) it plays the full take of demo_take.mjs instead and writes take.mkv and film.json to DEMO_OUT_DIR, which demo_trim.mjs cuts.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { create_session } from "./harness.mjs";
 import { make_firefox_copy } from "./firefox_copy.mjs";
-import { overlay_filter } from "./demo_post.mjs";
 import * as scenes from "./demo_scenes.mjs";
 import { run_take } from "./demo_take.mjs";
 import { make_run_dir, sweep_dead_run_dirs } from "./session.mjs";
@@ -26,10 +25,25 @@ const DRAG_GIF_MAX_BYTES = 2 * 1024 * 1024;
 const ITEM_GIF_MAX_BYTES = 2 * 1024 * 1024;
 // Tried in order. The frame rate falls before the width, and the first that fits the cap wins.
 const GIF_SETTINGS = [{ fps: 12, width: 960 }, { fps: 10, width: 960 }, { fps: 8, width: 960 }, { fps: 10, width: 800 }, { fps: 8, width: 800 }, { fps: 8, width: 640 }];
+// A press stays on screen this long, or until the next press, and the overlay shows the last few presses together.
+const OVERLAY_HOLD_S = 1.2;
+const OVERLAY_KEYS_SHOWN = 5;
+
 function run_tool(tool, args) {
   const result = spawnSync(tool, args, { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`${tool} failed: ${result.stderr}`);
   return result.stdout;
+}
+
+// One drawtext per press, in the top right corner under the toolbar. Its span is half open, so no frame draws two presses over each other. The text goes through a file so no key needs escaping.
+function overlay_filter(key_presses, stage_dir, file_prefix = "") {
+  const stops = key_presses.map((press, index) => Math.min(key_presses[index + 1]?.at_s ?? Infinity, press.at_s + OVERLAY_HOLD_S));
+  return key_presses.map((press, index) => {
+    const recent = key_presses.slice(0, index + 1).filter((earlier) => press.at_s - earlier.at_s <= OVERLAY_HOLD_S).slice(-OVERLAY_KEYS_SHOWN);
+    const text_path = join(stage_dir, `${file_prefix}overlay_${index}.txt`);
+    writeFileSync(text_path, recent.map((earlier) => earlier.label).join(" "));
+    return `drawtext=textfile=${text_path}:expansion=none:fontfile=${process.env.DEMO_FONT ?? "/usr/share/fonts/TTF/DejaVuSansMono.ttf"}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=w-tw-28:y=104:enable='gte(t,${press.at_s.toFixed(2)})*lt(t,${stops[index].toFixed(2)})'`;
+  }).join(",");
 }
 
 // A palette pass keeps the colors for this clip, and the loop count 0 is forever.

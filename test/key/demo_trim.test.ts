@@ -1,69 +1,76 @@
-// The launch video's cuts (demo_trim.mjs): which spans of the take each cut keeps, and where its keys and captions land.
+// The launch video's cuts (demo_trim.mjs): which spans of the take each cut keeps, and what the band shows on each frame.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
 const load = (name: string) => import(join(import.meta.dirname, name));
 const { cut_filter, plan_cut, shift_clock } = await load("demo_trim.mjs");
-const { overlay_filter } = await load("demo_post.mjs");
+const { band_states, key_rows } = await load("demo_band.mjs");
 const { beats } = await load("demo_beats.mjs");
 
-type Row = { name: string; shot: string; start_s: number; end_s: number; caption: string | null; short_cut: boolean; needs_theme: boolean; credit: string | null };
+const FRAME_RATE = 24;
+type Row = { name: string; start_s: number; end_s: number; caption: string | null; short_cut: boolean; needs_theme: boolean; credit: string | null; title: { name: string } | null; phrase: string };
 type Filmed = { name: string; start_s: number; end_s?: number };
 type Press = { at_s: number; label: string };
+type Text = { text: string; start_frame: number; end_frame: number };
 
-const row = (name: string, start_s: number, end_s: number, caption: string | null, short_cut: boolean, theme: Partial<Row> = {}): Row => ({ name, shot: name.split("_")[0]!, start_s, end_s, caption, short_cut, needs_theme: false, credit: null, ...theme });
+const row = (name: string, start_s: number, end_s: number, caption: string | null, short_cut: boolean, more: Partial<Row> = {}): Row => ({ name, start_s, end_s, caption, short_cut, needs_theme: false, credit: null, title: null, phrase: name, ...more });
 const ROWS = [
-  row("opener_walk", 0, 2, "Move it", true),
-  row("opener_walk_more", 2, 4, "Move it", false),
-  row("opener_hold", 4, 5, null, false),
+  row("task_walk", 0, 2, "Move it", true, { phrase: "walk" }),
+  row("task_walk_more", 2, 4, "Move it", false, { phrase: "walk" }),
+  row("task_hold", 4, 5, null, false, { title: { name: "Name" } }),
   row("looks_theme", 5, 7, "Own look", false, { needs_theme: true, credit: "Theme: Name" }),
   row("vim_escape", 7, 9, "Vim", true),
-  row("end_card", 9, 13, "Name: promise", true),
+  row("end_card", 9, 13, null, true),
 ];
 const FILMED: Filmed[] = [
-  { name: "opener_walk", start_s: 10, end_s: 13 },
-  { name: "opener_walk_more", start_s: 13, end_s: 15 },
-  { name: "opener_hold", start_s: 15, end_s: 20 },
+  { name: "task_walk", start_s: 10, end_s: 13 },
+  { name: "task_walk_more", start_s: 13, end_s: 15 },
+  { name: "task_hold", start_s: 15, end_s: 20 },
   { name: "looks_theme", start_s: 20, end_s: 23 },
   { name: "vim_escape", start_s: 23, end_s: 26 },
 ];
-const PRESSES: Press[] = [{ at_s: 11, label: "l" }, { at_s: 14, label: "j" }, { at_s: 24, label: "Esc" }];
+const PRESSES: Press[] = [{ at_s: 11, label: "l" }, { at_s: 14, label: "l" }, { at_s: 24, label: "Esc" }];
 const take = (filmed = FILMED) => ({ key_presses: PRESSES, beats: filmed });
+const in_seconds = (texts: Text[]) => texts.map(({ text, start_frame, end_frame }) => [text, start_frame / FRAME_RATE, end_frame / FRAME_RATE]);
 
 test("the main cut keeps every beat whole but cuts a hold to its target length", () => {
   const plan = plan_cut(take(), ROWS, { short: false });
-  assert.deepEqual(plan.runs.map((run: { start_s: number; end_s: number }) => [run.start_s, run.end_s]), [[10, 16], [20, 26]]);
+  assert.deepEqual(plan.runs.map((run: { start_frame: number; end_frame: number }) => [run.start_frame / FRAME_RATE, run.end_frame / FRAME_RATE]), [[10, 16], [20, 26]]);
   assert.equal(plan.seconds, 6 + 6 + 4);
 });
 
 test("the short cut keeps the rows marked for it and moves their keys and captions", () => {
   const plan = plan_cut(take(), ROWS, { short: true });
-  assert.deepEqual(plan.runs.flatMap((run: { key_presses: Press[] }) => run.key_presses), [{ label: "l", beat: "opener_walk", at_s: 1 }, { label: "Esc", beat: "vim_escape", at_s: 4 }]);
-  assert.deepEqual(plan.captions, [{ text: "Move it", shot: "opener", start_s: 0, end_s: 3 }, { text: "Vim", shot: "vim", start_s: 3, end_s: 6 }]);
+  assert.deepEqual(plan.phrases.flatMap((phrase: { key_presses: { label: string; frame: number }[] }) => phrase.key_presses.map(({ label, frame }) => [label, frame / FRAME_RATE])), [["l", 1], ["Esc", 4]]);
+  assert.deepEqual(in_seconds(plan.captions), [["Move it", 0, 3], ["Vim", 3, 6]]);
 });
 
-test("neighbouring beats with one caption show it without a break", () => {
+test("neighbouring beats share a caption and the keys of a phrase without a break", () => {
   const plan = plan_cut(take(), ROWS, { short: false });
-  assert.deepEqual(plan.captions[0], { text: "Move it", shot: "opener", start_s: 0, end_s: 5 });
+  assert.deepEqual(in_seconds(plan.captions)[0], ["Move it", 0, 5]);
+  const { keys } = band_states(plan)[4.5 * FRAME_RATE];
+  assert.deepEqual(keys, [{ label: "l", count: 2, opacity: 1 }]);
+});
+
+test("the title takes the place of the keys and the caption", () => {
+  const states = band_states(plan_cut(take(), ROWS, { short: false }));
+  assert.deepEqual(states[5.5 * FRAME_RATE], { title: { name: "Name" }, title_opacity: 1 });
+  assert.deepEqual(states[6 * FRAME_RATE + 10], { keys: [], caption: "Own look", caption_opacity: 1, credit: "Theme: Name" });
 });
 
 test("a take without the Firefox theme leaves out its beat and its credit", () => {
   const plan = plan_cut(take(FILMED.filter((beat) => beat.name !== "looks_theme")), ROWS, { short: false });
-  assert.deepEqual(plan.captions.map((caption: { text: string }) => caption.text), ["Move it", "Vim"]);
+  assert.deepEqual(plan.captions.map((caption: Text) => caption.text), ["Move it", "Vim"]);
   assert.deepEqual(plan.credits, []);
-  assert.deepEqual(plan_cut(take(), ROWS, { short: false }).credits, [{ text: "Theme: Name", start_s: 6, end_s: 9 }]);
+  assert.deepEqual(in_seconds(plan_cut(take(), ROWS, { short: false }).credits), [["Theme: Name", 6, 9]]);
 });
 
-test("beats that end between two frames are cut on whole frames, so the texts stay with the picture", () => {
-  const filmed = [{ name: "opener_walk", start_s: 10.03, end_s: 12.99 }, ...FILMED.slice(1)];
+test("a key at the very start of a beat that begins between two frames stays in that beat", () => {
+  const filmed = [{ name: "task_walk", start_s: 10.03, end_s: 12.99 }, ...FILMED.slice(1)];
   const plan = plan_cut({ key_presses: [{ at_s: 10.031, label: "l" }], beats: filmed }, ROWS, { short: true });
-  assert.deepEqual(plan.runs[0].key_presses, [{ label: "l", beat: "opener_walk", at_s: 0 }], "a key at the very start of a beat stays in it");
-  const frames = plan.runs.flatMap((run: { start_s: number; end_s: number; cut_end_s: number }) => [run.start_s, run.end_s, run.cut_end_s]).map((time_s: number) => time_s * 24);
-  for (const frame of frames) assert.ok(Math.abs(frame - Math.round(frame)) < 1e-6, `${frame} is no whole frame`);
+  assert.deepEqual(plan.phrases[0].key_presses, [{ label: "l", grows_label: false, frame: 0 }]);
 });
 
 test("a take with a missing, unfinished or unlisted beat is refused", () => {
@@ -73,9 +80,9 @@ test("a take with a missing, unfinished or unlisted beat is refused", () => {
 });
 
 test("times move back by the length the film lacks, and never below zero", () => {
-  const shifted = shift_clock({ film_seconds: 30, key_presses: PRESSES, beats: [{ name: "opener_walk", start_s: 0.2, end_s: 13 }] }, 29.5);
+  const shifted = shift_clock({ film_seconds: 30, key_presses: PRESSES, beats: [{ name: "task_walk", start_s: 0.2, end_s: 13 }] }, 29.5);
   assert.equal(shifted.key_presses[0].at_s, 10.5);
-  assert.deepEqual(shifted.beats, [{ name: "opener_walk", start_s: 0, end_s: 12.5 }]);
+  assert.deepEqual(shifted.beats, [{ name: "task_walk", start_s: 0, end_s: 12.5 }]);
   assert.equal(shift_clock({ film_seconds: 30, key_presses: [], beats: [] }, 30.4).offset_s, 0);
 });
 
@@ -83,41 +90,20 @@ test("the real beat list cuts a take filmed at its own times", () => {
   const filmed = beats.filter((each: Row) => each.name !== "end_card");
   const main = plan_cut({ key_presses: [], beats: filmed }, beats, { short: false });
   const short = plan_cut({ key_presses: [], beats: filmed }, beats, { short: true });
-  const intro_s = beats.filter((each: Row) => each.name.endsWith("_fast")).at(-1).end_s;
-  assert.ok(intro_s >= 14.5 && intro_s <= 15.5, `intro ${intro_s}`);
-  assert.ok(main.seconds >= 68 && main.seconds <= 73, `main ${main.seconds}`);
-  assert.ok(short.seconds >= 29 && short.seconds <= 31, `short ${short.seconds}`);
+  const task_s = beats.filter((each: Row) => each.name.startsWith("task_")).at(-1).end_s;
+  assert.ok(task_s >= 15 && task_s <= 16.5, `task ${task_s}`);
+  assert.ok(main.seconds >= 52 && main.seconds <= 60, `main ${main.seconds}`);
+  assert.ok(short.seconds >= 28 && short.seconds <= 32, `short ${short.seconds}`);
 });
 
-test("the cut's filter draws keys and captions and appends the end card", () => {
-  const work_dir = mkdtempSync(join(tmpdir(), "desertfox-trim-test-"));
-  try {
-    const filter = cut_filter(plan_cut(take(), ROWS, { short: true }), work_dir);
-    assert.match(filter, /split=2\[s0\]\[s1\];/);
-    assert.match(filter, /concat=n=2:v=1:a=0,drawtext/);
-    assert.match(filter, /\[body\]\[card\]concat=n=2:v=1:a=0\[out\]$/);
-    assert.equal(readFileSync(join(work_dir, "end_card_1.txt"), "utf8"), "promise");
-  } finally {
-    rmSync(work_dir, { recursive: true, force: true });
-  }
+test("the cut's filter stacks the band under the browser and appends the end card", () => {
+  const filter = cut_filter(plan_cut(take(), ROWS, { short: true }));
+  assert.match(filter, /split=2\[s0\]\[s1\];/);
+  assert.match(filter, /\[browser\]\[band\]vstack/);
+  assert.match(filter, /\[body\]\[card\]concat=n=2:v=1:a=0\[out\]$/);
 });
 
-test("typed text shows as one label that grows", () => {
-  const work_dir = mkdtempSync(join(tmpdir(), "desertfox-trim-test-"));
-  try {
-    overlay_filter([{ at_s: 1, label: "I" }, { at_s: 1.2, label: "-" }, { at_s: 1.3, label: "- [", grows_label: true }, { at_s: 1.6, label: "Esc" }], work_dir);
-    assert.deepEqual([0, 1, 2, 3].map((index) => readFileSync(join(work_dir, `overlay_${index}.txt`), "utf8")), ["I", "I -", "I - [", "I - [ Esc"]);
-  } finally {
-    rmSync(work_dir, { recursive: true, force: true });
-  }
-});
-
-test("the README demo's key overlay stays in the top right corner", () => {
-  const work_dir = mkdtempSync(join(tmpdir(), "desertfox-trim-test-"));
-  try {
-    const filter = overlay_filter([{ at_s: 1, label: "f" }], work_dir);
-    assert.equal(filter, `drawtext=textfile=${join(work_dir, "overlay_0.txt")}:expansion=none:fontfile=${process.env.DEMO_FONT ?? "/usr/share/fonts/TTF/DejaVuSansMono.ttf"}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=w-tw-28:y=104:enable='gte(t,1.000)*lt(t,2.200)'`);
-  } finally {
-    rmSync(work_dir, { recursive: true, force: true });
-  }
+test("typed text is one key that grows, and a repeated key counts up", () => {
+  const rows = key_rows([{ frame: 1, label: "I" }, { frame: 2, label: "-" }, { frame: 3, label: "- [", grows_label: true }, { frame: 4, label: "Esc" }, { frame: 5, label: "Esc" }]);
+  assert.deepEqual(rows.map((keys: { label: string; count: number }[]) => keys.map(({ label, count }) => `${label} ${count}`)), [["I 1"], ["I 1", "- 1"], ["I 1", "- [ 1"], ["I 1", "- [ 1", "Esc 1"], ["I 1", "- [ 1", "Esc 2"]]);
 });
