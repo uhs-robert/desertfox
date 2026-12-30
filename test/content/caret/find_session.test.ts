@@ -55,6 +55,8 @@ function fake_page(page_text = "ab ab ab") {
   const make_model = (): TextModel =>
     (builds++, { text: page_text, trees: [], empty_trees_: [], pending_hosts_: [...pending_hosts_], frames: [], point_at_: (index: number) => ({ node: { index }, offset: 0 }), index_of_: (node: { index: number }) => node.index }) as unknown as TextModel;
   const shared_text = create_page_text({ build_model_: make_model, observer_class: observer.observer_class });
+  // The start of each match the focus followed.
+  const focused: (number | undefined)[] = [];
   const deps: FindDeps = {
     page_text: shared_text,
     start_index_: () => 0,
@@ -75,6 +77,7 @@ function fake_page(page_text = "ab ab ab") {
     },
     // The mark is the selection array itself, and a click replaces it.
     selections: { mark: () => selection as never, moved_since_: (mark) => mark !== (selection as never) },
+    focus_target_: (node) => void focused.push((node as { index?: number } | undefined)?.index),
   };
   const settle = async () => {
     for (let round = 0; round < 30; round++) {
@@ -86,7 +89,7 @@ function fake_page(page_text = "ab ab ab") {
     observer.queue(page_record);
     observer.deliver();
   };
-  return { scrolls, deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), facts, host: { show_toast_: (message: string) => void toasts.push(message) } };
+  return { focused, scrolls, deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), facts, host: { show_toast_: (message: string) => void toasts.push(message) } };
 }
 
 test("a search begun while Enter waits for the old scan keeps its own state", async () => {
@@ -797,4 +800,52 @@ test("a counted jump (3*) lands on the third match from the word, forward and ba
   await backward;
   assert.equal(page.toasts.at(-1), "5 of 5, wrapped");
   assert.equal(page.toasts.length, 2);
+});
+
+test("Enter follows the match to its link before the query is stored, and Escape or no match leaves no link", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  let focused_when_stored: number | undefined;
+  page.deps.set_register_ = async () => void (focused_when_stored ??= page.focused.length);
+  find.begin("forward");
+  find.update("ab", () => {});
+  await page.settle();
+  // Each new search starts by dropping the link of the old match.
+  assert.deepEqual(page.focused, [undefined], "typing moved the focus");
+  await find.end(true);
+  assert.deepEqual(page.focused, [undefined, 0]);
+  assert.equal(focused_when_stored, 2);
+  for (const [text, keep] of [["ab", false], ["zz", true]] as const) {
+    find.begin("forward");
+    find.update(text, () => {});
+    await page.settle();
+    await find.end(keep);
+  }
+  assert.deepEqual(page.focused, [undefined, 0, undefined, undefined]);
+});
+
+test("n drops the link of a match whose text left the page", async () => {
+  const page = fake_page();
+  page.registers.set("/", "zz");
+  page.registers.set("/:direction", "forward");
+  const stepping = create_find(page.host, page.deps).step(false);
+  await page.settle();
+  assert.equal((await stepping).ok, false);
+  assert.deepEqual(page.focused, [undefined]);
+});
+
+test("n, N, a count and a jump follow each match they land on, once", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  find.begin("forward");
+  find.update("ab", () => {});
+  await page.settle();
+  await find.end(true);
+  await find.step(false);
+  await find.step(true);
+  await find.step(false, undefined, 2);
+  const jumped = find.jump("ab", "forward", { node: { index: 0 } as unknown as Node, offset: 0 });
+  await page.settle();
+  await jumped;
+  assert.deepEqual(page.focused, [undefined, 0, 3, 0, 6, 3]);
 });

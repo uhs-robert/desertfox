@@ -269,6 +269,24 @@ export function drop_redundant_weak(found: Found[]): Found[] {
   return found.filter((item) => !dropped.has(item.element));
 }
 
+type Climbed = Element & { host?: Element };
+
+// The element a click on the text at `node` is meant for, by the rules of the `clickable` filter, for a page search. The nearest strong one wins, else the innermost weak one, whose own candidates the caller still has to rule out.
+// An element that is only focusable is left out: a page puts tabindex 0 on whole panels, and text in one is plain text. The climb follows slots and hosts, and ends at a disabled button, which must not click the card around it.
+export function clickable_around(node: Node, { add, remove }: SiteSelectors): [element: Element, weak?: true] | undefined {
+  const strong = [CLICKABLE_BY_ACTION, ...add].join(", ");
+  const removed = remove.join(", ");
+  let weak: Element | undefined;
+  for (let up = node as Climbed | undefined; up; up = (up.assignedSlot ?? up.parentNode ?? up.host) as Climbed | undefined) {
+    if (!up.matches || (removed && up.closest(removed))) continue;
+    if (up.matches("button:disabled")) return undefined;
+    if (PAGE_ROOTS.has(up.localName)) break;
+    if (up.matches(strong)) return [up];
+    if (!weak && make_weak_test(dom_styles)(up)) weak = up;
+  }
+  return weak && [weak, true];
+}
+
 // No rect read follows a write, so the layout flushes once. A box outside its window cannot intersect it, so dropping it spares `keep_visible` the observer hop and the style reads. `collect` does this during the walk. The viewport scope of `copy.links` takes every link and calls this.
 export const drop_off_screen = (found: Found[]): Found[] => found.filter((item) => !is_element_off_screen(item.element));
 

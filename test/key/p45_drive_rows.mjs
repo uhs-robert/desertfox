@@ -8,7 +8,7 @@ export const areas = ["keys", "config", "bundles", "hints"];
 const toml = (value) => (typeof value !== "object" ? JSON.stringify(value) : Array.isArray(value) ? `[${value.map(toml).join(", ")}]` : `{ ${Object.entries(value).map(([key, entry]) => `${JSON.stringify(key)} = ${toml(entry)}`).join(", ")} }`);
 const FILES = 60;
 
-export async function run_cases({ run_line, config_copy, load_config_dir, setup, run_case, open_page, press_keys, in_active_tab, poll_until, expect, sleep }) {
+export async function run_cases({ run_line, config_copy, load_config_dir, setup, run_case, open_page, press_keys, in_active_tab, poll_until, expect, sleep, type_in_line }) {
   // The command line enters item mode on any page, with or without a list. The key after it lands in item mode once the badge says ITEM.
   const enter_item_mode = async () => {
     await run_line("mode item");
@@ -244,6 +244,38 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     const wanted = `#opened-f${await selected_file()}`;
     await press_keys("-k", "Return");
     await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
+  });
+
+  await run_case("list view: Enter after a search opens the link it landed on outside the files, and the selected file again after j", async () => {
+    await open_drive("list_find", "list");
+    await press_keys("j");
+    await poll_until("a file selected", async () => (await selected_file()) >= 1);
+    await in_active_tab(`document.body.prepend(Object.assign(document.createElement("a"), { id: "side", href: "#side", textContent: "shared zulu" })); 0`);
+    await press_keys("/");
+    await type_in_line("zulu");
+    await press_keys("-k", "Return");
+    await poll_until("the link to hold the focus", async () => (await in_active_tab("document.activeElement.id")) === "side");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to open the link", async () => (await hash()) === "#side");
+    await press_keys("j");
+    await poll_until("j to focus a file", async () => (await in_active_tab("document.activeElement.id")) !== "side");
+    await sleep(300);
+    const wanted = `#opened-f${await selected_file()}`;
+    await press_keys("-k", "Return");
+    await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
+  });
+
+  await run_case("list view: Enter after a search presses a button of the page outside the files", async () => {
+    await open_drive("list_find_button", "list");
+    await press_keys("j");
+    await poll_until("a file selected", async () => (await selected_file()) >= 1);
+    await in_active_tab(`document.body.prepend(Object.assign(document.createElement("div"), { id: "new", role: "button", textContent: "create zulu", onclick: () => (location.hash = "created") })); 0`);
+    await press_keys("/");
+    await type_in_line("zulu");
+    await press_keys("-k", "Return");
+    await poll_until("the button to hold the focus", async () => (await in_active_tab("document.activeElement.id")) === "new");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to press the button", async () => (await hash()) === "#created");
   });
 
   await run_case("on a page with no file list, gg and G scroll as usual", async () => {

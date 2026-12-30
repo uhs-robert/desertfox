@@ -12,7 +12,8 @@ const site_actions = window as unknown as SiteActionsWindow;
 const host = site_actions.desertfox_host;
 if (!site_actions.desertfox_site_actions_ready && host) {
   site_actions.desertfox_site_actions_ready = true;
-  host.register_handler_("page.send_key", (args) => send_key_queued(document, args, (type, init) => new KeyboardEvent(type, init)));
+  // A row that sends Enter from item mode means the current item, so what a page search found to click goes first there too, by the same action as on a page with no row.
+  host.register_handler_("page.send_key", async (args) => args.key === "Enter" && host.get_mode() === "item" && (await host.match_target_?.()) ? host.run_command_("page.item_action", "item_act", { action: "open" }) : send_key_queued(document, args, (type, init) => new KeyboardEvent(type, init)));
   const chapters = () => read_chapters(location.href, document.querySelectorAll(CHAPTER_ROW));
   host.register_handler_("chapter.go", (args) => seek_to_chapter(String(args.chapter), chapters(), document.querySelector<HTMLVideoElement>("#movie_player video") ?? document.querySelector<HTMLVideoElement>("video"), !!document.querySelector("#movie_player.ad-showing")));
   // The line's list asks the background, which loads this bundle and sends this. No other bundle answers this type.

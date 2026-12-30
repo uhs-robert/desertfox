@@ -1013,6 +1013,34 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const body = '<p id="a">needle one</p><input id="f" value="needle in input"><textarea id="t">needle in textarea</textarea><div id="e" contenteditable>needle in editable</div><p id="z">needle two</p>';
       return response.end(page(`find_field ${id}`, body));
     }
+    if (url.pathname === "/find_link") {
+      // "kilo" in a link, in plain text, in a link of an open root, of a closed root and of a same-origin frame, and in a link far below. Each link goes to `/page` with its own id. The page keeps the Enter keydowns it hears in the `heard` data attribute of the root element.
+      const link = (name) => `<a id="${name}" href="/page?id=${id}_${name}">kilo ${name}</a>`;
+      const roots = `<script>
+        document.getElementById("open_host").attachShadow({ mode: "open" }).innerHTML = '<p>${link("open")}</p>';
+        document.getElementById("closed_host").attachShadow({ mode: "closed" }).innerHTML = '<p>${link("closed")}</p>';
+        document.documentElement.dataset.heard = "";
+        addEventListener("load", () => document.addEventListener("keydown", (event) => { if (event.key === "Enter") document.documentElement.dataset.heard += event.shiftKey ? "shift " : event.ctrlKey ? "ctrl " : "plain "; }));
+      </script>`;
+      const body = `<p>before ${link("one")} after</p><p>kilo plain</p><div id="open_host"></div><div id="closed_host"></div><iframe id="frame" srcdoc='<p>${link("frame")}</p>' style="width:300px;height:60px"></iframe><div style="height:1800px"></div><p>${link("far")}</p><div style="height:1800px"></div>${roots}`;
+      return response.end(page(`find_link ${id}`, body));
+    }
+    if (url.pathname === "/find_target") {
+      // One of each thing `f` can click, each with the word of its id in the text, and text in nothing clickable. Every click adds the id of the element it was made on to the `clicked` data attribute of the root element. The page hides its focus rings, as many do.
+      const body = `<style>:focus { outline: none }</style>
+        <p>kilo lead</p><p><a id="link" href="#link">kilo link</a></p><p><button id="btn">kilo btn</button></p><p>kilo plain</p>
+        <details id="fold"><summary id="sum">kilo sum</summary>inside</details>
+        <div id="role" role="button">kilo role</div><div id="tab" role="tab" tabindex="-1">kilo tab</div>
+        <div id="card" onclick="0"><p>kilo card</p><button id="inner">kilo inner</button><button id="off" disabled>kilo off</button></div>
+        <div id="pointer" style="cursor:pointer">kilo pointer</div>
+        <div id="loose" style="cursor:pointer">kilo loose <button id="held">kilo held</button></div>
+        <div id="panel" tabindex="0">kilo panel</div><div id="added">kilo added</div>
+        <label for="field" id="label">kilo label</label><input id="field">
+        <script>document.documentElement.dataset.clicked = "";
+          document.addEventListener("click", (event) => { if (event.target.closest("[id]") && event.target.id !== "field") document.documentElement.dataset.clicked += event.target.closest("[id]").id + " "; });
+          document.getElementById("role").addEventListener("keydown", () => { document.documentElement.dataset.clicked += "key "; });</script>`;
+      return response.end(page(`find_target ${id}`, body));
+    }
     if (url.pathname === "/find_scroll") {
       // Four matches of "marker": one at the top, one far below, one inside a box that scrolls sideways, and one at the bottom of a frame that scrolls itself.
       const inner = "<body style='margin:0'><div style='height:1500px'></div><p>marker four</p></body>";

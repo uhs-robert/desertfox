@@ -2,7 +2,7 @@
 // the handlers of `caret.move`, `visual.act`, `visual.object`, `visual.open` and the `find.*` commands.
 
 import type { Outcome, RunResponse } from "../../shared/messages/content.ts";
-import type { BundleHostApi, ExitDestination } from "../bundle_host.ts";
+import type { ExitDestination, PageHostApi } from "../bundle_host.ts";
 import type { ArgsOf } from "../bundle_calls.ts";
 import { find_char_hit, find_char_matches, is_screen_unit, move_once, repeated_find } from "../../shared/text_motion.ts";
 import type { CharFind, Direction, MotionUnit, ScreenMotion } from "../../shared/text_motion.ts";
@@ -12,7 +12,10 @@ import { CHAR_FIND_NAMES, create_painter } from "./find_paint.ts";
 import type { FindColors } from "./find_paint.ts";
 import type { FindView } from "./find_mode.ts";
 import { browser_find_deps, create_find, read_find_colors } from "./find_session.ts";
+import { create_match_target, takes_enter } from "./match_target.ts";
 import { create_page_text } from "./page_text.ts";
+import type { Mode } from "../../shared/command.ts";
+import { best_effort } from "../../shared/swallow.ts";
 import { select_object } from "../../shared/text_object.ts";
 import { scroll_to_index, screen_line_target } from "./screen_line.ts";
 import { open_menu_at_selection } from "./context_menu.ts";
@@ -30,11 +33,23 @@ import { indexes_in_range, pad_range } from "./visible_range.ts";
 declare const browser: MessagingBrowser;
 
 // `desertfox_pick_target` is the element a hint picked. The hints bundle sets it just before it enters the mode.
-type CaretWindow = { desertfox_host: BundleHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element };
+type CaretWindow = { desertfox_host: PageHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element };
 const page = window as unknown as CaretWindow;
+const host = page.desertfox_host;
 const page_text = create_page_text();
 const mirror = create_selection_mirror();
-const find = create_find(page.desertfox_host, browser_find_deps(page_text, mirror));
+// `from_hints` keeps an opened address out of `.` and macros.
+const send_run = (mode: Mode, id: string, args: Record<string, unknown>, unrecorded?: { from_hints: true }): Promise<RunResponse> => browser.runtime.sendMessage({ type: "run", invocations: [{ id, args }], mode, ...unrecorded });
+// Neither records a plain Enter on a link, so Shift+Enter is not recorded either.
+const focus_match_target = create_match_target(host, (url) => void best_effort(send_run("normal", "open.url", { url, where: "background" }, { from_hints: true })));
+// A session keeps its caret on the match, and a newer mode or line must keep the focus.
+const find = create_find(
+  host,
+  browser_find_deps(page_text, mirror, (node, line_holds_mode) => {
+    const may_focus = () => !sessions.open_() && (takes_enter(host.get_mode()) || !!line_holds_mode?.());
+    if (may_focus()) focus_match_target(node, may_focus);
+  }),
+);
 
 // The last find for `;` and `,`. Per page, and not a register.
 let last_find: CharFind | undefined;
@@ -124,7 +139,7 @@ function release_if_idle(): void {
 }
 
 const sessions = create_sessions({
-  host: page.desertfox_host,
+  host,
   page_text,
   start_: start_session,
   foreign_move_: (open) => mirror.foreign_move_(open.model_),
@@ -138,8 +153,9 @@ const sessions = create_sessions({
   },
 });
 
+const refused = (message: string): Outcome => ({ ok: false, message });
 // What a handler answers when it got no session: the reason, or nothing more to say when the sink's entry already showed it.
-const no_session = (failed: string | undefined): Outcome => (failed ? { ok: false, message: failed } : { ok: true, cancelled: true });
+const no_session = (failed: string | undefined): Outcome => (failed ? refused(failed) : { ok: true, cancelled: true });
 
 // The caret goes to the count-th match, and the match is the current one for the highlights. With fewer matches the caret stays.
 function move_to_find(open: Session, find: CharFind, count: number, again: boolean): void {
@@ -160,15 +176,15 @@ const sink_for = (mode: CaretMode) => ({
   // Showing the caret on entry is what makes entering the mode draw it at once.
   enter: () => {
     find_mode.end();
-    const keep_selection = page.desertfox_host.keep_selection_;
-    page.desertfox_host.keep_selection_ = "";
+    const keep_selection = host.keep_selection_;
+    host.keep_selection_ = "";
     // `v` over a drag selects the dragged text, because caret mode would clear it. Other ways into caret mode start a caret.
     if (mode === "caret" && keep_selection && page.desertfox_pick_target === undefined && drag_stands_without_match()) {
-      page.desertfox_host.set_mode_("visual");
+      host.set_mode_("visual");
       return;
     }
     const failed = sessions.enter_(mode);
-    if (failed) page.desertfox_host.show_toast_(failed);
+    if (failed) host.show_toast_(failed);
   },
   on_token_: (token: string): "handled" | "pass" => {
     // A click ended the visual mode, so the keymap reads this key in caret mode.
@@ -177,7 +193,7 @@ const sink_for = (mode: CaretMode) => ({
     if (find_mode.is_live_()) return find_mode.on_token_(token);
     if (mode === "caret" || !is_escape(token)) return "pass";
     // Escape in a visual mode goes back to caret mode, and the keymap never sees it.
-    page.desertfox_host.set_mode_("caret");
+    host.set_mode_("caret");
     return "handled";
   },
   live_: find_mode.is_live_,
@@ -189,7 +205,7 @@ const sink_for = (mode: CaretMode) => ({
 
 // The key layer read the target, so a find key is a plain command. A line (`:caret.find x`) runs in normal mode, where there is no session to move.
 const handle_find = (args: Record<string, unknown>): Outcome | undefined => {
-  if (!SESSION_MODES.includes(page.desertfox_host.get_mode())) return;
+  if (!SESSION_MODES.includes(host.get_mode())) return;
   const open = sessions.current_();
   if (typeof open !== "object") return no_session(open);
   last_find = { char: args.char as string, direction: (args.direction as CharFind["direction"]) ?? "forward", till: args.till === true };
@@ -225,13 +241,13 @@ const handle_move = (args: Record<string, unknown>): Outcome | undefined => {
 
 // The router shows a refusal of its own, so the answer only decides whether a sequence goes on. Visual mode ends as the command goes out.
 async function run_in_background(id: string, args: Record<string, unknown>): Promise<Outcome> {
-  const sent = browser.runtime.sendMessage({ type: "run", invocations: [{ id, args }], mode: "visual" });
-  page.desertfox_host.set_mode_("caret");
+  const sent = send_run("visual", id, args);
+  host.set_mode_("caret");
   let answer: RunResponse;
   try {
     answer = await sent;
   } catch {
-    return { ok: false, message: "DesertFox background did not answer" };
+    return refused("DesertFox background did not answer");
   }
   return answer.ok ? answer : { ok: true, cancelled: true };
 }
@@ -239,9 +255,9 @@ async function run_in_background(id: string, args: Record<string, unknown>): Pro
 const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> | undefined => {
   find_mode.end();
   const open = sessions.selected_();
-  if (typeof open === "string") return { ok: false, message: open };
+  if (typeof open === "string") return refused(open);
   const action = args.action as "yank" | "swap" | "search" | "ask" | "menu";
-  if (action === "menu") return open_menu_at_selection(open.model_, open.span_, { release_selection_: mirror.release_selection_, leave_: () => page.desertfox_host.set_mode_("normal") });
+  if (action === "menu") return open_menu_at_selection(open.model_, open.span_, { release_selection_: mirror.release_selection_, leave_: () => host.set_mode_("normal") });
   if (action === "swap") {
     open.cursor = swap_ends(open.cursor);
     paint(open);
@@ -258,8 +274,8 @@ const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> |
     args.register as string | undefined,
     {
       is_same_session_: () => sessions.is_run_(run) && is_visual(open.mode),
-      toast: page.desertfox_host.show_toast_,
-      leave_visual_: () => page.desertfox_host.set_mode_("caret"),
+      toast: host.show_toast_,
+      leave_visual_: () => host.set_mode_("caret"),
     },
     open.mode === "visual_line",
   );
@@ -271,7 +287,7 @@ const handle_object = (args: Record<string, unknown>): Outcome | undefined => {
   const open = sessions.require_("visual");
   if (typeof open !== "object") return no_session(open);
   const cursor = select_object(open.model_.text, open.cursor, args as Parameters<typeof select_object>[2], args.count as number);
-  if (!cursor) return { ok: false, message: `No ${args.object} here` };
+  if (!cursor) return refused(`No ${args.object} here`);
   open.cursor = cursor;
   open.goal_x_ = undefined;
   paint(open);
@@ -281,9 +297,9 @@ const handle_object = (args: Record<string, unknown>): Outcome | undefined => {
 const handle_open = (args: Record<string, unknown>): Outcome | Promise<Outcome> => {
   find_mode.end();
   const open = sessions.selected_();
-  if (typeof open === "string") return { ok: false, message: open };
+  if (typeof open === "string") return refused(open);
   const text = selected_text(open.model_.text, open.span_).replace(/\s+/g, " ").trim();
-  if (text === "") return { ok: false, message: "Nothing to open in the selection" };
+  if (text === "") return refused("Nothing to open in the selection");
   return run_in_background("open.url", { url: text, where: args.where });
 };
 
@@ -333,53 +349,46 @@ function follow_search(open: Session, take_match: boolean): void {
   if (landed !== undefined || open.model_ !== model_before) paint(open);
 }
 
-const found_match = (outcome: Outcome) => outcome.ok && !("cancelled" in outcome && outcome.cancelled);
-
-// A search step follows only the run it started from, so it takes the generation before its await: a mode switch to another visual run bumps the generation on the same session object.
-function follow_step(started: Session | undefined, run: number | undefined, outcome: Outcome): void {
-  if (started && sessions.is_run_(run)) follow_search(started, found_match(outcome));
-}
+const found_match = (outcome: Outcome) => outcome.ok && !(outcome as { cancelled?: true }).cancelled;
 
 // The count the router put in the args of a find command that counts itself. Absent means one.
-const counted = (args: Record<string, unknown>): number => (typeof args.count === "number" && Number.isSafeInteger(args.count) && args.count > 1 ? args.count : 1);
+const counted = (args: Record<string, unknown>): number => (Number.isSafeInteger(args.count) && (args.count as number) > 1 ? (args.count as number) : 1);
 
-// `n` and `N`: step to the match, and an open session takes its caret there. A session searches from its caret, so it first catches up with the page. Normal mode has no session.
-async function find_step(reverse: boolean, count: number): Promise<Outcome> {
+// Runs `search` from the open session, which first catches up with the page and takes its caret to the match after. Normal mode has no session. A string from `search` is its refusal.
+async function find_from_session(search: (started: Session | undefined) => Promise<Outcome> | string): Promise<Outcome> {
   find_mode.end();
   try {
     const started = sessions.current_();
-    if (typeof started === "string") return { ok: false, message: started };
+    if (typeof started === "string") return refused(started);
+    // The session follows only from the run it started in, so the generation is taken before the await: a mode switch to another visual run bumps it on the same session object.
     const run = started?.generation_;
-    const outcome = await find.step(reverse, started && started.model_.point_at_(started.cursor.caret), count);
-    follow_step(started, run, outcome);
+    const searching = search(started);
+    if (typeof searching === "string") return refused(searching);
+    const outcome = await searching;
+    if (started && sessions.is_run_(run)) follow_search(started, found_match(outcome));
     return outcome;
   } finally {
+    // A refusal releases the page text too, because `word_target` may have read it.
     release_if_idle();
   }
 }
 
-// `*` and `#`: search for the word or selection at once, and let an open session follow the match.
-// A refusal releases the page text too, because `word_target` may have read it.
-async function find_word(direction: "forward" | "backward", count: number): Promise<Outcome> {
-  find_mode.end();
-  try {
-    const started = sessions.current_();
-    if (typeof started === "string") return { ok: false, message: started };
+const caret_point = (open: Session | undefined): DomPoint | undefined => open?.model_.point_at_(open.cursor.caret);
+
+// `n` and `N`: step to the match. A session searches from its caret.
+const find_step = (reverse: boolean, count: number): Promise<Outcome> => find_from_session((started) => find.step(reverse, caret_point(started), count));
+
+// `*` and `#`: search for the word or selection at once.
+const find_word = (direction: "forward" | "backward", count: number): Promise<Outcome> =>
+  find_from_session(() => {
     const target = word_target();
-    if (typeof target === "string") return { ok: false, message: target };
-    const run = started?.generation_;
-    const outcome = await find.jump(target.pattern, direction, target.from, count);
-    follow_step(started, run, outcome);
-    return outcome;
-  } finally {
-    release_if_idle();
-  }
-}
+    return typeof target === "string" ? target : find.jump(target.pattern, direction, target.from, count);
+  });
 
 // Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
 async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promise<void> {
   try {
-    await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep), line_holds_mode_);
+    await sessions.end_search_(find.end(keep, line_holds_mode_), (open) => follow_search(open, keep), line_holds_mode_);
   } finally {
     release_if_idle();
   }
@@ -388,33 +397,32 @@ async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promi
 // A bundle may run twice, and a second run would hold fresh state next to the first.
 if (!page.desertfox_caret_ready) {
   page.desertfox_caret_ready = true;
-  page.desertfox_host.register_sink_("caret", sink_for("caret"));
-  page.desertfox_host.register_sink_("visual", sink_for("visual"));
-  page.desertfox_host.register_sink_("visual_line", sink_for("visual_line"));
+  for (const mode of SESSION_MODES as readonly CaretMode[]) host.register_sink_(mode, sink_for(mode));
+  const { register_handler_ } = host;
   // The one way into a caret mode from outside, so the mode is set only once its sink is in.
-  page.desertfox_host.register_handler_("caret.mode", (args) => page.desertfox_host.set_mode_(args.mode as CaretMode));
-  page.desertfox_host.register_handler_("caret.move", handle_move);
-  page.desertfox_host.register_handler_("caret.find", handle_find);
-  page.desertfox_host.register_handler_("visual.act", handle_act);
-  page.desertfox_host.register_handler_("visual.object", handle_object);
-  page.desertfox_host.register_handler_("visual.open", handle_open);
-  page.desertfox_host.register_handler_("find.open", (args) => {
+  register_handler_("caret.mode", (args) => host.set_mode_(args.mode as CaretMode));
+  register_handler_("caret.move", handle_move);
+  register_handler_("caret.find", handle_find);
+  register_handler_("visual.act", handle_act);
+  register_handler_("visual.object", handle_object);
+  register_handler_("visual.open", handle_open);
+  register_handler_("find.open", (args) => {
     find_mode.end();
     const direction = args.direction === "backward" ? "backward" : "forward";
     if (args.source === "word") return find_word(direction, counted(args));
     const started = sessions.current_();
-    if (typeof started === "string") return { ok: false, message: started };
+    if (typeof started === "string") return refused(started);
     return sessions.open_search_(
-      () => find.begin(direction, started?.model_.point_at_(started.cursor.caret)),
-      () => page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction }),
+      () => find.begin(direction, caret_point(started)),
+      () => host.run_command_("cmdline.open", "cmdline", { search: direction }),
       () => end_search({ keep: false }),
     );
   });
-  page.desertfox_host.register_handler_("find.next", (args) => find_step(false, counted(args)));
-  page.desertfox_host.register_handler_("find.prev", (args) => find_step(true, counted(args)));
+  register_handler_("find.next", (args) => find_step(false, counted(args)));
+  register_handler_("find.prev", (args) => find_step(true, counted(args)));
   // Called by the command line while it is open, and not by any key.
-  page.desertfox_host.register_handler_("find.live", (args) => find.update(args.text, args.report));
-  page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
-  page.desertfox_host.register_handler_("find.end", end_search);
-  page.desertfox_host.register_handler_("find.clear", () => find.clear());
+  register_handler_("find.live", (args) => find.update(args.text, args.report));
+  register_handler_("find.line_box", find.place_line);
+  register_handler_("find.end", end_search);
+  register_handler_("find.clear", find.clear);
 }

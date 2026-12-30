@@ -10,6 +10,10 @@ import { toggle_media_in } from "./media.ts";
 
 declare const browser: MessagingBrowser;
 
+const refuse: (message: string) => never = (message) => {
+  throw new RuntimeRefusal(message);
+};
+
 type ItemActWindow = { desertfox_host?: PageHostApi; desertfox_item_act_ready?: true };
 const item_act = window as unknown as ItemActWindow;
 
@@ -22,7 +26,10 @@ if (!item_act.desertfox_item_act_ready && host) {
   const current_item = async () => {
     let current: { item?: Element | undefined; link?: Element | null | undefined } = {};
     await host.run_command_("item.current", "item", { take: (item?: Element, link?: Element | null) => (current = { item, link }) });
-    if (!current.item) throw new RuntimeRefusal("No current item");
+    // What a page search found to click wins until a move draws the box, also outside every item.
+    const match_target = await host.match_target_?.(true);
+    if (match_target) (current.link = match_target), (current.item ??= match_target);
+    if (!current.item) refuse("No current item");
     return current as { item: Element; link?: Element | null | undefined };
   };
   const checked = (box: Element) => (box.matches("input") ? (box as HTMLInputElement).checked : box.getAttribute("aria-checked") === "true");
@@ -37,7 +44,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     if (args.action === "toggle_range") {
       const [items, keys = [], from = 0, to = 0, anchor = 0] = await read_list();
       const anchor_box = items?.[anchor] && checkbox_in(items[anchor]);
-      if (!anchor_box) throw new RuntimeRefusal("No checkbox in the anchor item");
+      if (!anchor_box) refuse("No checkbox in the anchor item");
       const target = !checked(anchor_box);
       let changed = 0;
       // A click moves the focus onto its box. The cursor's item held it, and the next move starts from there.
@@ -52,12 +59,14 @@ if (!item_act.desertfox_item_act_ready && host) {
       held?.focus();
       return host.show_toast_(`${changed} changed`);
     }
-    if (args.action === "open_range" || args.action === "open_background") {
+    // `open_range` or `open_background`.
+    if (/^open_/.test(args.action as string)) {
       const [items, , from = 0, to = 0, , link_of] = await read_list();
-      const [first, ...rest] = (items ? items.slice(from, to + 1).map(link_of!) : [(await current_item()).link]).filter((link) => (link as HTMLAnchorElement | null)?.href) as HTMLAnchorElement[];
-      if (!first) throw new RuntimeRefusal("No link to open");
+      const [first, ...rest] = (items ? items.slice(from, to + 1).map(link_of!) : [(await current_item()).link]).flatMap((link) => ((link as HTMLAnchorElement | null)?.href && URL.parse(link!.getAttribute("href")!, link!.baseURI)?.href) || []);
+      if (!first) refuse("No link to open");
+      // An SVG link's `href` is an object, so the attribute is read for both kinds.
       // One message per address, as a hint pick sends it, so `.` repeats none of them. The first goes last when it opens here, so the page is still there while the rest are sent.
-      for (const link of [...rest, first]) await browser.runtime.sendMessage({ type: "run", invocations: [{ id: "open.url", args: { url: link.href, where: args.action === "open_range" && link === first ? "here" : "background" } }], mode: "normal", from_hints: true });
+      for (const [index, url] of [...rest, first].entries()) await browser.runtime.sendMessage({ type: "run", invocations: [{ id: "open.url", args: { url, where: rest[index] || args.action !== "open_range" ? "background" : "here" } }], mode: "normal", from_hints: true });
       if (items) host.set_mode_("item");
       return;
     }
@@ -66,12 +75,12 @@ if (!item_act.desertfox_item_act_ready && host) {
     const clicked = toggle ? toggle_control_in(current.item, args.target as string) : (document.activeElement === tabbed && current.item.contains(tabbed) ? tabbed : current.link);
     // Media is the last step, and a site row's `target` never reaches it.
     if (!clicked && toggle && toggle_media_in(current.item, args.target as string)) return;
-    if (!clicked) throw new RuntimeRefusal(toggle ? "Nothing to toggle in this item" : "This item has no link");
+    if (!clicked) refuse(toggle ? "Nothing to toggle in this item" : "This item has no link");
     click_like_a_hint(clicked as HTMLElement);
   });
   host.register_handler_("page.item_focus", async (args) => {
     const target = next_focus((await current_item()).item, document.activeElement, args.direction as "next" | "prev", () => focusables_in(document.documentElement, host.is_editable_), host.is_editable_);
-    if (!target) throw new RuntimeRefusal("Nothing to focus");
+    if (!target) refuse("Nothing to focus");
     (tabbed = target as HTMLElement).focus();
   });
 }

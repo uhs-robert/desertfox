@@ -226,10 +226,10 @@ test("Enter clicks the Tab-focused child of the current item, and the link when 
 });
 
 // Drives the real handler with a fake host. A row is a fake item. The host answers each row's link by the row's own rule (`addresses`), as the item bundle does, while the first a[href] of the row (`first_links`, a vote link) is a different address.
-async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }) {
+async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }, match_target_?: () => unknown) {
   const sent: { url: string; where: string }[] = [];
   const events: string[] = [];
-  const row = (address: string | undefined, index: number) => ({ link: address === undefined ? undefined : { href: address }, matches: () => false, querySelector: () => ({ href: range.first_links?.[index] ?? "https://first-link/" }) });
+  const row = (address: string | undefined, index: number) => ({ link: address === undefined ? undefined : { href: address, getAttribute: () => address, baseURI: "https://page/" }, matches: () => false, querySelector: () => ({ href: range.first_links?.[index] ?? "https://first-link/" }) });
   const rows = range.addresses.map(row);
   const link_of = (item: (typeof rows)[number]) => item.link;
   const handlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
@@ -237,11 +237,12 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
     register_handler_: (id: string, handler: (args: Record<string, unknown>) => Promise<unknown>) => handlers.set(id, handler),
     run_command_: (id: string, _bundle: string, args: { take: (...taken: unknown[]) => void }) => {
       if (id === "item.range" && mode === "item_visual") args.take(rows, rows.map((_, index) => `i${index}`), range.from, range.to, range.from, link_of);
-      if (id === "item.current") args.take(rows[range.from], link_of(rows[range.from]!));
+      if (id === "item.current") args.take(rows[range.from], rows[range.from] && link_of(rows[range.from]!));
       return Promise.resolve({ ok: true });
     },
     set_mode_: (next: string) => events.push(`mode ${next}`),
     show_toast_: () => {},
+    match_target_,
   };
   const globals = globalThis as Record<string, unknown>;
   globals.window = { desertfox_host: host };
@@ -414,4 +415,19 @@ test("an item that is itself a custom-player host finds the video in its own sha
   const item = { querySelectorAll: () => [], openOrClosedShadowRoot: { querySelectorAll: () => [inner] }, shadowRoot: null };
   assert.equal(toggle_media_in(item as unknown as Element), true);
   assert.deepEqual(log, ["play inner"]);
+});
+
+test("what a page search found stands in for the item's link, and for the item outside every item, and a held Enter refuses with no message", async () => {
+  // An SVG link: its `href` is an object, and only the attribute holds the address, here a relative one.
+  const match = { href: { baseVal: "match" }, getAttribute: () => "match", baseURI: "https://page/" };
+  const in_item = await run_open("open_background", "item", { addresses: ["https://a/"], from: 0, to: 0 }, () => match);
+  assert.deepEqual(in_item.sent, [{ url: "https://page/match", where: "background" }]);
+  const outside = await run_open("open_background", "item", { addresses: [], from: 0, to: 0 }, () => match);
+  assert.deepEqual(outside.sent, [{ url: "https://page/match", where: "background" }]);
+  const held = await run_open("open_background", "item", { addresses: ["https://a/"], from: 0, to: 0 }, () => {
+    throw new Error("");
+  });
+  assert.deepEqual([held.sent, held.outcome], [[], ""]);
+  const none = await run_open("open_background", "item", { addresses: ["https://a/"], from: 0, to: 0 }, () => undefined);
+  assert.deepEqual(none.sent, [{ url: "https://a/", where: "background" }]);
 });

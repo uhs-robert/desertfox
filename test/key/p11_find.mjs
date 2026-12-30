@@ -599,4 +599,534 @@ export async function run_cases(context) {
     expect(await in_active_tab(READ_FIELD_STATE) === FIELD_STATE_AT_START, `Escape left the input focused: ${await in_active_tab(READ_FIELD_STATE)}`);
     await expect_find_leaves_fields_alone(page_id);
   });
+
+  // The link that holds the focus, by id, in open and closed roots too, and "" for the page itself.
+  const focused_link = () => in_active_tab(`(() => { let at = document.activeElement; while (at?.openOrClosedShadowRoot?.activeElement) at = at.openOrClosedShadowRoot.activeElement; return at?.localName === "a" ? at.id : at === document.body ? "" : at?.localName; })()`);
+  const wait_focus = (wanted, what) => poll_reads(focused_link, (read) => read === wanted, what);
+  const SHIFT_ENTER = ["-M", "shift", "-k", "Return", "-m", "shift"];
+  const CTRL_ENTER = ["-M", "ctrl", "-k", "Return", "-m", "ctrl"];
+  const opened = (id) => (event) => event.type === "tree_read" && event.page_id === id;
+  const OPEN_SETTLE_MS = 1000;
+  const search_for = async (page_id, text) => {
+    await open_page("find_link", page_id, { new_tab: true });
+    await type_search(`/${text}`);
+    await wait_highlights((read) => read.top_current.length === 1, `the match of ${text}`);
+  };
+  // Nothing opened from the page, here or in a tab, and it is still the page of the active tab.
+  const expect_nothing_opened = async (mark, page_id, what) => {
+    await sleep(OPEN_SETTLE_MS);
+    const other = events.slice(mark).find((event) => event.type === "tree_read" && event.page_id?.startsWith(`${page_id}_`));
+    expect(!other, `${what} opened ${other?.page_id}`);
+    expect((await in_active_tab("document.title")).includes(page_id), `${what} left the page`);
+  };
+  const expect_still_active = async (page_id) => expect((await in_active_tab("location.pathname + location.search")).endsWith(`find_link?id=${page_id}`), "the new tab came to the front");
+
+  await run_case("Enter ends a search on a link and focuses it, and a second Enter 100 ms later opens it", async () => {
+    const page_id = "find_link_enter";
+    await search_for(page_id, "kilo");
+    const mark = events.length;
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    if (shot_dir) await take_shot(`${shot_dir}/find-link-focus.png`);
+    await expect_nothing_opened(mark, page_id, "the first Enter");
+    await press_keys(...ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "the second Enter to open the link");
+
+    await search_for("find_link_quick", "kilo");
+    const mark_quick = events.length;
+    await press_keys(...ENTER, "-s", "100", ...ENTER);
+    await wait_event(mark_quick, opened("find_link_quick_one"), "a quick second Enter to open the link");
+  });
+
+  await run_case("holding the Enter that ends a search does not open the link", async () => {
+    const page_id = "find_link_held";
+    await search_for(page_id, "kilo");
+    const mark = events.length;
+    await press_keys("-P", "Return", "-s", "1500", "-p", "Return");
+    await wait_focus("one", "the link of the match to hold the focus");
+    await expect_nothing_opened(mark, page_id, "the held Enter");
+    await press_keys(...ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "a new Enter to open the link");
+  });
+
+  await run_case("Shift+Enter on the match's link opens a background tab and the page does not hear it, and Ctrl+Enter stays Firefox's own", async () => {
+    const page_id = "find_link_tab";
+    await search_for(page_id, "kilo");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    const windows = () => evaluate_in_background(rdp, extension_id, "browser.windows.getAll().then((all) => all.length)");
+    const windows_before = await windows();
+    let mark = events.length;
+    await press_keys(...SHIFT_ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "Shift+Enter to open the link");
+    await expect_still_active(page_id);
+    expect((await windows()) === windows_before, "Shift+Enter opened a window");
+    expect((await in_active_tab("document.documentElement.dataset.heard")) === "", "the page heard Shift+Enter");
+    mark = events.length;
+    await press_keys(...CTRL_ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "Ctrl+Enter to open the link");
+    await expect_still_active(page_id);
+    expect((await in_active_tab("document.documentElement.dataset.heard")) === "ctrl ", "Ctrl+Enter did not reach the page");
+  });
+
+  await run_case("n and N move the focus with the match: off a link, into open and closed roots, not into a frame, and with no scroll of its own", async () => {
+    const page_id = "find_link_steps";
+    await search_for(page_id, "kilo");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the first link to hold the focus");
+    let mark = events.length;
+    await press_keys("n");
+    await wait_focus("", "the focus to leave the link at a match outside any link");
+    await press_keys(...ENTER);
+    await expect_nothing_opened(mark, page_id, "Enter on a match outside any link");
+    await press_keys("n");
+    await wait_focus("open", "the link in the open root to hold the focus");
+    await press_keys("n");
+    await wait_focus("closed", "the link in the closed root to hold the focus");
+    await press_keys("n");
+    await wait_highlights((read) => current_of(read) === "kilo frame", "the match in the frame");
+    await wait_focus("", "the focus to stay out of the frame");
+    await press_keys("n");
+    await wait_focus("far", "the link far below to hold the focus");
+    const placed = await in_active_tab(`(() => { const box = document.getElementById("far").getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`);
+    expect(placed, "the link far below is out of view");
+    await press_keys("N", "N");
+    await wait_focus("closed", "N to go back to the closed root");
+    mark = events.length;
+    await press_keys(...ENTER);
+    await wait_event(mark, opened(`${page_id}_closed`), "Enter to open the link in the closed root");
+  });
+
+  await run_case("Enter opens a link in an open shadow root", async () => {
+    const page_id = "find_link_root";
+    await search_for(page_id, "kilo open");
+    await press_enter_and_wait_for_close();
+    await wait_focus("open", "the link in the open root to hold the focus");
+    const mark = events.length;
+    await press_keys(...ENTER);
+    await wait_event(mark, opened(`${page_id}_open`), "Enter to open the link in the open root");
+  });
+
+  await run_case("a search typed inside a frame, with its line in the top page, focuses the frame's link, and Enter opens it there", async () => {
+    const page_id = "find_link_in_frame";
+    await open_page("find_link", page_id, { new_tab: true });
+    await in_active_tab(`document.getElementById("frame").contentWindow.focus(); 0`);
+    await poll_until("the frame to show its FRAME badge", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? ""`)).includes("FRAME"));
+    await type_search("/kilo");
+    await wait_highlights((read) => read.frame_current.length === 1 && read.top_all.length === 0, "the match of the frame's own search");
+    await press_enter_and_wait_for_close();
+    const in_frame = (code) => in_active_tab(`(() => { const inner = document.getElementById("frame").contentDocument; return ${code}; })()`);
+    await poll_reads(() => in_frame("inner.hasFocus() && inner.activeElement.id"), (read) => read === "frame", "the frame's link to hold the focus");
+    await press_keys(...ENTER);
+    await poll_reads(() => in_frame("inner.location.search"), (read) => read === `?id=${page_id}_frame`, "Enter to open the link in the frame");
+  });
+
+  await run_case("a search for ordinary text focuses nothing, and neither does a match that only ends in a link", async () => {
+    const page_id = "find_link_text";
+    for (const text of ["kilo plain", "before kilo"]) {
+      await search_for(page_id, text);
+      const mark = events.length;
+      await press_enter_and_wait_for_close();
+      await press_keys(...ENTER);
+      await expect_nothing_opened(mark, page_id, `Enter after a search for ${text}`);
+      expect((await focused_link()) === "", `the search for ${text} moved the focus`);
+    }
+  });
+
+  await run_case("Escape after the search takes the focus off the link, so Enter opens nothing", async () => {
+    const page_id = "find_link_escape";
+    await search_for(page_id, "kilo");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    const mark = events.length;
+    await press_keys(...ESCAPE);
+    await wait_focus("", "Escape to take the focus off the link");
+    await press_keys(...ENTER);
+    await expect_nothing_opened(mark, page_id, "Enter after Escape");
+  });
+
+  await run_case("in caret mode a search focuses no link, and Enter opens nothing", async () => {
+    const page_id = "find_link_caret";
+    await open_page("find_link", page_id, { new_tab: true });
+    const mark = events.length;
+    await press_keys("v");
+    await wait_event(mark, badge_is(page_id, "CARET"), "the CARET badge");
+    await type_search("/kilo");
+    await press_enter_and_wait_for_close();
+    await press_keys("n", "N");
+    await wait_highlights((read) => current_of(read).startsWith("kilo"), "the match");
+    expect((await focused_link()) === "", "the search took the focus in caret mode");
+    await press_keys(...ENTER);
+    await expect_nothing_opened(mark, page_id, "Enter in caret mode");
+  });
+
+  await run_case("after a search that finds nothing or ends with Escape, and after n once the match left the page, Enter opens no old link", async () => {
+    const page_id = "find_link_nowhere";
+    await search_for(page_id, "kilo one");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    await in_active_tab(`document.getElementById("one").textContent = "gone"; 0`);
+    const mark = events.length;
+    await press_keys("n");
+    await wait_toast(/Not found/, "n to find nothing");
+    await wait_focus("", "the focus to leave the old link");
+    await press_keys(...ENTER);
+    await expect_nothing_opened(mark, page_id, "Enter after n found nothing");
+    for (const [text, end] of [["nowhere", ENTER], ["kilo", ESCAPE]]) {
+      const frame_page = `find_link_nowhere_${text}`;
+      await open_page("find_link", frame_page, { new_tab: true });
+      await in_active_tab(`document.getElementById("frame").contentWindow.focus(); 0`);
+      await poll_until("the frame to show its FRAME badge", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? ""`)).includes("FRAME"));
+      const frame_focus = () => in_active_tab(`(() => { const inner = document.getElementById("frame").contentDocument; return inner.hasFocus() && inner.activeElement.id; })()`);
+      await type_search("/kilo");
+      await wait_highlights((read) => read.frame_current.length === 1, "the match in the frame");
+      await press_enter_and_wait_for_close();
+      await poll_reads(frame_focus, (read) => read === "frame", "the frame's link to hold the focus");
+      await type_search(`/${text}`);
+      await press_keys(...end);
+      await wait_cmdline((line) => !line.open, "the search line to close");
+      await poll_reads(frame_focus, (read) => read === "", "the frame to hold the focus with no link");
+      await press_keys(...ENTER);
+      await sleep(OPEN_SETTLE_MS);
+      expect((await in_active_tab(`document.getElementById("frame").contentDocument.location.href`)) === "about:srcdoc", `Enter after /${text} opened the old link`);
+    }
+  });
+
+  await run_case("Shift+Enter stays taken after another tab was shown, and is Firefox's once the focus has left the link and come back", async () => {
+    const page_id = "find_link_return";
+    await search_for(page_id, "kilo");
+    await press_enter_and_wait_for_close();
+    await wait_focus("one", "the link of the match to hold the focus");
+    const tab_id = await evaluate_in_background(rdp, extension_id, "browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab.id)");
+    const show = (code) => evaluate_in_background(rdp, extension_id, code);
+    const other = await show("browser.tabs.create({ url: 'about:blank' }).then((tab) => tab.id)");
+    await sleep(500);
+    await show(`browser.tabs.update(${tab_id}, { active: true }).then(() => browser.tabs.remove(${other})).then(() => true)`);
+    await poll_until("the page to hold the focus again", () => in_active_tab("document.hasFocus() && document.activeElement.id === 'one'"));
+    let mark = events.length;
+    await press_keys(...SHIFT_ENTER);
+    await wait_event(mark, opened(`${page_id}_one`), "Shift+Enter to open the link");
+    await expect_still_active(page_id);
+    // Stands in for Firefox's new window: the page hears the key only when DesertFox leaves it, and cancels it.
+    await in_active_tab(`document.addEventListener("keydown", (event) => event.shiftKey && event.key === "Enter" && event.preventDefault()); document.activeElement.blur(); document.getElementById("one").focus(); 0`);
+    mark = events.length;
+    await press_keys(...SHIFT_ENTER);
+    await poll_until("the page to hear Shift+Enter", async () => (await in_active_tab("document.documentElement.dataset.heard")) === "shift ");
+    await expect_nothing_opened(mark, page_id, "Shift+Enter on a link the search no longer holds");
+  });
+
+  // Item mode on ten cards, with a second link in card 3 and a link above the list. The box stands on card 0.
+  const open_item_page = async (page_id) => {
+    await open_page("item_list", page_id, { new_tab: true });
+    await in_active_tab(`(() => {
+      const add = (id, parent, first) => { const link = Object.assign(document.createElement("a"), { id, href: "#" + id, textContent: "extra " + id }); first ? parent.prepend(link) : parent.append(link); };
+      add("side", document.querySelectorAll(".card")[3]);
+      add("outside", document.body, true);
+      return true;
+    })()`);
+    await press_keys("I");
+    await wait_focus("c0", "the first item to hold the focus");
+  };
+  const search_in_items = async (text) => {
+    await type_search(`/${text}`);
+    await wait_highlights((read) => read.top_current.length === 1, `the match of ${text}`);
+    await press_enter_and_wait_for_close();
+  };
+  const hash = () => in_active_tab("location.hash");
+  const wait_hash = (wanted, what) => poll_reads(hash, (read) => read === wanted, what);
+  const item_badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? ""`);
+
+  await run_case("in item mode Enter opens the link the search landed on, in an item or outside every item, and j gives Enter back to the item", async () => {
+    await open_item_page("find_item_enter");
+    await search_in_items("extra side");
+    await wait_focus("side", "the second link of the item to hold the focus");
+    expect((await item_badge()) === "ITEM" && (await hash()) === "", "the search left item mode or opened something");
+    if (shot_dir) await take_shot(`${shot_dir}/find-link-item.png`);
+    await press_keys(...ENTER);
+    await wait_hash("#side", "Enter to open the match's link");
+    await press_keys("j");
+    await wait_focus("c4", "j to go on from the match's item");
+    await press_keys(...ENTER);
+    await wait_hash("#c4", "Enter to open the item in the box");
+    await search_in_items("extra outside");
+    await wait_focus("outside", "the link above the list to hold the focus");
+    await press_keys(...ENTER);
+    await wait_hash("#outside", "Enter to open the link outside every item");
+    await search_in_items("number");
+    const first = Number((await poll_reads(focused_link, (read) => /^c\d$/.test(read), "the search to land on a title")).slice(1));
+    await press_keys("n");
+    await wait_focus(`c${first + 1}`, "n to land on the next title");
+    await press_keys(...ENTER);
+    await wait_hash(`#c${first + 1}`, "Enter to open the title n landed on");
+  });
+
+  await run_case("in item mode Shift+Enter and Ctrl+Enter open the match's link in a background tab, and a held Enter opens nothing", async () => {
+    const page_id = "find_item_tab";
+    await open_item_page(page_id);
+    const tab_with = (end) => evaluate_in_background(rdp, extension_id, `browser.tabs.query({}).then((tabs) => tabs.filter((tab) => tab.url.endsWith(${JSON.stringify(end)}) && !tab.active).length)`);
+    await type_search("/extra side");
+    await wait_highlights((read) => read.top_current.length === 1, "the match");
+    await press_keys("-P", "Return", "-s", "1500", "-p", "Return");
+    await wait_focus("side", "the match's link to hold the focus");
+    await sleep(300);
+    expect((await hash()) === "", `the held Enter opened ${await hash()}`);
+    for (const [name, keys, count] of [["Shift+Enter", SHIFT_ENTER, 1], ["Ctrl+Enter", CTRL_ENTER, 2]]) {
+      await press_keys(...keys);
+      await poll_until(`${name} to open the link in a background tab`, async () => (await tab_with(`${page_id}#side`)) === count);
+      expect((await hash()) === "" && (await focused_link()) === "side", `${name} changed the page`);
+    }
+  });
+
+  await run_case("in item mode Enter opens the item when the match is in no link, and after Escape on the line, and Escape after the search ends the mode", async () => {
+    await open_item_page("find_item_plain");
+    await search_in_items("extra side");
+    await wait_focus("side", "the match's link to hold the focus");
+    await search_in_items("snippet 5");
+    await wait_focus("", "the focus to leave the old link");
+    await press_keys(...ENTER);
+    await wait_hash("#c0", "Enter to open the last item");
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const boxed = await focused_link();
+    await type_search("/extra side");
+    await wait_highlights((read) => read.top_current.length === 1, "the match");
+    await press_keys(...ESCAPE);
+    await wait_cmdline((line) => !line.open, "the search line to close after Escape");
+    expect((await item_badge()) === "ITEM", "Escape on the line left item mode");
+    await press_keys(...ENTER);
+    await wait_hash(`#${boxed}`, "Enter to open the item after Escape on the line");
+    await search_in_items("extra side");
+    await wait_focus("side", "the match's link to hold the focus");
+    await press_keys(...ESCAPE);
+    await poll_until("normal mode after Escape", async () => (await item_badge()) !== "ITEM");
+    await press_keys(...ENTER);
+    await sleep(500);
+    expect((await hash()) === `#${boxed}`, `Enter after Escape opened ${await hash()}`);
+  });
+
+  // One `n`, told by its toast ("2 of 4"), and the id of the link that holds the focus after it.
+  const press_and_wait_for_focus_step = async (seen) => {
+    const before = await in_active_tab(READ_TOAST);
+    await press_keys("n");
+    await poll_until("the toast of the step", async () => (await in_active_tab(READ_TOAST)) !== before);
+    seen.push(await focused_link());
+  };
+
+  // The number of item boxes on screen, in the closed root of the overlay.
+  const boxes_shown = () => in_active_tab(`[...document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-item-box") ?? [])]).filter((box) => box.checkVisibility({ visibilityProperty: true }) && box.getBoundingClientRect().width > 0).length`);
+
+  await run_case("in item mode a j that moves no box leaves the box and Enter with the found link below the list", async () => {
+    await open_item_page("find_item_footer");
+    await in_active_tab(`(() => {
+      const gap = Object.assign(document.createElement("div"), { style: "height:3000px" });
+      document.body.append(gap, Object.assign(document.createElement("a"), { id: "footer", href: "#footer", textContent: "extra footer" }));
+      return true;
+    })()`);
+    await search_in_items("extra footer");
+    await wait_focus("footer", "the footer link to hold the focus");
+    await in_active_tab("scrollTo(0, document.documentElement.scrollHeight); 0");
+    await press_keys("j");
+    await sleep(500);
+    expect((await focused_link()) === "footer" && (await boxes_shown()) === 1, "j moved the focus or took the box off the link");
+    await press_keys(...ENTER);
+    await wait_hash("#footer", "Enter to open the link with the focus ring");
+  });
+
+  await run_case("in item mode n onto plain text keeps the box and the focus of the current item, which Enter opens", async () => {
+    await open_item_page("find_item_box");
+    await search_in_items("snippet");
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const boxed = await focused_link();
+    await poll_until("the box to show", async () => (await boxes_shown()) === 1);
+    await press_and_wait_for_new_current("n");
+    await sleep(500);
+    expect((await boxes_shown()) === 1 && (await focused_link()) === boxed, "n took the box or the focus off the item");
+    await press_keys(...ENTER);
+    await wait_hash(`#${boxed}`, "Enter to open the boxed item");
+  });
+
+  await run_case("in item mode n through links and then onto plain text gives the focus back to the current item, which Enter opens", async () => {
+    await open_item_page("find_item_through");
+    await in_active_tab(`(() => {
+      const cards = document.querySelectorAll(".card span");
+      cards[1].innerHTML = cards[2].innerHTML = '<a href="#other">tango</a>';
+      cards[0].textContent = cards[3].textContent = "tango";
+      return true;
+    })()`);
+    await type_search("/tango");
+    await wait_highlights((read) => total_painted(read) === 4, "the four matches");
+    await press_enter_and_wait_for_close();
+    await press_keys("j");
+    await poll_reads(focused_link, (read) => /^c\d$/.test(read), "j to land on an item");
+    const item = await focused_link();
+    const seen = [];
+    for (let step = 0; step < 4; step++) {
+      await press_and_wait_for_focus_step(seen);
+    }
+    expect(seen.join() === `,,${item},${item}`, `the focus went through ${JSON.stringify(seen)}`);
+    await press_keys(...ENTER);
+    await wait_hash(`#${item}`, "Enter to open the current item");
+  });
+
+  const focused_id = () => in_active_tab(`document.activeElement === document.body ? "" : document.activeElement.id`);
+  const wait_focused_id = (wanted) => poll_reads(focused_id, (read) => read === wanted, `the focus on ${wanted || "the page"}`);
+  const clicked = async () => (await in_active_tab("document.documentElement.dataset.clicked")).trim();
+  const CLICK_SETTLE_MS = 400;
+  // Searches for "kilo <word>" and ends the line with Enter.
+  const search_target = async (word) => {
+    await in_active_tab(`document.documentElement.dataset.clicked = ""; 0`);
+    await type_search(`/kilo ${word}`);
+    await wait_highlights((read) => read.top_current.length === 1, `the match of ${word}`);
+    await press_enter_and_wait_for_close();
+  };
+
+  await run_case("Enter after a search clicks what f clicks: a button, a summary, a role, a card, the button in it and a label", async () => {
+    await open_page("find_target", "find_target_kinds", { new_tab: true });
+    for (const [word, target] of [["btn", "btn"], ["sum", "sum"], ["role", "role"], ["tab", "tab"], ["card", "card"], ["inner", "inner"], ["pointer", "pointer"], ["held", "held"], ["label", "label"]]) {
+      await search_target(word);
+      await wait_focused_id(target);
+      await sleep(CLICK_SETTLE_MS);
+      expect((await clicked()) === "", `the first Enter clicked ${await clicked()} for ${word}`);
+      if (word === "role") {
+        if (shot_dir) await take_shot(`${shot_dir}/find-target-role.png`);
+        await press_keys(...SHIFT_ENTER);
+        await sleep(CLICK_SETTLE_MS);
+        expect(!(await clicked()).includes("role"), "Shift+Enter clicked an element that is no link");
+        await in_active_tab(`document.documentElement.dataset.clicked = ""; 0`);
+      }
+      await press_keys(...ENTER);
+      await poll_reads(clicked, (read) => read !== "", `Enter to click ${target}`);
+      await sleep(CLICK_SETTLE_MS);
+      expect((await clicked()) === target, `Enter clicked ${await clicked()} and not ${target} once`);
+      if (word !== "label") await press_keys(...ESCAPE);
+    }
+    expect(await in_active_tab(`document.getElementById("fold").open`), "the summary did not open its details");
+    await wait_focused_id("field");
+    await press_keys(...ESCAPE);
+    await wait_focused_id("");
+    expect((await in_active_tab(`document.querySelectorAll('#role[tabindex], #card[tabindex], #pointer[tabindex], #label[tabindex]').length`)) === 0, "a tabindex stayed on the page");
+  });
+
+  await run_case("a search on a disabled button, a panel that only takes the focus or a card with its own button focuses and clicks nothing", async () => {
+    await open_page("find_target", "find_target_none", { new_tab: true });
+    for (const word of ["off", "panel", "loose", "plain"]) {
+      await search_target(word);
+      await sleep(CLICK_SETTLE_MS);
+      expect((await focused_id()) === "", `${word} took the focus`);
+      await press_keys(...ENTER);
+      await sleep(CLICK_SETTLE_MS);
+      expect((await clicked()) === "", `Enter on ${word} clicked ${await clicked()}`);
+    }
+  });
+
+  await run_case("n goes from a link to a button to plain text, and a held Enter presses no button", async () => {
+    await open_page("find_target", "find_target_steps", { new_tab: true });
+    await search_target("link");
+    await wait_focused_id("link");
+    await type_search("/kilo");
+    await wait_highlights((read) => read.top_all.length > 5, "the matches");
+    await press_enter_and_wait_for_close();
+    for (const wanted of ["link", "btn", ""]) {
+      if (wanted !== "link" || (await focused_id()) !== "link") await press_keys("n");
+      await wait_focused_id(wanted);
+    }
+    await press_keys(...ENTER);
+    await sleep(CLICK_SETTLE_MS);
+    expect((await clicked()) === "", `Enter on plain text clicked ${await clicked()}`);
+    for (const word of ["btn", "role"]) {
+      await type_search(`/kilo ${word}`);
+      await sleep(CLICK_SETTLE_MS);
+      await press_keys("-P", "Return", "-s", "1500", "-p", "Return");
+      await wait_focused_id(word);
+      await sleep(CLICK_SETTLE_MS);
+      expect((await clicked()) === "", `the held Enter clicked ${await clicked()}`);
+    }
+  });
+
+  await run_case("a search typed inside a frame, with its line in the top page, marks a clickable box of the frame, and Enter clicks it once", async () => {
+    await open_page("find_target", "find_target_frame", { new_tab: true });
+    await in_active_tab(`(() => {
+      const frame = Object.assign(document.createElement("iframe"), { id: "nested", src: "/find_target?id=find_target_nested", style: "width:700px;height:500px" });
+      document.body.prepend(frame);
+      return new Promise((resolve) => (frame.onload = () => resolve(true)));
+    })()`);
+    const in_nested = (code) => in_active_tab(`(() => { const inner = document.getElementById("nested").contentDocument; return ${code}; })()`);
+    await in_active_tab(`document.getElementById("nested").contentWindow.focus(); 0`);
+    await poll_until("the frame to show its FRAME badge", async () => (await item_badge()).includes("FRAME"));
+    await press_keys("/kilo role");
+    await sleep(CLICK_SETTLE_MS);
+    await press_enter_and_wait_for_close();
+    await poll_reads(() => in_nested("inner.hasFocus() && inner.activeElement.id"), (read) => read === "role", "the box in the frame to hold the focus");
+    await poll_reads(() => in_nested(`[...inner.documentElement.children].filter((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-item-box")).length`), (read) => read === 1, "the focus mark in the frame");
+    await press_keys(...ENTER);
+    await poll_reads(() => in_nested("inner.documentElement.dataset.clicked"), (read) => read === "role ", "Enter to click the box in the frame");
+  });
+
+  await run_case("in item mode the box goes to a found button, Enter presses it, and another key under a held Enter does not", async () => {
+    await open_item_page("find_item_button");
+    await in_active_tab(`(() => {
+      const card = document.querySelectorAll(".card")[3];
+      card.append(Object.assign(document.createElement("button"), { id: "press", textContent: "extra press", onclick: () => (location.hash = "pressed") }));
+      return true;
+    })()`);
+    const box_is_on = (id) => poll_until(`the box on ${id}`, () => in_active_tab(`(() => {
+      const [box] = [...document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-item-box") ?? [])]);
+      const at = document.getElementById("${id}").getBoundingClientRect();
+      const drawn = box?.getBoundingClientRect();
+      return !!drawn && Math.abs(drawn.left - at.left) < 2 && Math.abs(drawn.width - at.width) < 2 && Math.abs(drawn.top - at.top) < 2;
+    })()`));
+    await type_search("/extra press");
+    await sleep(CLICK_SETTLE_MS);
+    await press_keys("-P", "Return", "-s", "900", "-k", "x", "-s", "900", "-p", "Return");
+    await wait_focused_id("press");
+    await sleep(CLICK_SETTLE_MS);
+    expect((await hash()) === "", `the held Enter opened ${await hash()}`);
+    await box_is_on("press");
+    if (shot_dir) await take_shot(`${shot_dir}/find-item-button.png`);
+    await press_keys(...ENTER);
+    await wait_hash("#pressed", "Enter to press the button");
+    await press_keys("j");
+    await wait_focus("c4", "j to go on from the button's item");
+    await press_keys("k");
+    await wait_focus("c3", "k to go back");
+    await search_in_items("extra side");
+    await wait_focus("side", "the second link of the item to hold the focus");
+    await box_is_on("side");
+  });
+
+  await run_case("in item mode holding the Enter that presses a found button presses it once, and a new Enter presses it again", async () => {
+    await open_item_page("find_item_hold");
+    await in_active_tab(`(() => {
+      const root = document.documentElement;
+      root.dataset.presses = "0";
+      const button = (id) => Object.assign(document.createElement("button"), { id, textContent: "extra " + id, onclick: () => (root.dataset.presses = String(Number(root.dataset.presses) + 1)) });
+      document.querySelectorAll(".card")[3].append(button("press"));
+      document.body.prepend(button("above"));
+      return true;
+    })()`);
+    const presses = async () => Number(await in_active_tab("document.documentElement.dataset.presses"));
+    let expected = 0;
+    for (const id of ["press", "above"]) {
+      await search_in_items(`extra ${id}`);
+      await wait_focused_id(id);
+      for (const [name, keys] of [["holding Enter", ["-P", "Return", "-s", "1500", "-p", "Return"]], ["a new Enter", ENTER]]) {
+        await press_keys(...keys);
+        await sleep(CLICK_SETTLE_MS);
+        expected++;
+        expect((await presses()) === expected, `${await presses()} presses after ${name} on ${id}, not ${expected}`);
+      }
+    }
+  });
+
+  await run_case("in item mode a j that scrolls a long item takes the focus back from a found link with the box", async () => {
+    await open_item_page("find_item_long");
+    await in_active_tab(`document.querySelectorAll(".card")[3].style.height = "3000px"; 0`);
+    await search_in_items("extra side");
+    await wait_focus("side", "the link in the long item to hold the focus");
+    await press_keys("j");
+    await wait_focus("c3", "the item's own link to take the focus");
+    await press_keys(...ENTER);
+    await wait_hash("#c3", "Enter to open the item");
+  });
 }

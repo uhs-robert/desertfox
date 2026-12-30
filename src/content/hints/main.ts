@@ -7,7 +7,7 @@ import type { PageHostApi } from "../bundle_host.ts";
 import { is_hovering, unhover } from "../lib/hover.ts";
 import { ask_for_context_menu } from "../lib/context_menu.ts";
 import type { ImageRequest } from "../lib/actions.ts";
-import { click_like_a_hint, enter_frame, has_usable_address, is_inside_link, is_media, OPEN_PLACES, perform, starts_mode, takes_typing } from "../lib/actions.ts";
+import { click_like_a_hint, enter_frame, focus_and_mark, has_usable_address, is_inside_link, is_media, OPEN_PLACES, perform, starts_mode, takes_typing } from "../lib/actions.ts";
 import { click_first_shown } from "./click_first.ts";
 import { is_shown } from "../shown.ts";
 import type { ModeAction, HintAction, Place } from "../lib/actions.ts";
@@ -16,7 +16,7 @@ import { prompt_pick } from "./prompt_line.ts";
 import { collect_pick } from "./collect_copy.ts";
 import { copy_yank } from "../../shared/copy/copy_text.ts";
 import { keeps_narrowing, drop_targets_of } from "../lib/drop_targets.ts";
-import { box_of, list_targets, pick_target_of, collect, drop_off_screen, is_element_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
+import { box_of, list_targets, pick_target_of, clickable_around, collect, drop_off_screen, is_element_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
 import type { Found, HintFilter, SiteSelectors } from "../lib/candidates.ts";
 import { clean_letters, item_first, keep_labels, narrow } from "../../shared/hints/labels.ts";
 import { create_picker, is_text_key } from "../../shared/hints/pick.ts";
@@ -51,7 +51,15 @@ declare const browser: MessagingBrowser;
 type HintsWindow = { desertfox_host: PageHostApi; desertfox_hints_ready?: true; desertfox_pick_target?: Element; desertfox_content_loaded?: true | (() => void) };
 const page = window as unknown as HintsWindow;
 
+// Read at each use, because a frame's content script can start after the bundle ran.
+const host_of_page = () => page.desertfox_host;
+// Named as the API is, because a test reads the message types out of each `sendMessage` call.
+const sendMessage: typeof browser.runtime.sendMessage = (message) => browser.runtime.sendMessage(message);
 const done: Outcome = { ok: true };
+// A view of its own, so a notice does not wipe the labels that rapid mode shows.
+const show_message = (...shown: Parameters<HintView["show_message_"]>) => create_view().show_message_(...shown);
+// Done, or failed with the message of a refusal.
+const outcome_of = (message: string | undefined): Outcome => (message === undefined ? done : { ok: false, message });
 const cancelled_outcome: Outcome = { ok: true, cancelled: true };
 
 type Session = {
@@ -145,10 +153,10 @@ function windows_of(found: Found[]): Window[] {
 }
 
 // A double-click skips links. Opening in another place needs an address, and an inline one cannot open. The images filter always needs one, so no label promises an image that a copy or an open cannot use.
-function find_candidates(filter: HintFilter, custom_selector: string | undefined, action: HintAction, site_selectors: SiteSelectors, drop_source: Element | undefined, only_in_view = true): Found[] {
+function find_candidates(filter: HintFilter, custom_selector: string | undefined, action: HintAction, site_selectors: SiteSelectors, drop_source: Element | undefined, only_in_view = true, root: ParentNode = document): Found[] {
   const opens_elsewhere = OPEN_PLACES.includes(action);
   const with_background = filter === "images";
-  const found = with_site_selectors(document, filter, collect(document, query_for(filter, custom_selector, drop_source), weak_test_for(filter), only_in_view), site_selectors, only_in_view);
+  const found = with_site_selectors(root, filter, collect(root, query_for(filter, custom_selector, drop_source), weak_test_for(filter), only_in_view), site_selectors, only_in_view);
   const outside_links = action === "double_click" ? found.filter((item) => !is_inside_link(item.element)) : found;
   return outside_links.filter((item) => (!opens_elsewhere && !with_background) || has_usable_address(item.element as HTMLElement, with_background, opens_elsewhere));
 }
@@ -163,7 +171,7 @@ async function current_item(media_mode: boolean, player?: Element): Promise<Elem
     return video && find_player(video).player;
   }
   let item: Element | undefined;
-  await page.desertfox_host.run_command_("item.current", "item", { take: (found: Element | undefined) => (item = found) });
+  await host_of_page().run_command_("item.current", "item", { take: (found: Element | undefined) => (item = found) });
   return item;
 }
 
@@ -196,7 +204,7 @@ const yank_deps = (register: string | undefined): YankDeps => ({
   keep_present_: keep_present_found,
   keep_in_view_: (found) => keep_visible_ones(drop_off_screen(found), "links"),
   copy: (text) => copy_yank(navigator.clipboard, text, register),
-  show_message_: (message) => create_view().show_message_(message),
+  show_message_: (message) => show_message(message),
 });
 
 // Read when the hints are built, because a pick copies without waiting.
@@ -221,14 +229,14 @@ const parses_as_selector = (selector: string): boolean => {
 const SITE_SELECTORS_WAIT_MS = 2000;
 
 // Asked at every `hint.run`, so a settings edit or a new address applies from the next run on. A rapid session keeps what its run read.
-// A selector that does not parse drops out with one notice for the run, and the rest still apply.
-async function read_site_selectors(show_toast: (message: string) => void): Promise<SiteSelectors> {
-  const asked = ignore_refusal(browser.runtime.sendMessage({ type: "read_hint_selectors", url: window.location.href }));
+// A selector that does not parse drops out with one notice for the run, and the rest still apply. A page search asks at each match, so it gives no `show_toast`.
+async function read_site_selectors(show_toast?: (message: string) => void): Promise<SiteSelectors> {
+  const asked = ignore_refusal(sendMessage({ type: "read_hint_selectors", url: window.location.href }));
   const reply = (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, SITE_SELECTORS_WAIT_MS))])) as { hint_add?: string[]; hint_remove?: string[] } | undefined;
   const bad: string[] = [];
   const parsed = (selectors: string[] | undefined) => (selectors ?? []).filter((selector) => parses_as_selector(selector) || (bad.push(selector), false));
   const site_selectors = { add: parsed(reply?.hint_add), remove: parsed(reply?.hint_remove) };
-  if (bad.length > 0) show_toast(`Skipped hint selectors that do not parse: ${bad.join(", ")}`);
+  if (bad[0]) show_toast?.(`Skipped hint selectors that do not parse: ${bad.join(", ")}`);
   return site_selectors;
 }
 
@@ -241,33 +249,32 @@ function copy_to_clipboard(text: string, register: string | undefined, what?: st
   return copy_yank(navigator.clipboard, text, register).then((copied) => {
     if (!copied.ok) return copied;
     if ("dropped" in copied) return;
-    // A view of its own, so the notice does not wipe the labels that rapid mode shows.
-    create_view().show_message_(`Copied ${what ?? (text.length > 40 ? text.slice(0, 40) + "..." : text)}`, text.length);
+    show_message(`Copied ${what ?? (text.length > 40 ? text.slice(0, 40) + "..." : text)}`, text.length);
   });
 }
 
 // The background answers an `Outcome`. A failed one carries the refusal to the caller, which shows it once. A screenshot shows its own notice, because only the background knows whether the image was cropped.
 function image_action(request: ImageRequest): Promise<Outcome> {
-  return browser.runtime.sendMessage({ type: "image_action", ...request }).then((outcome: Outcome | undefined) => {
-    if (!outcome) return { ok: false, message: "The picture action got no answer" };
-    if (outcome.ok && !("rect" in request)) create_view().show_message_(request.action === "copy_image" ? "Copied image" : "Started the download");
+  return sendMessage({ type: "image_action", ...request }).then((outcome: Outcome | undefined) => {
+    if (!outcome) return outcome_of("The picture action got no answer");
+    if (outcome.ok && !("rect" in request)) show_message(request.action === "copy_image" ? "Copied image" : "Started the download");
     return outcome;
   });
 }
 
 // `from_hints` keeps the router from storing this `open.url`, so `.` shows hints again instead of reopening the address.
 function open_link_(url: string, place: Place): Promise<unknown> {
-  return browser.runtime.sendMessage({ type: "run", invocations: [{ id: "open.url", args: { url, where: place } }], mode: "normal", from_hints: true });
+  return sendMessage({ type: "run", invocations: [{ id: "open.url", args: { url, where: place } }], mode: "normal", from_hints: true });
 }
 
 // A pick that starts a mode of another bundle: the caret bundle (caret, visual) or the grab bundle. The bundle reads the element in `desertfox_pick_target` when its `<bundle>.mode` handler runs, and loads on that first entry. A failed load fails the pick.
 function start_mode_(target: Element, mode: ModeAction): Promise<Outcome> {
   page.desertfox_pick_target = target;
   const bundle = mode[0] === "g" ? "grab" : "caret";
-  return page.desertfox_host.run_command_(`${bundle}.mode`, bundle, { mode });
+  return host_of_page().run_command_(`${bundle}.mode`, bundle, { mode });
 }
 
-const inspect_ = (target: Element): Promise<Outcome> => hand_to_devtools(window as never, target, () => browser.runtime.sendMessage({ type: "inspect_pick" }), setTimeout, (message) => create_view().show_message_(message, undefined, "error"));
+const inspect_ = (target: Element): Promise<Outcome> => hand_to_devtools(window as never, target, () => sendMessage({ type: "inspect_pick" }), setTimeout, (message) => show_message(message, undefined, "error"));
 
 // A pick copies into the register its own `hint.run` was typed with.
 const COLLECT_NOUNS = { copy: ["address", "addresses"], copy_text: ["text", "texts"] } as const;
@@ -285,7 +292,7 @@ function copy_of_pick(current: Pick<Session, "args" | "action" | "rapid" | "coll
 const pick_deps = (current: Pick<Session, "args" | "action" | "rapid" | "collected_">) => ({ ...deps, copy: copy_of_pick(current) });
 
 // The line opens in this frame, as it does for a key typed here. Keys typed while cmdline.js loads stay held for it.
-const open_line_ = (text: string): Promise<Outcome> => page.desertfox_host.run_command_("cmdline.open", "cmdline", { text });
+const open_line_ = (text: string): Promise<Outcome> => host_of_page().run_command_("cmdline.open", "cmdline", { text });
 
 type PickArgs = Pick<Session, "args" | "action" | "rapid" | "collected_" | "with_background_">;
 
@@ -307,12 +314,12 @@ const perform_pick = (current: PickArgs, element: HTMLElement, hand_over?: HandO
   // For `enter_item` the bundle also focuses the link of the first item shown, when the pick makes another list active: the landing that follows starts from the focus, so it never takes an item a scroll box clips.
   if (region) {
     const focus = (region.links.get(element) ?? element) as HTMLElement;
-    void page.desertfox_host.run_command_("item.lists", "item", { region, focus, selector: current.args.items as string | undefined });
+    void host_of_page().run_command_("item.lists", "item", { region, focus, selector: current.args.items as string | undefined });
     element = focus;
   }
   if (current.action === "prompt") return prompt_pick(element, current.args.command as string, current.with_background_, hand_over ? (text) => (hand_over(text), Promise.resolve(done)) : open_line_);
   // A pick right after a jump is the user's own move, so the address change it makes records.
-  arm_leave_watch(page.desertfox_host).quiet_(false);
+  arm_leave_watch(host_of_page()).quiet_(false);
   picking = true;
   let result;
   try {
@@ -321,7 +328,7 @@ const perform_pick = (current: PickArgs, element: HTMLElement, hand_over?: HandO
     picking = false;
   }
   // The hint mode has ended, so the frame is in the mode the hint began in. A refused pick leaves it there.
-  if ((current.action === "enter_media" || current.action === "enter_item") && !result) page.desertfox_host.set_mode_(current.action === "enter_item" ? "item" : "media");
+  if (/^enter_/.test(current.action) && !result) host_of_page().set_mode_(current.action === "enter_item" ? "item" : "media");
   return result;
 };
 
@@ -341,7 +348,7 @@ const shows = (item: Element): boolean => {
 // Each frame fills its own map from its own item bundle, before it collects.
 const fill_list_targets = async (selector: unknown, row_only: unknown): Promise<void> => {
   list_targets.clear();
-  await page.desertfox_host.run_command_("item.lists", "item", { selector: selector as string | undefined, row_only: row_only as boolean | undefined, take: (regions: ListRegion[]) => regions.forEach((region) => { const first = region.items.find(shows); if (first) list_targets.set(first, region); }) });
+  await host_of_page().run_command_("item.lists", "item", { selector: selector as string | undefined, row_only: row_only as boolean | undefined, take: (regions: ListRegion[]) => regions.forEach((region) => { const first = region.items.find(shows); if (first) list_targets.set(first, region); }) });
 };
 
 const texts_of = (found: Found[]): string[] => found.map((item) => text_of(item.element));
@@ -350,10 +357,10 @@ const texts_of = (found: Found[]): string[] => found.map((item) => text_of(item.
 let starting = 0;
 
 // To the background, which passes it on. Nothing waits for the answer.
-const send_across = (message: Exclude<HintFramesMessage, { type: "hint_frames_collect" | "hint_frames_labels" }>) => void best_effort(browser.runtime.sendMessage(message));
+const send_across = (message: Exclude<HintFramesMessage, { type: "hint_frames_collect" | "hint_frames_labels" }>) => void best_effort(sendMessage(message));
 
 // The item bundle draws the mark, so the first one loads it. It checks the focus is still there when it runs, so a blur in between leaves no mark.
-const mark_focus = (element: Element): void => void page.desertfox_host.run_command_("item.mark", "item", { element });
+const mark_focus = (element: Element): void => void host_of_page().run_command_("item.mark", "item", { element });
 
 const deps = { mark_: mark_focus, context_menu_: ask_for_context_menu, clips_of_: (target: Element) => scroll_clips_in_page(target), open_link_, copy: (text: string, what?: string) => copy_to_clipboard(text, undefined, what), strip_: (address: string) => strip_tracking(address, strip_patterns), image_action, start_mode_, inspect_ };
 
@@ -400,13 +407,13 @@ function register(host: PageHostApi): void {
     current.picked = true;
     current.finish(new Promise<Outcome>((resolve) => (answer = resolve)));
     // The grab bundle runs the target hint inside the first pick, and the first pick is the step to repeat.
-    if (!current.args.nested_) void browser.runtime.sendMessage({ type: "record_step", invocations: [{ id: "hint.run", args: current.args }], outcome: done, pick: true });
+    if (!current.args.nested_) void sendMessage({ type: "record_step", invocations: [{ id: "hint.run", args: current.args }], outcome: done, pick: true });
     const ended = (result: unknown) => {
       let outcome = (result as Outcome | undefined) ?? done;
       // A refused open comes back as a RunResponse with no message. The background already showed it, so it only stops the sequence.
       if (!outcome.ok && typeof outcome.message !== "string") outcome = cancelled_outcome;
       if (first) answer(outcome);
-      else if (!outcome.ok) create_view().show_message_(outcome.message, undefined, "error");
+      else if (!outcome.ok) show_message(outcome.message, undefined, "error");
     };
     // A throw from the action is a failed pick, and a rejected open means the page went away, which cancels.
     return (run) => {
@@ -414,7 +421,7 @@ function register(host: PageHostApi): void {
       try {
         result = run();
       } catch (error) {
-        result = { ok: false, message: String((error as Error)?.message ?? error) };
+        result = outcome_of(String((error as Error)?.message ?? error));
       }
       void Promise.resolve(result).then(ended, () => ended({ ok: true, cancelled: true }));
     };
@@ -443,7 +450,7 @@ function register(host: PageHostApi): void {
     starting++;
     let answer: HintFramesStartAnswer | undefined;
     try {
-      const asked = ignore_refusal(browser.runtime.sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesStart));
+      const asked = ignore_refusal(sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesStart));
       answer = (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, ACROSS_START_WAIT_MS))])) as HintFramesStartAnswer | undefined;
       // A late answer drew labels in the other frames, which this frame no longer picks from.
       if (!answer) void asked.then((late: HintFramesStartAnswer | undefined) => late?.ok && send_across({ type: "hint_frames_end", session_id: late.session_id }));
@@ -468,7 +475,7 @@ function register(host: PageHostApi): void {
     const own = labeled.own_of_(index);
     if (own !== undefined) return { run: () => perform_pick(current, pick_target_of(labeled.found[own]!, current.action) as HTMLElement) };
     const keys = !leaves || current.waiting_tokens_.length === 0 ? undefined : [...current.waiting_tokens_];
-    const answer: Promise<HintFramesPickAnswer | undefined> = browser.runtime.sendMessage({ type: "hint_frames_pick", session_id: labeled.session_id_!, label: labeled.labels[index]!, ...(keys && { keys }) } satisfies HintFramesPick);
+    const answer: Promise<HintFramesPickAnswer | undefined> = sendMessage({ type: "hint_frames_pick", session_id: labeled.session_id_!, label: labeled.labels[index]!, ...(keys && { keys }) } satisfies HintFramesPick);
     if (current.action === "hover") hovers_across.push({ session_id: labeled.session_id_!, answered: best_effort(answer) });
     // A mode that started in the owner takes no typeahead. A mode that failed to start leaves the keys for a replay here.
     const left = ignore_refusal(answer).then((reply) => (reply?.ok === true && starts_mode(current.action) ? [] : reply?.left ?? keys ?? []));
@@ -524,10 +531,10 @@ function register(host: PageHostApi): void {
         return;
       }
       const message = none_message(current.text, current.filter);
-      current.finish({ ok: false, message });
+      current.finish(outcome_of(message));
       leave_unlabeled();
       // A pick already settled the promise, so nobody else shows the message.
-      if (current.picked) create_view().show_message_(message, undefined, "error");
+      if (current.picked) show_message(message, undefined, "error");
       return;
     }
     // One match needs no label. Only the first build does this, so rapid mode cannot repeat the same pick.
@@ -548,7 +555,7 @@ function register(host: PageHostApi): void {
     const picker = create_picker(labels, text_of_found_);
     current.ready = { ...labeled, picker, view, read_: shown, reloads_, stop_following_: follow_windows(windows_of(found), view.reposition), relayed_: JSON.stringify({ type: "hint_frames_typed", session_id: labeled.session_id_, typed: "" }) };
     if (late) read_late(current.ready);
-    void best_effort(browser.runtime.sendMessage({ type: "record_timing", name: "hint.build", ms: performance.now() - started_ms } satisfies RecordTiming));
+    void best_effort(sendMessage({ type: "record_timing", name: "hint.build", ms: performance.now() - started_ms } satisfies RecordTiming));
     // The queue stays on the session while the loop drains it: a pick hands what is left to normal mode, a rapid pick leaves it for the next build.
     while (current.ready && !current.cancelled && current.waiting_tokens_.length > 0) handle_token(current, current.waiting_tokens_.shift()!, current.waiting_physical_.shift());
   }
@@ -625,7 +632,7 @@ function register(host: PageHostApi): void {
       return "handled";
     }
     if (outcome.kind === "rapid") {
-      if (!can_repeat(current.action)) create_view().show_message_("This hint action does not repeat", undefined, "warning");
+      if (!can_repeat(current.action)) show_message("This hint action does not repeat", undefined, "warning");
       else ready.view.set_rapid_((current.rapid = !current.rapid) ? "on" : "off");
       return "handled";
     }
@@ -648,24 +655,24 @@ function register(host: PageHostApi): void {
 
   host.register_handler_("page.focus_field", (args): Outcome => {
     const message = focus_field(document, host.last_blurred_(), args.direction as FieldDirection, args.steps as number, "control", mark_focus);
-    if (message !== undefined) return { ok: false, message };
+    if (message !== undefined) return outcome_of(message);
     mark_text_entry({ id: "page.focus_field", args: { direction: args.direction, steps: args.steps } });
     return done;
   });
   host.register_handler_("page.focus_link", (args): Outcome => {
     const message = focus_field(document, host.last_blurred_(), args.direction as FieldDirection, args.steps as number, "link", mark_focus);
-    return message === undefined ? done : { ok: false, message };
+    return outcome_of(message);
   });
   host.register_handler_("page.click", (args): Outcome => {
     const message = click_first_shown(document, args.selector as string, is_shown, (element) => {
       arm_leave_watch(host).quiet_(false);
       click_like_a_hint(element as HTMLElement);
     });
-    return message === undefined ? done : { ok: false, message };
+    return outcome_of(message);
   });
   host.register_handler_("page.heading", (args): Outcome => {
     const message = step_heading(args.direction as HeadingDirection, args.steps as number);
-    return message === undefined ? done : { ok: false, message };
+    return outcome_of(message);
   });
   host.register_handler_("copy.links", (args) => yank_links(args.scope as "page" | "viewport", args.format as LinkFormat, yank_deps(args.register as string | undefined)));
   host.register_handler_("hint.unhover", () => {
@@ -677,6 +684,17 @@ function register(host: PageHostApi): void {
   });
   // The sink takes these keys while a session is open. A key that gets here found no session, so there is nothing to do.
   host.register_handler_("hint.key", () => done);
+
+  // The page search asks what `f` would click at its match. A weak target gives way to the candidates that show in it, as for the labels.
+  host.register_handler_("hint.target", async ({ node, take }) => {
+    const site_selectors = await read_site_selectors();
+    const [element, weak] = clickable_around(node, site_selectors) ?? [];
+    if (!element || (weak && (await keep_visible_ones(find_candidates("clickable", undefined, "here", site_selectors, undefined, true, element), "clickable"))[0])) return take();
+    const target = element as HTMLElement;
+    take(target, (options) => focus_and_mark(target, options, mark_focus), () => void perform("here", target, deps));
+    // In item mode the box shows what Enter clicks, so it goes from the item to the target. The mark draws only on what has the focus.
+    if (host.get_mode() === "item") mark_focus(target);
+  });
 
   // The command line asks for the list and `report` hands it back, so the answer does not go through the background.
   host.register_handler_("heading.list", (args) => void args.report(take_snapshot().rows));
@@ -732,12 +750,12 @@ function register(host: PageHostApi): void {
         candidates = find_candidates(filter, custom_selector_, action, site_selectors_, undefined);
       }
     } catch {
-      return { ok: false, message: `Invalid selector: ${custom_selector_}` };
+      return outcome_of(`Invalid selector: ${custom_selector_}`);
     }
     // With nothing to label the mode never changes, so keys held during the load run as normal keys. A page with candidates only out of view still flips it, as before the view cut.
     const text = (args.text as string | undefined) || undefined;
     // Across frames the other frames can still have hints, and the build gives the notice when no frame has one. A woken player may still mount its controls, so that run opens hint mode and the late read looks again.
-    if (candidates.length === 0 && !woken && args.frames !== "all_frames" && !host.frame_parked_() && find_candidates(filter, custom_selector_, action, site_selectors_, drop_source_, false).length === 0) return { ok: false, message: none_message(text, filter) };
+    if (candidates.length === 0 && !woken && args.frames !== "all_frames" && !host.frame_parked_() && find_candidates(filter, custom_selector_, action, site_selectors_, drop_source_, false).length === 0) return outcome_of(none_message(text, filter));
     // Pending until the user picks a label or leaves hint mode.
     const picked = new Promise<Outcome>((finish) => {
       // A caret start ends hint mode on the first pick, so rapid has nothing to repeat.
@@ -793,7 +811,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     const text = (args.text as string | undefined) || undefined;
     let found: Found[] = [];
     if (filter === "lists") await fill_list_targets(args.items, args.row_only);
-    const [site_selectors, patterns] = await Promise.all([read_site_selectors(() => {}), read_strip_patterns(window.location.href)]);
+    const [site_selectors, patterns] = await Promise.all([read_site_selectors(), read_strip_patterns(window.location.href)]);
     strip_patterns = patterns;
     // A parent labels its readable child only when it is asked itself, which only `all_frames` does. A lone parked frame labels its own targets.
     if (!parent_labels_me() || current.args.frames !== "all_frames") try {
@@ -808,7 +826,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
   }
 
   function report_found(current: Across, found: Found[]): void {
-    void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesReport));
+    void best_effort(sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesReport));
   }
 
   // The answer of a pick is the action's outcome, which the keyboard frame shows. A copy or a prompt answers with its text, which the keyboard frame copies or opens.
@@ -817,7 +835,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     const found = current.found?.[index];
     const element = found && (pick_target_of(found, current.args.action as string) as HTMLElement);
     clear();
-    if (!element) return Promise.resolve({ ok: false, message: "That hint is gone" });
+    if (!element) return Promise.resolve(outcome_of("That hint is gone"));
     const { args } = current;
     const pick_args: PickArgs = { args, action: args.action as HintAction, rapid: false, collected_: [], with_background_: args.filter === "images" };
     let handed: { text: string; what: string | undefined } | undefined;
@@ -835,7 +853,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     };
     return Promise.resolve()
       .then(() => perform_pick(pick_args, element, hand_over))
-      .then((result) => answered(handed ? { ok: true, text: handed.text, ...(handed.what !== undefined && { what: handed.what }) } : ((result as Outcome | undefined) ?? done)), (error: unknown) => answered({ ok: false, message: String((error as Error)?.message ?? error) }));
+      .then((result) => answered(handed ? { ok: true, text: handed.text, ...(handed.what !== undefined && { what: handed.what }) } : ((result as Outcome | undefined) ?? done)), (error: unknown) => answered(outcome_of(String((error as Error)?.message ?? error))));
   }
 
   browser.runtime.onMessage.addListener((raw: unknown) => {

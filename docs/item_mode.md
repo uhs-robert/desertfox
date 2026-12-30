@@ -84,6 +84,12 @@ item_navigator = false
 
 A page does not start in item mode after you have pressed a key or clicked in it. With any value you can still press `I`.
 
+## Find a link or a button
+
+When a `/` or `?` search, or `n`, `N`, `*` or `#`, lands on a link, a button or anything else `f` can click, the box moves onto it and `Enter` clicks it instead of the item's link. `Shift+Enter` and `Ctrl+Enter` open a link in a background tab. `j`, `k` or another item move takes the box back to the items, starting from the item that holds the match, and `Enter` opens the boxed item again. A move that only scrolls past the last item leaves the box where it is.
+
+When the match is in nothing you can click, `Enter` opens the item the box was on last. `Escape` on the search line does the same. `Escape` after the search leaves item mode, as it always does.
+
 ## Site rows
 
 A site row gives one site its own item keys. The shipped rows cover result lists on Google, DuckDuckGo, Bing and other search sites, Hacker News, Wikipedia, Reddit, Google Drive and more. On those sites `j` and `k` scroll in normal mode and walk the items in item mode. [docs/site_rows.md](site_rows.md) lists every row and its keys, and shows how to write, turn off or override a row.
