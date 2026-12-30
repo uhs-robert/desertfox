@@ -119,6 +119,12 @@ function world(options: World = {}) {
 }
 
 const on = (options: World = {}) => world({ written: state(), ...options });
+// Current on the first tab, so the strip also holds numbers of two digits and their mark.
+const on_long_strip = () => {
+  const w = on({ tabs: Array.from({ length: 12 }, () => ({})), selected: 0 });
+  assert.ok(w.tabs[10]!.two_digits());
+  return w;
+};
 const nothing_drawn = (w: ReturnType<typeof world>) => {
   assert.deepEqual(w.numbers(), w.tabs.map(() => ""));
   assert.ok(w.tabs.every((tab) => !tab.two_digits()));
@@ -263,7 +269,7 @@ const OFF: Record<string, (w: ReturnType<typeof world>) => void> = {
 
 for (const [name, turn_off] of Object.entries(OFF)) {
   test(`${name} takes the numbers, the sheet and the tab listeners away at once, and a frame still to come draws nothing`, () => {
-    const w = on();
+    const w = on_long_strip();
     w.fire("TabMove");
     turn_off(w);
     nothing_drawn(w);
@@ -290,7 +296,7 @@ test("the numbers come back when the setting does", () => {
 });
 
 test("closing the window takes everything away, and a frame still to come draws nothing", () => {
-  const w = on();
+  const w = on_long_strip();
   const storage_with = w.storage_listener_count();
   w.fire("TabMove");
   w.window.close();
