@@ -3,14 +3,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-// One grab key moves a card this far. The board is laid out on it: four steps right are one column, one step down is one card.
+// One grab key moves a card this far. Four steps right carry a card into the next column.
 export const GRAB_STEP_PX = 96;
 const COLUMN_GAP_PX = 28;
-const COLUMN_PITCH_PX = 4 * GRAB_STEP_PX;
+// Less than the four steps, so the board also fits beside a sidebar of vertical tabs. The card still hangs over the next column when it drops.
+const COLUMN_PITCH_PX = 328;
 const CARD_GAP_PX = 12;
 
-// `vim_on_escape` lets a plain Esc start Vim editing. The browser module would move the mode badge from the page into a bar of its own, which most users never see, so `browser_bar` is off. Panels and hint letters at their own size are too small to read in a 1280 px video on a phone.
-export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\nbrowser_bar = false\nfont_scale = 130\ngrab_step_px = ${GRAB_STEP_PX}\n`;
+// The film turns `vim_on_escape` on itself, in DesertFox's popup, and later shows the browser module's bar, so both start off. Panels and hint letters at their own size are too small to read in a 1280 px video on a phone.
+export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = false\nbrowser_bar = false\nfont_scale = 130\ngrab_step_px = ${GRAB_STEP_PX}\n`;
 // The shipped keymap names neither group, and which-key would show both without a name.
 export const DEMO_KEYMAP = `[group_names]\n";g" = "Grab and drop"\n";G" = "Grab and move"\n`;
 
@@ -52,7 +53,6 @@ export function run_board(document) {
 
 export const BOARD_CARD = "#fix-the-bug";
 export const BOARD_TARGET = "#doing";
-// Doing holds two cards, so the third place is exactly where four steps right and one down leave the second card of To do.
 const BOARD_COLUMNS = [
   { id: "to-do", name: "To do", color: "#f9e2af", cards: ["Write the post", "Fix the bug", "Plan the demo"] },
   { id: "doing", name: "Doing", color: "#89b4fa", cards: ["Review the PR", "Update the docs"] },
@@ -81,22 +81,44 @@ const TAB_PAGES = [
   { title: "North Ridge trail map", color: "#94e2d5", text: "The loop is nine kilometres long and climbs four hundred metres." },
   { title: "Library opening hours", color: "#cba6f7", text: "Open from nine to six on weekdays and from ten to two on Saturday." },
   { title: "Garden planner", color: "#f9e2af", text: "Sow the beans after the last frost, about a hand apart." },
-  { title: "Keyboard layouts compared", color: "#74c7ec", text: "Every layout moves the common letters closer to the home row, each in its own way." },
 ];
 const ARTICLE_STYLE = "main{max-width:720px;margin:0 auto;padding:110px 40px}";
+// The page behind the popup panels and the changing looks. The panels open at the right, so the text keeps to the left.
+const ARTICLE_PARAGRAPHS = [
+  "The fennec is the smallest fox in the world. It weighs less than a house cat and lives in the sand of the Sahara, where the ground can reach seventy degrees at noon.",
+  "Its ears are the first thing anybody sees. They are up to fifteen centimetres long, and they give off heat all day. At night they hear a beetle walk under the sand.",
+  "Thick fur covers the soles of its feet, so it can run over hot dunes and does not sink in. Pale fur on its back throws the sunlight off again.",
+  "A family digs its den in firm sand, often under a bush. Ten foxes can share one, with many doors, and they sleep there until the sun is low.",
+];
+const article_page = page({
+  title: "The fox with the big ears",
+  color: "#fab387",
+  style: "main{max-width:620px;margin:0 0 0 70px;padding:56px 0}h1{font-size:36px;color:#fab387}p{font-size:19px;line-height:1.6;color:#bac2de}",
+  body: `<main><h1>The fox with the big ears</h1>${ARTICLE_PARAGRAPHS.map((text) => `<p>${text}</p>`).join("")}</main>`,
+});
 const tab_page = ({ title, color, text }) => page({ title, color, style: ARTICLE_STYLE, body: `<main><h1>${title}</h1><p>${text}</p></main>` });
 
 export const REPLY_FIELD = "#reply";
+export const REPLY_SENTENCE = "The slow red fox jumps";
+export const NOTE_ITEMS = ["buy oat milk", "call the vet", "fix the bike", "water the plants"];
 // Spell checking would underline half-typed words in red.
-const reply_page = page({
-  title: "Reply to the thread",
+const text_box_page = ({ title, hint, text, box_height_px }) => page({
+  title,
   color: "#cba6f7",
-  style: `${ARTICLE_STYLE}textarea{box-sizing:border-box;width:100%;height:190px;margin-top:10px;padding:18px 22px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:30px/1.5 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
-  body: `<main><h1>What does the fox do?</h1><p>One sentence is enough.</p><textarea id="reply" aria-label="Your reply" spellcheck="false" autocomplete="off"></textarea></main>`,
+  style: `${ARTICLE_STYLE}textarea{box-sizing:border-box;width:100%;height:${box_height_px}px;margin-top:10px;padding:18px 22px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:30px/1.5 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
+  body: `<main><h1>${title}</h1><p>${hint}</p><textarea id="reply" aria-label="Your text" spellcheck="false" autocomplete="off">${text}</textarea></main>`,
 });
 
-export const TAB_PATHS = TAB_PAGES.map((_, index) => `/tab/${index + 1}`);
-const PAGES = new Map([["/board", board_page], ["/reply", reply_page], ...TAB_PAGES.map((each, index) => [TAB_PATHS[index], tab_page(each)])]);
+export const ARTICLE_PATH = "/article";
+// The article is the last tab, so the tab list's shots end on a full page.
+export const TAB_PATHS = [...TAB_PAGES.map((_, index) => `/tab/${index + 1}`), ARTICLE_PATH];
+const PAGES = new Map([
+  ["/board", board_page],
+  ["/reply", text_box_page({ title: "What does the fox do?", hint: "One sentence is enough.", text: REPLY_SENTENCE, box_height_px: 190 })],
+  ["/notes", text_box_page({ title: "Weekend notes", hint: "Everything for Saturday.", text: [REPLY_SENTENCE, ...NOTE_ITEMS].join("\n"), box_height_px: 270 })],
+  [ARTICLE_PATH, article_page],
+  ...TAB_PAGES.map((each, index) => [TAB_PATHS[index], tab_page(each)]),
+]);
 
 export async function start_demo_server() {
   const server = createServer((request, response) => {
@@ -114,18 +136,42 @@ export async function start_demo_server() {
 }
 
 export const DEMO_ADDONS = [
-  { id: "night-light@demo.invalid", name: "Night Light", description: "Dims bright pages after sunset.", color: "#f9e2af" },
+  { id: "night-light@demo.invalid", name: "Night Light", description: "Dims bright pages after sunset.", has_popup: true },
   { id: "reading-list@demo.invalid", name: "Reading List", description: "Keeps pages for later.", color: "#a6e3a1" },
   { id: "tidy-tabs@demo.invalid", name: "Tidy Tabs", description: "Sorts tabs by site.", color: "#89b4fa" },
 ];
 
-// A fresh profile lists only DesertFox on about:addons. These do nothing. Returns the folder of each.
+// The switch the film flips in the popup of Night Light. It recolors the whole panel, so the flip shows in a small video.
+export const POPUP_SWITCH = "#warm";
+const POPUP_STYLE = `
+html{color-scheme:dark}body{margin:0;width:330px;background:#1b1d2a;color:#e6e6f0;font:16px/1.4 system-ui,sans-serif;transition:background .25s}
+header{display:flex;align-items:center;gap:12px;padding:18px 20px;background:#24273a;font-size:20px;font-weight:700;transition:background .25s}
+header i{width:28px;height:28px;border-radius:50%;box-shadow:inset -9px -3px 0 0 #f9e2af;transition:box-shadow .25s,background .25s}
+label{display:flex;justify-content:space-between;align-items:center;padding:15px 20px;border-bottom:1px solid #2c3046}
+input{appearance:none;width:50px;height:28px;margin:0;border-radius:14px;background:#4a4f6a;position:relative;transition:background .2s}
+input::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .2s}
+input:checked{background:#f5a742}input:checked::after{left:25px}
+.strength{display:flex;gap:8px;padding:16px 20px 46px}button{flex:1;padding:10px;border:0;border-radius:9px;background:#313650;color:inherit;font:inherit}button.chosen{background:#f5a742;color:#1b1d2a;font-weight:700}
+body.warm{background:#33230f}body.warm header{background:#4a3112}body.warm header i{background:#f9e2af;box-shadow:0 0 18px #f5a742}`;
+const POPUP_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>${POPUP_STYLE}</style></head><body><header><i></i>Night Light</header>
+<label>Warm colors<input type="checkbox" id="warm"></label><label>Dim bright pages<input type="checkbox" checked></label><label>Only after sunset<input type="checkbox" checked></label>
+<div class="strength"><button>Low</button><button class="chosen">Medium</button><button>High</button></div><script src="popup.js"></script></body></html>`;
+const POPUP_SCRIPT = `document.querySelector("${POPUP_SWITCH}").addEventListener("change", (event) => document.body.classList.toggle("warm", event.target.checked));\n`;
+
+const MOON_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="#f9e2af" d="M40 4a29 29 0 1 0 20 38A24 24 0 0 1 40 4z"/></svg>`;
+
+// A fresh profile lists only DesertFox on about:addons. Apart from the popup, these do nothing. Returns the folder of each.
 export function write_demo_addons(dir) {
-  return DEMO_ADDONS.map(({ id, name, description, color }) => {
+  return DEMO_ADDONS.map(({ id, name, description, color, has_popup }) => {
     const addon_dir = join(dir, id);
     mkdirSync(addon_dir, { recursive: true });
-    writeFileSync(join(addon_dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${color}"/></svg>`);
-    writeFileSync(join(addon_dir, "manifest.json"), JSON.stringify({ manifest_version: 2, name, description, version: "1.0", icons: { 64: "icon.svg" }, browser_specific_settings: { gecko: { id } } }));
+    writeFileSync(join(addon_dir, "icon.svg"), has_popup ? MOON_ICON : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${color}"/></svg>`);
+    if (has_popup) {
+      writeFileSync(join(addon_dir, "popup.html"), POPUP_HTML);
+      writeFileSync(join(addon_dir, "popup.js"), POPUP_SCRIPT);
+    }
+    const popup = has_popup ? { browser_action: { default_title: name, default_icon: "icon.svg", default_popup: "popup.html", default_area: "navbar" } } : {};
+    writeFileSync(join(addon_dir, "manifest.json"), JSON.stringify({ manifest_version: 2, name, description, version: "1.0", icons: { 64: "icon.svg" }, browser_specific_settings: { gecko: { id } }, ...popup }));
     return addon_dir;
   });
 }

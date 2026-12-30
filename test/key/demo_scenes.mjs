@@ -38,52 +38,37 @@ function overlay_labels(wtype_args) {
   for (let index = 0; index < wtype_args.length; index++) {
     const argument = wtype_args[index];
     if (argument === "-M") held.push(MODIFIER_NAMES[wtype_args[++index]] ?? wtype_args[index]);
-    else if (argument === "-m") held.pop();
+    else if (argument === "-m") { held.pop(); index++; }
     else if (argument === "-k") labels.push(named(KEY_NAMES[wtype_args[++index]] ?? wtype_args[index]));
     else labels.push(...[...argument].map((character) => named(character === "\n" ? "Enter" : character)));
   }
   return labels;
 }
 
-// The human pace: the think before a key or a sequence, and the gap inside one. The gap stays well under the which-key delay (300 ms), so no panel flashes up between two keys of a sequence.
-const THINK_MS = [70, 260];
-const SEQUENCE_GAP_MS = [60, 170];
-const between = (low, high) => low + Math.random() * (high - low);
-const is_typed_text = (wtype_args) => wtype_args.length === 1 && !wtype_args[0].startsWith("-");
-
 // The helpers every shot uses, built from the context of the key-test session.
-// `human` paces the keys like a person: a short think before each key, a varied gap inside typed text and a varied length for every wait.
-export function create_kit(context, { human = false } = {}) {
+export function create_kit(context) {
   const { spawn_client, poll_until, in_background, in_active_tab, extension_view, press_keys, wait_cmdline } = context;
-  const sleep = human ? (ms) => context.sleep(Math.round(ms * between(0.8, 1.35))) : context.sleep;
+  const { sleep } = context;
   const wait_for_exit = (child) => new Promise((resolve) => child.once("exit", resolve));
   const run_client = async (argv) => { const child = spawn_client(argv, "demo.log"); await wait_for_exit(child); };
 
-  const kit = { context, human, sleep, run_client, key_presses: [], film_started_ms: undefined, board_scene: undefined, beats: [], region: undefined };
+  const kit = { context, sleep, run_client, key_presses: [], film_started_ms: undefined, board_scene: undefined, beats: [], region: undefined };
 
+  const show_label = (label) => {
+    if (kit.film_started_ms !== undefined) kit.key_presses.push({ at_s: (Date.now() - kit.film_started_ms) / 1000, label });
+  };
   // Every press goes through here, so the overlay lists exactly what the film shows.
   const press = async (...given_args) => {
-    if (human) await context.sleep(Math.round(between(...THINK_MS)));
-    await press_now(...given_args);
-  };
-  const press_now = async (...given_args) => {
     // A lone "-" would read as the stdin marker of wtype.
     const wtype_args = given_args.length === 1 && given_args[0] === "-" ? ["-k", "minus"] : given_args;
-    if (human && is_typed_text(wtype_args) && wtype_args[0].length > 1) {
-      for (const [index, character] of [...wtype_args[0]].entries()) {
-        if (index > 0) await context.sleep(Math.round(between(...SEQUENCE_GAP_MS)));
-        await press_now(character);
-      }
-      return;
-    }
-    if (kit.film_started_ms !== undefined) for (const label of overlay_labels(wtype_args)) kit.key_presses.push({ at_s: (Date.now() - kit.film_started_ms) / 1000, label });
+    for (const label of overlay_labels(wtype_args)) show_label(label);
     await press_keys(...wtype_args);
   };
-  // Real typing speed: about 8 keys a second, with a short hold between words. A person's gaps vary, with an odd longer stop.
+  // Real typing speed: about 8 keys a second, with a short hold between words.
   const type = async (text, gap_ms = 120) => {
     for (const character of text) {
-      await press_now(character);
-      await context.sleep(human ? Math.round(gap_ms * between(0.55, 1.7) + (Math.random() < 0.08 ? between(150, 380) : 0)) : gap_ms);
+      await press(character);
+      await context.sleep(gap_ms);
     }
   };
   // A beat is one step of the launch video, and the cuts are made at the beat edges. A beat that follows another starts on the very time the other ends, so the cut joins them with no frame lost.
@@ -195,7 +180,7 @@ export function create_kit(context, { human = false } = {}) {
     await evaluate_in_chrome(context.rdp, `Services.prefs.setIntPref("${DARK_MODE_PREF}", 0)`);
   };
 
-  return Object.assign(kit, { poll_until, in_background, in_active_tab, press, type, beat, end_beat, wait_ui_style, wait_in_page, read_mode, view_tools, in_view_of, in_practice, wait_practice_mode, wait_focus, wait_lesson_at_top, to_lesson, pick, hint, panel_open, card_column, target_labels_up, practice_tab_active, item_badge, wait_item_mode, key_handler_up, walk_keys, start_film, stop_film, set_dark_mode });
+  return Object.assign(kit, { poll_until, in_background, in_active_tab, press, show_label, type, beat, end_beat, wait_ui_style, wait_in_page, read_mode, view_tools, in_view_of, in_practice, wait_practice_mode, wait_focus, wait_lesson_at_top, to_lesson, pick, hint, panel_open, card_column, target_labels_up, practice_tab_active, item_badge, wait_item_mode, key_handler_up, walk_keys, start_film, stop_film, set_dark_mode });
 }
 
 // The default settings and keys, so the clip shows what a first install shows. `settings_text` is the whole settings.toml.

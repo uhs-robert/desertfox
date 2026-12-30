@@ -65,7 +65,7 @@ test("the demo server serves every page of the film, and closing it frees the po
   const server = await start_demo_server();
   const titles = new Set<string>();
   try {
-    const parts: [string, string][] = [["/board", `id="${BOARD_CARD.slice(1)}"`], ["/reply", `id="${REPLY_FIELD.slice(1)}"`], ...TAB_PATHS.map((path: string): [string, string] => [path, "<h1>"])];
+    const parts: [string, string][] = [["/board", `id="${BOARD_CARD.slice(1)}"`], ["/reply", `id="${REPLY_FIELD.slice(1)}"`], ["/notes", `id="${REPLY_FIELD.slice(1)}"`], ...TAB_PATHS.map((path: string): [string, string] => [path, "<h1>"])];
     for (const [path, part] of parts) {
       const response = await fetch(server.url_of(path).replace("localhost", "127.0.0.1"));
       assert.equal(response.status, 200, path);
