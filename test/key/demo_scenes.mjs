@@ -1,6 +1,6 @@
 // The scenes of the README demo, played by demo.mjs as a piece of the key-test session. wf-recorder films the nested display.
 // Seven shots, in the order of the approved storyboard v3, played on the 14-lesson Practice page. The key presses of the film go to key_presses.json, which demo.mjs burns into the GIF as a corner overlay.
-// The kit and the shots are exported, so demo_take.mjs plays the same shots in the order of the launch video.
+// The kit is exported, so demo_take.mjs films the launch video with it.
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,48 +45,57 @@ function overlay_labels(wtype_args) {
   return labels;
 }
 
+// The human pace: the think before a key or a sequence, and the gap inside one. The gap stays well under the which-key delay (300 ms), so no panel flashes up between two keys of a sequence.
+const THINK_MS = [70, 260];
+const SEQUENCE_GAP_MS = [60, 170];
 const between = (low, high) => low + Math.random() * (high - low);
 const is_typed_text = (wtype_args) => wtype_args.length === 1 && !wtype_args[0].startsWith("-");
 
 // The helpers every shot uses, built from the context of the key-test session.
 // `human` paces the keys like a person: a short think before each key, a varied gap inside typed text and a varied length for every wait.
-// `release_build` is for the signed add-on, which has none of the page attributes of the key-test build: the mode and the readiness come from the content script's window instead.
-export function create_kit(context, { human = false, release_build = false } = {}) {
+export function create_kit(context, { human = false } = {}) {
   const { spawn_client, poll_until, in_background, in_active_tab, extension_view, press_keys, wait_cmdline } = context;
   const sleep = human ? (ms) => context.sleep(Math.round(ms * between(0.8, 1.35))) : context.sleep;
   const wait_for_exit = (child) => new Promise((resolve) => child.once("exit", resolve));
   const run_client = async (argv) => { const child = spawn_client(argv, "demo.log"); await wait_for_exit(child); };
 
-  const kit = { context, human, release_build, sleep, run_client, key_presses: [], film_started_ms: undefined, board_scene: undefined, beats: [], region: undefined };
+  const kit = { context, human, sleep, run_client, key_presses: [], film_started_ms: undefined, board_scene: undefined, beats: [], region: undefined };
 
   // Every press goes through here, so the overlay lists exactly what the film shows.
   const press = async (...given_args) => {
+    if (human) await context.sleep(Math.round(between(...THINK_MS)));
+    await press_now(...given_args);
+  };
+  const press_now = async (...given_args) => {
     // A lone "-" would read as the stdin marker of wtype.
     const wtype_args = given_args.length === 1 && given_args[0] === "-" ? ["-k", "minus"] : given_args;
     if (human && is_typed_text(wtype_args) && wtype_args[0].length > 1) {
-      for (const character of wtype_args[0]) await press(character);
+      for (const [index, character] of [...wtype_args[0]].entries()) {
+        if (index > 0) await context.sleep(Math.round(between(...SEQUENCE_GAP_MS)));
+        await press_now(character);
+      }
       return;
     }
-    if (human) await context.sleep(Math.round(between(70, 260)));
     if (kit.film_started_ms !== undefined) for (const label of overlay_labels(wtype_args)) kit.key_presses.push({ at_s: (Date.now() - kit.film_started_ms) / 1000, label });
     await press_keys(...wtype_args);
   };
   // Real typing speed: about 8 keys a second, with a short hold between words. A person's gaps vary, with an odd longer stop.
   const type = async (text, gap_ms = 120) => {
     for (const character of text) {
-      await press(character);
+      await press_now(character);
       await context.sleep(human ? Math.round(gap_ms * between(0.55, 1.7) + (Math.random() < 0.08 ? between(150, 380) : 0)) : gap_ms);
     }
   };
-  // A beat is one step of the script. The viewer looks at the screen before its first key, and the trim script cuts the take at the beat edges.
-  const beat = async (name) => {
-    end_beat();
-    kit.beats.push({ name, start_s: (Date.now() - kit.film_started_ms) / 1000 });
-    await sleep(900);
+  // A beat is one step of the launch video, and the cuts are made at the beat edges. A beat that follows another starts on the very time the other ends, so the cut joins them with no frame lost.
+  const beat = (name) => {
+    const start_s = end_beat();
+    kit.beats.push({ name, start_s });
   };
   const end_beat = () => {
+    const now_s = (Date.now() - kit.film_started_ms) / 1000;
     const open = kit.beats.at(-1);
-    if (open && open.end_s === undefined) open.end_s = (Date.now() - kit.film_started_ms) / 1000;
+    if (open && open.end_s === undefined) open.end_s = now_s;
+    return now_s;
   };
 
   // The stored theme carries the style in force, so this proves a `:set ui_style` took effect.
@@ -148,15 +157,11 @@ export function create_kit(context, { human = false, release_build = false } = {
   const target_labels_up = () => in_practice(`return [...view.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])]).filter((label) => label.style.display !== "none" && label.style.visibility !== "hidden" && label.textContent.length > 1).length > 0;`);
   const practice_tab_active = () => in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => /home\\.html#.*practice/.test(tab.url))`);
 
-  // The mode badge of the page in the active tab. The key-test build writes it as an attribute, the release is asked for its mode.
-  const item_badge = release_build
-    ? async () => ({ item: "ITEM", normal: "NORMAL" })[await in_active_tab(`window.desertfox_host?.get_mode?.() ?? null`).catch(() => null)] ?? null
-    : () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
+  // The mode badge of the page in the active tab. The key-test build writes it as an attribute.
+  const item_badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const wait_item_mode = () => poll_until("item mode", async () => (await item_badge()) === "ITEM");
   // The content script of the page is up and has read its key tree.
-  const key_handler_up = release_build
-    ? () => in_active_tab(`typeof window.desertfox_host?.get_mode === "function"`)
-    : () => in_active_tab(`document.documentElement.hasAttribute("data-desertfox-tree-read-ms")`);
+  const key_handler_up = () => in_active_tab(`document.documentElement.hasAttribute("data-desertfox-tree-read-ms")`);
   const walk_keys = async (keys) => { for (const key of keys) { await press(key); await sleep(650); } };
 
   // Listening from the start, so an exit before the stop is not missed.

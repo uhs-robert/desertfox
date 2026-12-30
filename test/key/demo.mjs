@@ -1,15 +1,16 @@
 // The README demo: plays the scenes of demo_scenes.mjs in a key-test session, burns the key overlay into the film and turns it into a looping GIF.
 // Run through `just readme-demo`. The stills and the GIF land in docs/images, or in DEMO_OUT_DIR, and only after the whole run worked.
 // With DEMO_TAKE=1 (`just launch-video`) it plays the full take of demo_take.mjs instead and writes take.mp4 and take.json to DEMO_OUT_DIR, which demo_trim.mjs cuts.
-// DEMO_XPI names a signed xpi to sideload in place of the temporary add-on of the checkout.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { create_session } from "./harness.mjs";
+import { make_firefox_copy } from "./firefox_copy.mjs";
 import * as scenes from "./demo_scenes.mjs";
 import { run_take } from "./demo_take.mjs";
+import { make_run_dir, sweep_dead_run_dirs } from "./session.mjs";
 import { create_timings } from "./timings.mjs";
 
 const repo_dir = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -71,11 +72,11 @@ function check_film_length(film_path, film_seconds) {
 }
 
 // The full take: one film with the key overlay burned in, and the beat times that demo_trim.mjs cuts at.
-async function main_take(session, xpi) {
+async function main_take(session) {
   scenes.set_stage_dir(mkdtempSync(join(tmpdir(), "desertfox-take-")));
   try {
     try {
-      await run_take(session.context_for("demo_take.mjs"), { release_build: Boolean(xpi) });
+      await run_take(session.context_for("demo_take.mjs"));
     } finally {
       await session.close();
     }
@@ -92,11 +93,24 @@ async function main_take(session, xpi) {
   }
 }
 
+// The take films Firefox's own pages, which only the browser module reaches, so it runs in the key tests' private Firefox copy that holds this checkout's module.
+// The copy, the profile and the film sit in one run folder. It goes when the process exits, after a signal too, and the sweep of the next run takes the folder of a killed one.
+async function prepare_take() {
+  await sweep_dead_run_dirs();
+  const run_dir = make_run_dir();
+  process.on("exit", () => rmSync(run_dir, { recursive: true, force: true }));
+  process.env.TMPDIR = run_dir;
+  // The shot of a failed take must outlive the run folder.
+  mkdirSync(output_dir, { recursive: true });
+  process.env.DEMO_DEBUG_DIR ??= output_dir;
+  process.env.KEY_TEST_FIREFOX ||= make_firefox_copy(run_dir);
+}
+
 async function main() {
-  const xpi = process.env.DEMO_XPI;
-  const session = await create_session({ name: `demo${process.pid.toString(36)}`, timings: create_timings(), print_summary: false, extension_xpi: xpi });
+  if (process.env.DEMO_TAKE) await prepare_take();
+  const session = await create_session({ name: `demo${process.pid.toString(36)}`, timings: create_timings(), print_summary: false });
   if (process.env.DEMO_TAKE) {
-    await main_take(session, xpi);
+    await main_take(session);
     return;
   }
   try {

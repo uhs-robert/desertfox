@@ -248,22 +248,11 @@ readme-demo: build build-key-test
     fi
     exec flock -o -w 900 "$lock_file" node test/key/demo.mjs
 
-# Film the launch video take and cut it: take.mp4 and take.json, then short_cut.mp4, cut_a.mp4 and cut_b.mp4, in `out_dir` (never in git). Plays about 4 minutes of scripted keys in a key-test session, with the signed release xpi of src/manifest.json's version sideloaded (downloaded from the GitHub release when `xpi` is empty, `dist` uses this checkout's temporary add-on instead), live DuckDuckGo and Brave Images, a second-origin sign-in page and the host and bridge in the session's private HOME. Needs wf-recorder, ffmpeg, foot and nvim. Takes the key-test lock, so never wrap it in `flock`.
-launch-video out_dir xpi="":
+# Film the launch video take and cut it: take.mkv and film.json, then main.mp4 (about 73 s) and short.mp4 (30 s), in `out_dir` (never in git). Plays the five shots of the video with scripted keys in a key-test session, with this checkout's build and browser module in a private copy of Firefox, local pages and live Brave Images. Check out the release commit first, because about:addons shows the version. A failed take leaves take_failed.png in `out_dir`. Needs wf-recorder and ffmpeg. Takes the key-test lock, so never wrap it in `flock`.
+launch-video out_dir: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
     export DEMO_TAKE=1 DEMO_OUT_DIR="$(realpath -m "{{out_dir}}")"
-    if [ "{{xpi}}" = dist ]; then
-        just build build-key-test
-    elif [ -n "{{xpi}}" ]; then
-        export DEMO_XPI="$(realpath "{{xpi}}")"
-    else
-        version="$(node -p 'require("./src/manifest.json").version')"
-        download_dir="$(mktemp -d)"
-        trap 'rm -rf "$download_dir"' EXIT
-        gh release download "v$version" --repo uhs-robert/desertfox --pattern "desertfox-$version.xpi" --dir "$download_dir"
-        export DEMO_XPI="$download_dir/desertfox-$version.xpi"
-    fi
     lock_file=/tmp/desertfox-key-test.lock
     if ! flock -n -o "$lock_file" true; then
         echo "launch-video: the lock $lock_file is busy, waiting up to 900 s. Holders:" >&2
