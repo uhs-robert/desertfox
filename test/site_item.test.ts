@@ -235,6 +235,16 @@ test("the brave_images row focuses the button tile itself, with no tabindex chan
   assert.deepEqual(log, ["focus item 0"]);
 });
 
+test("Enter on a brave_images tile, a button that holds no link, clicks the tile itself", () => {
+  const row = DEFAULT_SITE_ROWS.find((entry) => entry.name === "brave_images")!.row;
+  const args = (row.keymap!.item!.j as unknown as { args: { selector: string; direction: "down" } }).args;
+  const { page, items } = fake_page(list);
+  for (const item of items) Object.assign(item, { tabIndex: 0, matches: (selector: string) => selector.split(", ").includes("button") });
+  move_item(page, args);
+  assert.equal(current_item(page)?.link_, items[0]);
+  forget_move();
+});
+
 test("move_item gives an item with no link of its own tabindex -1 before it focuses it", () => {
   const { page, log } = fake_page(list);
   move_item(page, { selector: "li", direction: "down" });
