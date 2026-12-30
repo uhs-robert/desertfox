@@ -272,3 +272,18 @@ test("an Enter of item mode waits for the answer, and gets nothing when the matc
   page.asked.at(-1)!.take();
   assert.equal(page.host.match_target_, undefined);
 });
+
+test("a key that acted on the target is refused until the next press, and a new landing takes it again", () => {
+  const page = fake_page();
+  const link = page.link("a");
+  page.follow(link);
+  page.facts.pressed++;
+  assert.equal(page.host.match_target_!(), link);
+  assert.equal(page.host.match_target_!(true), link, "a caller that only asked used up the press");
+  assert.throws(() => page.host.match_target_!(true), { message: "" });
+  page.facts.pressed++;
+  assert.equal(page.host.match_target_!(true), link);
+  // A macro steps on with no key pressed.
+  page.follow(page.link("b"));
+  assert.ok(page.host.match_target_!(true));
+});

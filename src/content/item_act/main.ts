@@ -27,7 +27,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     let current: { item?: Element | undefined; link?: Element | null | undefined } = {};
     await host.run_command_("item.current", "item", { take: (item?: Element, link?: Element | null) => (current = { item, link }) });
     // What a page search found to click wins until a move draws the box, also outside every item.
-    const match_target = await host.match_target_?.();
+    const match_target = await host.match_target_?.(true);
     if (match_target) (current.link = match_target), (current.item ??= match_target);
     if (!current.item) refuse("No current item");
     return current as { item: Element; link?: Element | null | undefined };
