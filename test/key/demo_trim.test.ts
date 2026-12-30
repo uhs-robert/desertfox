@@ -1,46 +1,101 @@
-// The cut plan of demo_trim.mjs: whole beats only, the short cut drops a long rebind beat.
+// The launch video's cuts (demo_trim.mjs): which spans of the take each cut keeps, and where its keys and captions land.
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
-const { plan_cuts, trim_filter } = await import(join(import.meta.dirname, "demo_trim.mjs"));
+const load = (name: string) => import(join(import.meta.dirname, name));
+const { cut_filter, plan_cut, shift_clock } = await load("demo_trim.mjs");
+const { overlay_filter } = await load("demo_post.mjs");
+const { beats } = await load("demo_beats.mjs");
 
-const NAMES = ["item_ddg", "item_brave", "board", "slider", "which_key", "hints", "cmdline", "rebind", "form_fill", "caret", "grammar", "tab_finder", "theme", "neovim", "shell"];
-const beats_with_rebind = (rebind_seconds: number) => {
-  let at_s = 0;
-  return NAMES.map((name) => {
-    const length_s = name === "rebind" ? rebind_seconds : 10;
-    const beat = { name, start_s: at_s, end_s: at_s + length_s };
-    at_s += length_s;
-    return beat;
-  });
-};
+type Row = { name: string; shot: string; start_s: number; end_s: number; caption: string | null; short_cut: boolean };
+type Filmed = { name: string; start_s: number; end_s?: number };
+type Press = { at_s: number; label: string };
 
-test("the short cut ends before a rebind beat longer than ten seconds", () => {
-  const plan = plan_cuts(beats_with_rebind(30));
-  assert.deepEqual(plan.short_cut, [[0, 70]]);
+const row = (name: string, start_s: number, end_s: number, caption: string | null, short_cut: boolean): Row => ({ name, shot: name.split("_")[0]!, start_s, end_s, caption, short_cut });
+const ROWS = [
+  row("opener_walk", 0, 2, "Move it", true),
+  row("opener_walk_more", 2, 4, "Move it", false),
+  row("opener_hold", 4, 5, null, false),
+  row("pages_addons", 5, 7, "Own pages", false),
+  row("vim_escape", 7, 9, "Vim", true),
+  row("end_card", 9, 13, "Name: promise", true),
+];
+const FILMED: Filmed[] = [
+  { name: "opener_walk", start_s: 10, end_s: 13 },
+  { name: "opener_walk_more", start_s: 13, end_s: 15 },
+  { name: "opener_hold", start_s: 15, end_s: 20 },
+  { name: "pages_addons", start_s: 20, end_s: 23 },
+  { name: "vim_escape", start_s: 23, end_s: 26 },
+];
+const PRESSES: Press[] = [{ at_s: 11, label: "l" }, { at_s: 14, label: "j" }, { at_s: 24, label: "Esc" }];
+const take = (filmed = FILMED) => ({ key_presses: PRESSES, beats: filmed });
+
+test("the main cut keeps every beat whole but cuts a hold to its target length", () => {
+  const plan = plan_cut(take(), ROWS, { short: false });
+  assert.deepEqual(plan.runs.map((run: { start_s: number; end_s: number }) => [run.start_s, run.end_s]), [[10, 16], [20, 26]]);
+  assert.equal(plan.seconds, 6 + 6 + 4);
 });
 
-test("the short cut keeps a rebind beat of ten seconds or less", () => {
-  const plan = plan_cuts(beats_with_rebind(8));
-  assert.deepEqual(plan.short_cut, [[0, 78]]);
+test("the short cut keeps the rows marked for it and moves their keys and captions", () => {
+  const plan = plan_cut(take(), ROWS, { short: true });
+  assert.deepEqual(plan.runs.flatMap((run: { key_presses: Press[] }) => run.key_presses), [{ label: "l", at_s: 1 }, { label: "Esc", at_s: 4 }]);
+  assert.deepEqual(plan.captions, [{ text: "Move it", start_s: 0, end_s: 3 }, { text: "Vim", start_s: 3, end_s: 6 }]);
 });
 
-test("Cut A and Cut B hold whole beats in the order of the shot list", () => {
-  const plan = plan_cuts(beats_with_rebind(30));
-  assert.equal(plan.cut_a.length, 6);
-  assert.deepEqual(plan.cut_a[0], [0, 10]);
-  assert.deepEqual(plan.cut_b[0], [160, 170]);
+test("neighbouring beats with one caption show it without a break", () => {
+  const plan = plan_cut(take(), ROWS, { short: false });
+  assert.deepEqual(plan.captions[0], { text: "Move it", start_s: 0, end_s: 5 });
 });
 
-test("a take with an unfinished beat is refused", () => {
-  const beats = beats_with_rebind(30);
-  delete (beats.find((beat) => beat.name === "shell") as { end_s?: number }).end_s;
-  assert.throws(() => plan_cuts(beats), /shell/);
+test("a take without the Firefox pages shot still cuts", () => {
+  const plan = plan_cut(take(FILMED.filter((beat) => beat.name !== "pages_addons")), ROWS, { short: false });
+  assert.deepEqual(plan.captions.map((caption: { text: string }) => caption.text), ["Move it", "Vim"]);
 });
 
-test("one segment trims, several segments join", () => {
-  assert.match(trim_filter([[0, 5]]).filter, /trim=start=0.000:end=5.000.*\[out\]$/);
-  assert.match(trim_filter([[0, 5], [8, 9]]).filter, /concat=n=2:v=1:a=0\[out\]$/);
+test("a take with a missing, unfinished or unlisted beat is refused", () => {
+  assert.throws(() => plan_cut(take(FILMED.slice(0, -1)), ROWS, { short: false }), /vim_escape/);
+  assert.throws(() => plan_cut(take([...FILMED.slice(0, -1), { name: "vim_escape", start_s: 23 }]), ROWS, { short: false }), /vim_escape/);
+  assert.throws(() => plan_cut(take([...FILMED, { name: "vim_typo", start_s: 26, end_s: 27 }]), ROWS, { short: false }), /vim_typo/);
+});
+
+test("times move back by the length the film lacks, and never below zero", () => {
+  const shifted = shift_clock({ film_seconds: 30, key_presses: PRESSES, beats: [{ name: "opener_walk", start_s: 0.2, end_s: 13 }] }, 29.5);
+  assert.equal(shifted.key_presses[0].at_s, 10.5);
+  assert.deepEqual(shifted.beats, [{ name: "opener_walk", start_s: 0, end_s: 12.5 }]);
+  assert.equal(shift_clock({ film_seconds: 30, key_presses: [], beats: [] }, 30.4).offset_s, 0);
+});
+
+test("the real beat list cuts a take filmed at its own times", () => {
+  const filmed = beats.filter((each: Row) => each.name !== "end_card");
+  const main = plan_cut({ key_presses: [], beats: filmed }, beats, { short: false });
+  const short = plan_cut({ key_presses: [], beats: filmed }, beats, { short: true });
+  assert.ok(Math.abs(main.seconds - 73) < 0.05, `main ${main.seconds}`);
+  assert.ok(Math.abs(short.seconds - 30) < 0.05, `short ${short.seconds}`);
+});
+
+test("the cut's filter draws keys and captions and appends the end card", () => {
+  const work_dir = mkdtempSync(join(tmpdir(), "desertfox-trim-test-"));
+  try {
+    const filter = cut_filter(plan_cut(take(), ROWS, { short: true }), work_dir);
+    assert.match(filter, /split=2\[s0\]\[s1\];/);
+    assert.match(filter, /concat=n=2:v=1:a=0,drawtext/);
+    assert.match(filter, /\[body\]\[card\]concat=n=2:v=1:a=0\[out\]$/);
+    assert.equal(readFileSync(join(work_dir, "end_card_1.txt"), "utf8"), "promise");
+  } finally {
+    rmSync(work_dir, { recursive: true, force: true });
+  }
+});
+
+test("the README demo's key overlay stays in the top right corner", () => {
+  const work_dir = mkdtempSync(join(tmpdir(), "desertfox-trim-test-"));
+  try {
+    const filter = overlay_filter([{ at_s: 1, label: "f" }], work_dir);
+    assert.equal(filter, `drawtext=textfile=${join(work_dir, "overlay_0.txt")}:expansion=none:fontfile=${process.env.DEMO_FONT ?? "/usr/share/fonts/TTF/DejaVuSansMono.ttf"}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=w-tw-28:y=104:enable='gte(t,1.00)*lt(t,2.20)'`);
+  } finally {
+    rmSync(work_dir, { recursive: true, force: true });
+  }
 });
