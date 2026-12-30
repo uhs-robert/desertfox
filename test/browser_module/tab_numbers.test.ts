@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { switch_target, type TabInfo } from "../../src/commands/tab.ts";
-import { create_firefox, source_of, type FakeExtension } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, source_of, type FakeExtension } from "./fake_firefox.ts";
 
 const FILE = "desertfox-tab-numbers.js";
 const ATTRIBUTE = "desertfox-tab-number";
@@ -44,13 +44,17 @@ type World = {
   // The state the extension has stored before the window starts, or undefined for none.
   written?: object;
   break?: "sheet" | "tab_listener" | "ready";
+  // A feature file that fails as it loads after the numbers started, which turns the whole module off.
+  late_failure?: boolean;
 };
 
 const state = (patch: object = {}) => ({ v: 1, enabled: true, keys: [], tabs: {}, relative_tab_numbers: true, ...patch });
 
 function world(options: World = {}) {
   const { pref = true, private_window = false, private_access = false } = options;
-  const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) } });
+  // The commands feature takes the keys, as in a real install. The core tells its watchers through that taker.
+  const late = { "desertfox-zz-late.js": `(function (scope) { if (!scope.gBrowser) throw new Error("late"); Services.desertfox_browser_module.adopt(Components.stack.filename); })(this);` };
+  const firefox = create_firefox({ pref, extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [FILE]: source_of(FILE), ...(options.late_failure && late) } });
   const management = new Map<string, Set<(name: string, extension: FakeExtension) => void>>();
   const emit = (event: string, extension = firefox.extension!) => [...(management.get(event) ?? [])].forEach((listener) => listener(event, extension));
   firefox.module_exports = {
@@ -251,6 +255,14 @@ for (const [name, turn_off] of Object.entries(OFF)) {
     nothing_drawn(w);
   });
 }
+
+test("a core that turns itself off takes the numbers, the sheet and the tab listeners away", () => {
+  const w = on({ late_failure: true });
+  assert.equal(w.firefox.Services.desertfox_browser_module, "off");
+  nothing_drawn(w);
+  w.run_frames();
+  nothing_drawn(w);
+});
 
 test("the numbers come back when the setting does", () => {
   const w = on();

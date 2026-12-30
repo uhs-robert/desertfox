@@ -48,14 +48,12 @@ export async function run_cases(context) {
   await run_case("each tab shows the count that J or K needs to reach it", async () => {
     await poll_numbers("the first tab selected", ["", "1", "2", "3", "4", "5"]);
     expect((await drawn(3)) === '"3"', `the tab three away draws ${await drawn(3)}`);
-    for (const key of ["J", "K"]) {
+    // One step from the first tab: J goes to the next tab, and K wraps to the last.
+    for (const [key, target] of [["J", 1], ["K", 5]]) {
       await tabs(`w.gBrowser.selectedTab = tabs[0];`);
       await poll_numbers("back on the first tab", ["", "1", "2", "3", "4", "5"]);
       await press_keys("1", key);
-      await poll_until(`${key} to leave the first tab`, async () => (await strip()).selected !== 0, { timeout_ms: 3000 });
-      // One step from tab 0 wraps to the last tab in one direction, which the strip numbers by its distance.
-      const { selected } = await strip();
-      expect(selected === 1 || selected === 5, `${key} went to ${selected}`);
+      await poll_until(`${key} to reach tab ${target}`, async () => (await strip()).selected === target, { timeout_ms: 3000 });
     }
     await tabs(`w.gBrowser.selectedTab = tabs[0];`);
     await home("tab_numbers_count");
@@ -98,5 +96,37 @@ export async function run_cases(context) {
       expect((await drawn(0)) === '"2"', `the vertical strip draws ${await drawn(0)}`);
       await shot(expanded ? "vertical-expanded" : "vertical-collapsed");
     }
+  });
+
+  await run_case("in the icon-only strip the badge stays clear of the audio icon and takes no click", async () => {
+    on_teardown(steps.turn_vertical_tabs_off);
+    await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
+    await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+    await chrome(`(async () => { ${W}.SidebarController._state.launcherExpanded = false; })()`);
+    await poll_until("the strip to collapse", () => chrome(`(async () => !${W}.gBrowser.tabContainer.hasAttribute("expanded"))()`));
+    // Enough tabs for two digits, each with one of the three audio icons.
+    await tabs(`for (let i = 0; i < 8; i++) w.gBrowser.addTrustedTab("about:blank"); w.gBrowser.selectedTab = w.gBrowser.tabs[0];`);
+    // A load that finishes takes a tab's audio attributes away, so they are set once every tab has loaded.
+    await poll_until("the new tabs to load", () => tabs(`return tabs.every((tab) => !tab.linkedBrowser.webProgress?.isLoadingDocument && !tab.hasAttribute("busy"));`), { timeout_ms: 8000 });
+    await sleep(500);
+    await tabs(`w.gBrowser.tabs.slice(1).forEach((tab, at) => tab.setAttribute(["soundplaying", "muted", "activemedia-blocked"][at % 3], "true"));`);
+    await poll_until("a two digit number", async () => (await strip()).numbers.includes("13"), { timeout_ms: 5000 });
+    // The box of each badge from its computed style, beside the box of the audio icon on the same tab.
+    const badges = await tabs(`return tabs.slice(1).map((tab) => {
+      const content = tab.querySelector(".tab-content");
+      const style = w.getComputedStyle(content, "::before");
+      const box = content.getBoundingClientRect();
+      const px = (value) => parseFloat(value) || 0;
+      const left = box.x + px(style.left) + px(style.marginLeft);
+      const top = box.y + px(style.top);
+      const right = left + px(style.width) + px(style.paddingLeft) + px(style.paddingRight);
+      const icon = tab.querySelector(".tab-icon-overlay").getBoundingClientRect();
+      return { number: content.getAttribute("desertfox-tab-number"), shown: icon.width > 0, hit: left < icon.right && right > icon.x && top < icon.bottom && top + px(style.height) > icon.y, events: style.pointerEvents };
+    });`);
+    expect(badges.every((badge) => badge.shown), `a tab shows no audio icon: ${JSON.stringify(badges)}`);
+    expect(badges.every((badge) => !badge.hit), `a badge covers an audio icon: ${JSON.stringify(badges)}`);
+    expect(badges.every((badge) => badge.events === "none"), `a badge takes clicks: ${JSON.stringify(badges)}`);
+    await shot("vertical-collapsed-audio");
+    await close_other_tabs();
   });
 }
