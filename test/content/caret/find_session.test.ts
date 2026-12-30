@@ -4,6 +4,7 @@ import { create_find } from "../../../src/content/caret/find_session.ts";
 import type { FindDeps } from "../../../src/content/caret/find_session.ts";
 import { create_page_text } from "../../../src/content/caret/page_text.ts";
 import type { ScanRegex } from "../../../src/content/caret/find_match.ts";
+import type { Outcome } from "../../../src/shared/index.ts";
 import { scan_regex } from "../../../src/background/regex_scan.ts";
 import type { TextModel } from "../../../src/content/caret/text_model.ts";
 
@@ -697,4 +698,103 @@ test("a line box before the first match only waits for it", async () => {
   find.update("ab", () => {});
   await page.settle();
   assert.deepEqual(page.scrolls, [{ first: 0, line: top_line }]);
+});
+
+// A count of n steps lands where n single steps land, with one paint, one scroll and one toast. A visual session moves its caret to each match, so a step starts from the last match.
+const position_in = (toast: string, match_width = 3): number => (Number(/^(\d+) of/.exec(toast)![1]) - 1) * match_width;
+const at_index = (index: number) => ({ node: { index } as unknown as Node, offset: 0 });
+
+async function settled_step(page: ReturnType<typeof fake_page>, find: ReturnType<typeof create_find>, reverse: boolean, from?: ReturnType<typeof at_index>, count?: number): Promise<Outcome> {
+  const stepping = find.step(reverse, from, count);
+  await page.settle();
+  return stepping;
+}
+
+type Start = "kept match" | "register only" | "caret";
+async function make_start(text: string, start: Start) {
+  const page = fake_page(text);
+  const find = create_find(page.host, page.deps);
+  if (start === "kept match") {
+    find.begin("forward");
+    find.update("ab", () => {});
+    await page.settle();
+    await find.end(true);
+  } else {
+    page.registers.set("/", "ab");
+    page.registers.set("/:direction", "forward");
+  }
+  return { page, find };
+}
+
+test("a counted step lands on the match that many single steps reach, wrap included, from every start", async () => {
+  for (const text of ["ab ab ab", "ab", "ab ab ab ab ab"]) {
+    const total = (text.length + 1) / 3;
+    for (const start of ["kept match", "register only", "caret"] as const) {
+      for (const reverse of [false, true]) {
+        for (const count of [1, 2, 3, 4, 7, 100, 1_000_000_007, Number.MAX_SAFE_INTEGER]) {
+          const origin = start === "caret" ? at_index(3 * (total - 1)) : undefined;
+          const single = await make_start(text, start);
+          const small = Math.min(count, 4 * total + 2);
+          // Reference: walk the single steps, but only as many as the count needs modulo a lap, plus a lap to see the wrap.
+          let from = origin;
+          let wrapped = false;
+          for (let step = 0; step < small; step++) {
+            await settled_step(single.page, single.find, reverse, from);
+            wrapped ||= single.page.toasts.at(-1)!.includes("wrapped");
+            if (start === "caret") from = at_index(position_in(single.page.toasts.at(-1)!));
+          }
+          const reference_index = Number(/^(\d+) of/.exec(single.page.toasts.at(-1)!)![1]);
+          const counted = await make_start(text, start);
+          const before = { paints: counted.page.painted_.length, scrolls: counted.page.scrolls.length };
+          assert.deepEqual(await settled_step(counted.page, counted.find, reverse, origin, count), { ok: true });
+          assert.equal(counted.page.toasts.length, 1, "one toast");
+          assert.equal(counted.page.painted_.length - before.paints, 1, "one paint");
+          assert.equal(counted.page.scrolls.length - before.scrolls, 1, "one scroll");
+          const label = `${total} matches, ${start}, ${reverse ? "N" : "n"}, count ${count}`;
+          if (count === small) {
+            const last = single.page.toasts.at(-1)!;
+            assert.equal(counted.page.toasts[0], wrapped && !last.includes("wrapped") ? `${last}, wrapped` : last, label);
+          } else {
+            // Beyond the reference walk: the same place as `count` reduced to the walk's lap, and a wrap, since a lap was passed.
+            const lap = (count - small) % total;
+            const place = reverse ? (((reference_index - 1 - lap) % total) + total) % total : (reference_index - 1 + lap) % total;
+            assert.match(counted.page.toasts[0]!, new RegExp(`^${place + 1} of ${total}, wrapped$`), label);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a counted step with no match or no search fails once and shows nothing", async () => {
+  const none = fake_page();
+  none.registers.set("/", "zz");
+  none.registers.set("/:direction", "forward");
+  assert.deepEqual(await settled_step(none, create_find(none.host, none.deps), false, undefined, 5), { ok: false, message: "Not found: zz" });
+  assert.deepEqual(none.toasts, []);
+  const unsearched = fake_page();
+  assert.deepEqual(await settled_step(unsearched, create_find(unsearched.host, unsearched.deps), false, undefined, 5), { ok: false, message: "No previous search" });
+});
+
+test("a counted step wraps once in the toast however many laps it makes, and says nothing of wrapping when it stays inside the list", async () => {
+  const { page, find } = await make_start("ab ab ab", "kept match");
+  await settled_step(page, find, false, undefined, 5);
+  assert.deepEqual(page.toasts, ["3 of 3, wrapped"]);
+  const inside = await make_start("ab ab ab ab ab", "register only");
+  await settled_step(inside.page, inside.find, false, undefined, 3);
+  assert.deepEqual(inside.page.toasts, ["3 of 5"]);
+});
+
+test("a counted jump (3*) lands on the third match from the word, forward and backward", async () => {
+  const page = fake_page("ab ab ab ab ab");
+  const find = create_find(page.host, page.deps);
+  const forward = find.jump("ab", "forward", at_index(3), 3);
+  await page.settle();
+  assert.deepEqual(await forward, { ok: true });
+  assert.deepEqual(page.toasts, ["5 of 5"]);
+  const backward = find.jump("ab", "backward", at_index(9), 4);
+  await page.settle();
+  await backward;
+  assert.equal(page.toasts.at(-1), "5 of 5, wrapped");
+  assert.equal(page.toasts.length, 2);
 });

@@ -193,3 +193,13 @@ test("a reply that lands before send resolves still settles the call", async () 
   holder.calls = calls;
   assert.deepEqual(await calls.call("pane.unsplit"), { ok: true });
 });
+
+test("the request of an answer with typed keys is taken back once the answer came, so the module drops the keys from its list", async () => {
+  const { calls, withdrawn } = make(matched);
+  const done = calls.call("cmdline_panel.take_keys", { panel: "0f8fad5b-d9cb-469f-a165-70867728950e" });
+  await flush();
+  assert.deepEqual(withdrawn, []);
+  calls.hear({ ...ok("x1"), value: "a b" });
+  assert.deepEqual(await done, { ok: true, value: "a b" });
+  assert.deepEqual(withdrawn, ["x1"]);
+});

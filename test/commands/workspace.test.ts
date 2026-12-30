@@ -89,3 +89,8 @@ test("the reorder and previous-workspace commands repeat, and the number key kee
   for (const id of ["workspace.shift", "workspace.number", "workspace.last"]) assert.notEqual(registry.get(id)?.repeatable, false, id);
   assert.deepEqual(check_args(registry.get("workspace.slot")!, { slot: 3 }).ok, true);
 });
+
+test("the validator gives an omitted workspace target as an empty string, which the background reads as the shown workspace", () => {
+  assert.deepEqual(check_args(registry.get("workspace.rename")!, { name: "Office" }), { ok: true, args: { name: "Office", workspace: "" } });
+  assert.deepEqual(check_args(registry.get("workspace.number")!, { number: 3 }), { ok: true, args: { number: 3, workspace: "" } });
+});

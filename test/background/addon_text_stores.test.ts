@@ -2,6 +2,7 @@
 // `local` stands for the disk. Nothing the page or its frames send may be in it, nor reach the native host without its rule for private text.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const OWN = "moz-extension://own/";
 const make_area = () => {
@@ -68,6 +69,7 @@ beforeEach(() => {
 });
 
 const clipboard: string[] = [];
+const refusals: unknown[][] = [];
 const make_handlers = (cmdline_panel: unknown) => {
   const repeat_memory = create_repeat_memory(session as never);
   const fake = make_fake({ "open.search": { label: "Search", intent: "x", name: "search", params: [{ name: "query", type: "string" }], runs_in: "background", run: () => undefined }, "scroll.lines": { label: "Scroll", intent: "x", runs_in: "background", run: () => undefined } });
@@ -88,7 +90,7 @@ const make_handlers = (cmdline_panel: unknown) => {
     session: session as never,
     client: { editor_start: async (body) => (host_calls.push({ ...body }), "job"), editor_collect: () => new Promise(() => undefined) },
     send_done: async () => true,
-    save_text: browser_register_store.write,
+    save_text: (register, text, origin) => browser_register_store.write(register, charwise(text), origin),
     toast: async () => undefined,
     tab_exists: async () => true,
     private_window_open: async () => true,
@@ -98,6 +100,7 @@ const make_handlers = (cmdline_panel: unknown) => {
   return content_handlers({
     cmdline, cmdline_panel, router, repeat_memory, external_editor,
     is_own_page: () => false,
+    router_deps: { show_refusal: async (...args: unknown[]) => void refusals.push(args) },
     editor_ext_for: async () => undefined,
     get_search_engine_names: async () => [],
     get_config: async () => ({ search_engines: {}, settings: {} }),
@@ -108,7 +111,7 @@ const make_handlers = (cmdline_panel: unknown) => {
 let repeat: ReturnType<typeof make_repeat_handler>;
 let play_step: (id: string, text: string, from_addon?: boolean) => Promise<unknown>;
 const CTX = { tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" as const };
-const macros = make_macro_handlers({ recorder: browser_macro_recorder, store: browser_register_store, is_private: async () => false, toast: async () => undefined, replay: () => undefined });
+const macros = make_macro_handlers({ recorder: browser_macro_recorder, store: browser_register_store, is_private: async () => false, toast: async () => undefined, reload_keymap: async () => undefined, replay: () => undefined });
 // What the pages send while a macro records: typed text (a content step) and a background command.
 const type_text = (text: string, sender: Sender, extra = {}) => handlers.record_step.run({ type: "record_step", invocations: [{ id: "text.insert", args: { text } }], outcome: { ok: true }, ...extra } as never, sender as never);
 const search = (query: string, sender: Sender, extra = {}) => handlers.run.run({ type: "run", mode: "normal", invocations: [{ id: "open.search", args: { query } }], ...extra } as never, sender as never);
@@ -118,19 +121,26 @@ const record_macro = async (reg: string, work: () => Promise<unknown>) => {
   await work();
   await macros.stop(CTX);
 };
-const yank = (name: string, sender = on_vault, text = SECRET) => handlers.register_yank.run({ type: "register_yank", name, text }, sender as never);
+const yank = (name: string, sender = on_vault, text = SECRET) => handlers.register_yank.run({ type: "register_yank", name, text, written: true }, sender as never);
 const write = (name: string, sender = on_vault, text = SECRET) => handlers.register_write.run({ type: "register_write", name, text }, sender as never);
-const read = (name: string, sender = on_vault) => handlers.register_read.run({ type: "register_read", name }, sender as never);
+// The text of a text register: these tests write runs of characters only, so the kind adds nothing.
+const read = async (name: string, sender = on_vault) => {
+  const value = await handlers.register_read.run({ type: "register_read", name }, sender as never);
+  return value === undefined || Array.isArray(value) ? value : value.text;
+};
 const disk = () => JSON.stringify([...local.values]);
 const line_on = async (frame_id: number, url: string) => cmdline.open(await cmdline.issue_ticket(7), 7, frame_id, 1, { url });
 const record = (text: string, sender: Sender) => handlers.record_cmdline.run({ type: "record_cmdline", text }, sender as never);
 
-test("a plain yank on the page answers ok and fills no register, and the register keeps what a web page put there", async () => {
+test("a plain yank on the page answers ok and fills the page's own register alone, and the register that a web page reads keeps what a web page put there", async () => {
   await yank("", from(WEB, 0, WEB), "web text");
   for (const name of ["", '"', "+", "_"]) assert.deepEqual(await yank(name), { ok: true }, name);
-  assert.equal(await read('"'), "web text");
+  assert.equal(await read('"', on_web), "web text");
+  assert.equal(await read('"'), SECRET, "the add-on's own page reads its own yank");
+  assert.equal(await read('"', from("moz-extension://notes/", 0, WEB)), "web text", "another add-on reads the shared register");
+  assert.equal(await read('"', from(WEB, 5, VAULT)), "web text", "a web frame in the add-on's page reads the shared register too");
   assert.equal(disk().includes(SECRET), false);
-  assert.equal(JSON.stringify([...session.values]).includes(SECRET), false);
+  assert.equal(JSON.stringify(session.values.get("desertfox_unnamed_register")).includes(SECRET), false, "the shared register has no text of the page");
 });
 
 test("a yank, a write and a search of the page are read back on a web page, and reach no disk", async () => {
@@ -141,7 +151,9 @@ test("a yank, a write and a search of the page are read back on a web page, and 
     assert.deepEqual(await write(name), { ok: true }, name);
     assert.equal(await read(name, on_web), SECRET, name);
   }
-  assert.equal((await write('"'))?.ok, false);
+  assert.equal((await write('"'))?.ok, false, "a plain write, as the external editor's refused text, is refused so it goes to the clipboard");
+  assert.equal(await read('"', on_web), "web text", "a web page reads the shared register, not the page's text");
+  assert.equal((await write('"', from(WEB, 5, VAULT)))?.ok, false, "a web frame in the page has none of its own");
   assert.equal(disk().includes(SECRET), false);
   await yank("a", on_web, "newer web text");
   await write("/", on_web, "web search");
@@ -181,7 +193,12 @@ test("the module's line over the page has no tab of its own, and is no history, 
     extension_id: "desertfox@test",
     page_url: `${OWN}cmdline.html`,
     is_other_addon_page: (address) => is_other_addon_page(address, OWN),
+    addon_origin_of: () => undefined,
+    module_keeps_escape: async () => true,
+    module_holds_keys: async () => true,
     get_tab: async () => tab,
+    read_place: async () => "bottom",
+    module_takes_place: async () => false,
     call: async () => ({ ok: true, value: JSON.stringify({ key: "0f8fad5b-d9cb-469f-a165-70867728950e", typed: "" }) }),
     open_line: (to, frame_id) => line_on(frame_id, to.url!),
     push: async () => undefined,
@@ -404,4 +421,14 @@ test("sweep: every message type with the panel's text in each field leaves nothi
     assert.ok(written.every((key) => /register/.test(key)), `only the registers in memory: ${written.join()}`);
     assert.ok(written.length > 0, "the calls reached the handlers");
   }
+});
+
+test('a "+ yank that the clipboard refuses is told to the tab from the background, and a copy command that wrote it itself is not', async () => {
+  refusals.length = 0;
+  const answer = await handlers.register_yank.run({ type: "register_yank", name: "+", text: "x" }, on_web as never);
+  assert.equal(answer?.ok, false);
+  assert.deepEqual(refusals.map(([tab, refusal, frame]) => [tab, (refusal as { message: string }).message === answer?.message, frame]), [[7, true, 0]]);
+  refusals.length = 0;
+  await handlers.register_yank.run({ type: "register_yank", name: "a", text: "x" }, on_web as never);
+  assert.deepEqual(refusals, []);
 });

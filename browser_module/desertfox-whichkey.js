@@ -18,11 +18,13 @@
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
 .divider { grid-column: 1 / -1; height: 1px; margin: calc(10px * var(--desertfox-font-scale, 1)) 0; }
-.key { min-width: 3ch; }
+.key-slot { display: flex; flex: none; min-width: var(--key-slot-width, 0); }
+.key { min-width: var(--key-min-width, 3ch); }
 .arrow { padding-right: 8px; }
 .label { overflow: hidden; text-overflow: ellipsis; }
 .footer { margin-top: 6px; padding-top: 6px; text-align: center; }
 .repeat { margin-top: 4px; white-space: nowrap; }
+.note { margin-top: 4px; }
 .footer span { margin: 0 4px 0 14px; }`;
 
   // src/shared/whichkey/layout.ts
@@ -44,7 +46,7 @@
   }
 
   // src/shared/whichkey/render.ts
-  function render_panel(doc, { rows, border, repeat }, footer_keys, viewport_height_px) {
+  function render_panel(doc, { rows, border, repeat, note }, footer_keys, viewport_height_px) {
     const element = (tag, class_name, text = "") => Object.assign(doc.createElement(tag), { className: class_name, textContent: text });
     const columns = choose_columns(rows.length, viewport_height_px);
     const list = element("div", "rows");
@@ -54,7 +56,9 @@
         if (row.divider) return element("div", "row divider");
         const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
         line.title = row.description;
-        line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
+        const slot = element("span", "key-slot");
+        slot.append(element("span", "key", row.keys));
+        line.append(slot, element("span", "arrow", "➜"), element("span", "label", row.command));
         return line;
       })
     );
@@ -65,6 +69,7 @@
       line.append(element("span", "", "."), repeat);
       footer.append(line);
     }
+    if (note !== void 0) footer.append(element("div", "note", note));
     const frame = element("div", `frame ${border}`);
     const body = element("div", "body");
     body.append(list, footer);
@@ -233,10 +238,8 @@
         keymap_roots.delete("devtools");
         if (keymap_roots.has(DEVTOOLS_ROWS_LIST)) keymap_roots.set("devtools", keymap_roots.get(DEVTOOLS_ROWS_LIST));
       }
-      const media = value.media === void 0 ? void 0 : read_panel(value.media);
-      if (value.media !== void 0 && !media) return void 0;
       const slot_starts = new Set([...panels].flatMap(([path, panel]) => panel.rows.some((row) => row.slot !== void 0) ? [path.split(" ")[0]] : []));
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media, slot_starts };
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, slot_starts };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -419,7 +422,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = keymap_mode_of(which) !== void 0 ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
+      const panel = keymap_mode_of(which) !== void 0 ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "hint" ? shown?.table?.hint : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();

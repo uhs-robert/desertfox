@@ -30,7 +30,7 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
 // The kinds of row that list mode can mark and act on. A kind adds its name here and registers in `src/cmdline/list_kinds.ts`.
-export type RowKind = "tab" | "mark" | "quickmark" | "session";
+export type RowKind = "tab" | "mark" | "quickmark" | "session" | "workspace" | "bookmark" | "history" | "group" | "window";
 
 export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
 
@@ -249,7 +249,7 @@ export const marks_of = (tab: TabItem): TabMarks => ({
 });
 
 // The sources whose rows list mode can act on. A key letter names a mark or a quickmark, and a session's name is unique, so each is the row's ref.
-const LIST_KIND_OF_SOURCE: Partial<Record<LiveKind, RowKind>> = { marks: "mark", quickmarks: "quickmark", saved_quickmarks: "quickmark", sessions: "session" };
+const LIST_KIND_OF_SOURCE: Partial<Record<LiveKind, RowKind>> = { marks: "mark", quickmarks: "quickmark", saved_quickmarks: "quickmark", sessions: "session", workspaces: "workspace", here_workspaces: "workspace" };
 
 // The number first, so a typed `3` finds the tab at place 3 of the tab bar. The pick puts the number and title in the
 // line and the handler reads the leading number. A title with a quote is quoted whole, or the line would not parse.
@@ -269,10 +269,14 @@ function tab_rows(tabs: readonly TabItem[], usage: string): Row[] {
   }));
 }
 
-// The number first, as in a tab row, so the handler reads the leading number and a typed `2` finds window 2.
+// Groups and windows have more than one command that lists them, so the line's command decides whether the rows carry a kind: only the commands that close or rename them do. `ga`, `tga` and `Wa` stay plain lists.
+const LIST_KIND_OF_COMMAND: Record<string, RowKind> = { "tabgroup.close": "group", "tabgroup.name": "group", "window.close": "window" };
+
+// The number first, as in a tab row, so the handler reads the leading number and a typed `2` finds window 2. The ref is the window id, not the number: the number shifts when any earlier window closes, also between a mark and the verb.
 // A flag value ends at a space, so there the number and title go in quoted whole.
-function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boolean): Row[] {
+function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boolean, row_kind?: RowKind): Row[] {
   return windows.map((window) => ({
+    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: String(window.id) }),
     name: `${window.number} ${window.title}`,
     insert: in_flag ? `${quote_word(`${window.number} ${window.title}`)} ` : `${window.number} ${/["'\\]/.test(window.title) ? quote_word(window.title) : window.title} `,
     description: "",
@@ -288,7 +292,7 @@ function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boo
 function name_rows(sessions: readonly SessionItem[], usage: string, row_kind?: RowKind): Row[] {
   return sessions.map((session) => ({
     name: session.name,
-    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: session.name }),
+    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: session.ref ?? session.name }),
     insert: `${session.insert !== undefined && /^[@-]/.test(session.insert) ? `"${session.insert}"` : quote_word(session.insert ?? session.name)} `,
     description: session.description,
     args: session.args ?? "",
@@ -326,7 +330,7 @@ function heading_rows(headings: readonly HeadingItem[], usage: string): Row[] {
 const chapter_rows = (chapters: readonly SessionItem[], usage: string): Row[] =>
   name_rows(chapters, usage).map((row, index) => (row.muted ? row : { ...row, insert: `${index + 1} ${row.insert}` }));
 
-const bookmark_row = (bookmark: BookmarkItem, usage: string): Row => ({ name: bookmark.title, insert: `${quote_word(bookmark.url)} `, description: bookmark.url, args: "", also_named: [], keywords: [], usage, ...(bookmark.boost ? { boost: bookmark.boost } : {}) });
+const bookmark_row = (bookmark: BookmarkItem & { id?: string | undefined }, usage: string): Row => ({ ...(bookmark.id ? { kind: "bookmark" as const, row_ref: bookmark.id } : {}), name: bookmark.title, insert: `${quote_word(bookmark.url)} `, description: bookmark.url, args: "", also_named: [], keywords: [], usage, ...(bookmark.boost ? { boost: bookmark.boost } : {}) });
 
 // The dim cell of a bookmark row: the last part of its newest folder, and how many more folders hold the address. Under a filter the newest folder inside it is the one named.
 function folder_tag(answer: BookmarkRows, folders: readonly number[], root_path: string | undefined): string {
@@ -427,7 +431,7 @@ export function create_completer(
     }
     const read = ranked.read({ source, word, over_fetch: 0 });
     if (!read.ready) return { rows: shown?.source === source ? shown.rows : [], loading: true };
-    shown = { source, rows: read.reply.rows.map((wire) => row_of_wire(wire, usage)) };
+    shown = { source, rows: read.reply.rows.map((wire) => row_of_wire(wire, usage, source === "history")) };
     return { rows: shown.rows };
   };
   return (text: string, caret: number): Completion => {
@@ -459,14 +463,14 @@ export function create_completer(
           : kind === "engines"
             ? engine_rows(read.items as EngineItem[], usage, context.command.id !== "engine.show", context.word)
             : kind === "windows"
-              ? window_rows(read.items as WindowItem[], usage, context.kind === "flag_value")
+              ? window_rows(read.items as WindowItem[], usage, context.kind === "flag_value", LIST_KIND_OF_COMMAND[context.command.id])
               : kind === "headings"
                 ? heading_rows(read.items as HeadingItem[], usage)
                 : kind === "bookmarks"
                   ? bookmark_folder_rows(read.items as BookmarkRows, context.kind === "subject" ? context.typed.folder : undefined, usage)
                   : kind === "chapters"
                     ? chapter_rows(read.items as SessionItem[], usage)
-                    : name_rows(read.items as SessionItem[], usage, LIST_KIND_OF_SOURCE[kind]);
+                    : name_rows(read.items as SessionItem[], usage, LIST_KIND_OF_SOURCE[kind] ?? (kind === "groups" ? LIST_KIND_OF_COMMAND[context.command.id] : undefined));
       // A muted row of this list is the reason it is empty, so a typed word never filters it out.
       const ranked =
         kind === "addon_panels"

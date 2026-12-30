@@ -26,7 +26,7 @@ const TABS: TabItem[] = [
   { id: 12, number: 2, title: "Docs", url: "https://docs.test/" },
 ];
 const ANSWERS: Record<string, CompleteItemsAnswer["items"]> = {
-  windows: [{ number: 2, title: "Docs window" }, { number: 3, title: "Mail window" }],
+  windows: [{ number: 2, title: "Docs window", id: 20 }, { number: 3, title: "Mail window", id: 30 }],
   folders: [{ name: "Toolbar / Work", description: "" }, { name: "Other", description: "" }] as never,
   send_workspaces: [{ name: "reading list", description: "number 2" }, { name: "mail", description: "number 3" }],
 };

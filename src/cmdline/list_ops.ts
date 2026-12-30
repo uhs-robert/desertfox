@@ -139,9 +139,9 @@ export function create_list_ops(ctx: ListCtx): ListOps {
   // Marks belong to their list: a list with no row of a kind hides its marks, so they neither act nor clear there. In a mixed list the verb acts on the marked rows of one kind and the rest is counted as skipped.
   const acted_rows = (kind: RowKind, highlighted_only = false): { refs: string[]; skipped: number } => {
     if (!highlighted_only && selection.size > 0 && ctx.on_marked_list_()) {
-      const live = LIST_KINDS[kind].live_refs(ctx.peek_) ?? [];
       const marked = new Set([...selection].filter((key) => kind_of_mark(key) === kind).map(ref_of_mark));
-      return { refs: live.filter((ref) => marked.has(ref)), skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
+      const live = LIST_KINDS[kind].live_refs(ctx.peek_);
+      return { refs: live ? live.filter((ref) => marked.has(ref)) : [...marked], skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
     }
     const row = rows()[highlighted()];
     return { refs: row?.kind === kind && row.row_ref !== undefined ? [row.row_ref] : [], skipped: 0 };
@@ -188,7 +188,8 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     if (source === "containers" && !deps.containers?.length) return note("this line has no containers");
     const highlighted_row = rows()[highlighted()];
     ctx.picking_ = { back: ctx.saved_() ?? { text: ctx.text_(), caret: ctx.caret_() }, highlighted_key: highlighted_row && mark_key(highlighted_row), kind, verb_id, refs, args, param, source };
-    ctx.retype_("", 0);
+    const start = (highlighted_row && LIST_KINDS[kind].verbs[verb_id]!.prefill?.(highlighted_row)) || "";
+    ctx.retype_(start, start.length);
     ctx.refresh_();
     return { kind: "render" };
   };
@@ -205,12 +206,21 @@ export function create_list_ops(ctx: ListCtx): ListOps {
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
   const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const invocations = LIST_KINDS[kind].target(refs).map((target) => ({ id: verb_id, args: { ...args, ...target } }));
+    const list_kind = LIST_KINDS[kind];
+    const verb = list_kind.verbs[verb_id]!;
+    const [param, ...ids] = verb.line_arg ?? [];
+    const typed = param && deps.parse(ctx.saved_()?.text ?? ctx.text_());
+    // A line that does not parse names no folder, and dropping the filter would widen a remove, so nothing runs.
+    if (typed && typed.kind !== "invocation") return note(typed.kind === "error" ? typed.error : typed.usage);
+    const carried = typed && ids.includes(typed.invocation.id) && typed.invocation.args?.[param!];
+    const invocations = list_kind.target(refs, verb.target_key).map((target) => ({ id: verb_id, args: { ...args, ...(carried ? { [param!]: carried } : {}), ...target } }));
     const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     ctx.message_ = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
-    const stale_after_verb = LIST_KINDS[kind].stale_after_verb;
+    const stale_after_verb = list_kind.stale_after_verb;
     // A verb whose rows change ref (a rename) sets the cursor here, so a key with fixed args and a value from the picker both follow the stored name.
-    const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(args);
+    const lands_on = verb.lands_on?.(args);
+    if (problem === undefined && verb.clears_marks) selection.clear();
+    if (problem === undefined && verb.unmarks_acted) for (const ref of refs) selection.delete(make_mark_key(kind, ref));
     if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     return problem === undefined ? { kind: "run_verb", kind_name: LIST_KIND_HEADS[kind].name, invocations, ...(stale_after_verb && { stale_after_verb }) } : { kind: "render" };
   };
@@ -302,7 +312,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const { refs, skipped } = acted_rows(ctx.active_kind_() ?? kind, LIST_KINDS[kind].verbs[verb_id]!.highlighted_only);
     if (refs.length === 0) return note(`select a ${LIST_KIND_HEADS[kind].name} row first`);
     // The key binds `prompt` only so it compiles with the param still missing, and the kind's target args fill that param, as the marked keys of a mark.
-    if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
+    if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
     if (LIST_KINDS[kind].verbs[verb_id]!.removes(args)) {
       const closing = new Set(refs.map((ref) => make_mark_key(kind, ref)));
       const highlighted_row = rows()[highlighted()];

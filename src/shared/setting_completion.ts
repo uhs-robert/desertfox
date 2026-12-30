@@ -13,6 +13,9 @@ export type SettingCompletion = {
   values: readonly string[];
 };
 
+// One list for every on/off setting: the page bundle carries it once, not once per row.
+const TOGGLE_VALUES: readonly string[] = ["true", "false"];
+
 export const SETTING_COMPLETION: readonly SettingCompletion[] = [
   {
     "name": "which_key_delay_ms",
@@ -55,10 +58,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "which_key_border",
@@ -92,10 +92,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "hint_add",
@@ -118,10 +115,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "focus_on_load",
@@ -151,20 +145,21 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "escape_to_page",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
+  },
+  {
+    "name": "vim_on_escape",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
   },
   {
     "name": "scroll_selector",
@@ -185,7 +180,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": false,
     "is_list": true,
-    "expectation": "a list of \"sheets\", \"maps\", \"google_images\", \"google_videos\", \"google_news\", \"google_short_videos\", \"google_shopping\", \"ddg_images\", \"ddg_videos\", \"ddg_news\", \"ddg\", \"kagi_images\", \"kagi\", \"brave_images\", \"brave\", \"google\", \"bing\", \"hackernews\", \"wikipedia\", \"lobsters\", \"archwiki\", \"startpage\", \"arxiv\", \"stackoverflow\", \"tildes\", \"amazon\", \"reddit_thread\", \"reddit\", \"drive\" and \"youtube\" with no repeat",
+    "expectation": "a list of \"sheets\", \"maps\", \"google_images\", \"google_videos\", \"google_news\", \"google_short_videos\", \"google_shopping\", \"ddg_images\", \"ddg_videos\", \"ddg_news\", \"ddg\", \"kagi_images\", \"kagi\", \"brave_images\", \"brave\", \"google\", \"bing\", \"hackernews\", \"wikipedia\", \"lobsters\", \"archwiki\", \"startpage\", \"arxiv\", \"stackoverflow\", \"tildes\", \"amazon\", \"reddit_thread\", \"old_reddit\", \"reddit\", \"drive\" and \"youtube\" with no repeat",
     "values": [
       "sheets",
       "maps",
@@ -214,6 +209,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
       "tildes",
       "amazon",
       "reddit_thread",
+      "old_reddit",
       "reddit",
       "drive",
       "youtube"
@@ -248,10 +244,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "zoom",
@@ -293,10 +286,42 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
+  },
+  {
+    "name": "timeout",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
+  },
+  {
+    "name": "timeoutlen",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "a whole number of milliseconds, from 0 to 10000",
+    "values": []
+  },
+  {
+    "name": "shiftwidth",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "a whole number of columns, from 1 to 16",
+    "values": []
+  },
+  {
+    "name": "expandtab",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
+  },
+  {
+    "name": "vim_wrapped_rows",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": TOGGLE_VALUES
   },
   {
     "name": "mode_indicator",
@@ -435,70 +460,49 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "bridge_share_tabs",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "host_auto_update",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "browser_module",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "browser_module_pages",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "browser_module_addons",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "completion_all_windows",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "workspace_unload_minutes",
@@ -523,20 +527,14 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "ctrl_find",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "item_select",
@@ -598,10 +596,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "browser_bar_left",
@@ -659,14 +654,21 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "browser_bar_look",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"bar\" or \"strip\"",
+    "values": [
+      "bar",
+      "strip"
+    ]
+  },
+  {
     "name": "browser_focus_edge",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "history_completion_max",
@@ -699,10 +701,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_clock_format",
@@ -719,10 +718,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_bookmarks_max",
@@ -736,10 +732,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_recent_tabs_max",
@@ -753,10 +746,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_closed_tabs_max",
@@ -770,10 +760,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_top_sites_max",
@@ -787,20 +774,14 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_weather",
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_weather_city",
@@ -825,10 +806,7 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": true,
     "expectation": "true or false",
-    "values": [
-      "true",
-      "false"
-    ]
+    "values": TOGGLE_VALUES
   },
   {
     "name": "newtab_links",

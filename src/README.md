@@ -9,6 +9,11 @@ The code map. Read a folder's README before you change or research code in it.
   - [`content/lib/`](content/lib/README.md): code that more than one bundle needs.
   - [`content/caret/`](content/caret/README.md): caret and visual mode.
   - [`content/grab/`](content/grab/README.md): keyboard drag, `;gg` and `;Gg`.
+  - [`content/vim/`](content/vim/README.md): the `vim` bundle: vim mode in a textarea or an input.
+  - [`content/vim_virtual/`](content/vim_virtual/README.md): the `vim_virtual` bundle: the caret vim mode keeps and draws in an email or a number input.
+  - [`content/vim_block/`](content/vim_block/README.md): the `vim_block` bundle: block visual mode (Ctrl-V) of vim mode and the drawn block.
+  - [`content/vim_rich/`](content/vim_rich/README.md): the `vim_rich` bundle: vim mode in a contenteditable box (its box and flat text are in `shared/vim_rich/`).
+  - [`content/vim_editor/`](content/vim_editor/README.md): the `vim_editor` bundle: the box and the adapters of vim mode in a code editor that keeps its own text (CodeMirror, Ace, Monaco and Slate).
   - [`content/next_page/`](content/next_page/README.md): the `next_page` bundle: `page.follow`, the next page or more to load for `]]` and `[[`.
   - [`content/item/`](content/item/README.md): the `item` bundle: `page.item`, j and k through result items.
   - [`content/hints/`](content/hints/README.md): link hints and the page headings list.

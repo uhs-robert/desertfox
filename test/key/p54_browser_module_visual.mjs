@@ -2,7 +2,7 @@
 // The modes' keys, copy, remapping and the over-the-cap text window are covered by test/browser_module/visual.test.ts.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
 
@@ -15,6 +15,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
+  const panel = panel_steps(context, steps);
   const { chrome, close_private_windows, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
@@ -142,6 +143,63 @@ export async function run_cases(context) {
     await list_gone("Escape");
     await poll_until("the mode to end", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 5000 });
     await poll_until("the pref back", async () => !(await caret_pref()));
+    await close_selected_tab();
+  });
+  await run_case("v and gV over a drag on about:support start visual mode on it", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    const drag_intro = () =>
+      in_selected_page(`(win) => {
+        const node = [...win.document.querySelectorAll("p, div")].map((element) => element.firstChild).find((child) => child?.nodeType === 3 && /^\\s*This page contains/.test(child.data));
+        const start = node.data.search(/\\S/);
+        win.getSelection().setBaseAndExtent(node, start, node, start + 9);
+        return true;
+      }`);
+    for (const keys of [["v"], ["g", "V"]]) {
+      await drag_intro();
+      const dragged = await selection();
+      await press_keys(...keys);
+      await poll_until(`VISUAL in the bar after ${keys.join("")}`, mode_is("VISUAL"), { timeout_ms: 8000 });
+      const kept = await selection();
+      expect(kept.text === dragged.text && dragged.text.length === 9, `${keys.join("")} changed the selection from ${JSON.stringify(dragged.text)} to ${JSON.stringify(kept.text)}`);
+      await end_mode();
+    }
+    await close_selected_tab();
+  });
+  // The module's own command line panel opens over about: pages, so the harness's page line helper does not see it.
+  const type_mode_line = async (mode) => {
+    await press_keys(":");
+    await panel.wait_open(":");
+    await panel.type_in_line(`mode ${mode}`);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to close the panel", async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
+  };
+  await run_case("a typed :mode caret, :mode visual and :mode visual_line on about:support start that mode, and a typed :mode item stays refused", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    for (const [mode, label] of [["caret", "CARET"], ["visual", "VISUAL"], ["visual_line", "V-LINE"]]) {
+      await type_mode_line(mode);
+      await poll_until(`${label} in the bar after :mode ${mode}`, mode_is(label), { timeout_ms: 8000 });
+      await end_mode();
+      await poll_until("the mode to end", mode_is("NORMAL"), { timeout_ms: 5000 });
+    }
+    await type_mode_line("item");
+    // The refusal shows in the bar's message slot, and no mode starts.
+    await sleep(500);
+    expect((await bar_mode()) === "NORMAL" && !(await caret_pref()), ":mode item started a mode on about:support");
+    await close_selected_tab();
+  });
+  await run_case("a typed :mode.insert on about:support starts insert mode and Escape ends it", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys(":");
+    await panel.wait_open(":");
+    await panel.type_in_line("mode.insert");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to close the panel", async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
+    await poll_until("INSERT in the bar after :mode.insert", mode_is("INSERT"), { timeout_ms: 8000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the mode to end", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
   });
   await run_case("V after v j j j on about:support keeps the anchor and takes whole lines, and V V in line visual mode ends in caret mode with no highlight", async () => {

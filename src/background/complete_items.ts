@@ -28,7 +28,7 @@ export type WindowLike = {
 };
 
 // A window the line can offer. The page gets `WindowItem` only.
-export type NumberedWindow = WindowItem & { id: number; incognito: boolean; last_used: number };
+export type NumberedWindow = WindowItem & { incognito: boolean; last_used: number };
 
 // Every normal window with its place in `windows.getAll` (popups still count a place, so numbers stay stable), whatever its privacy: a typed number for a window the list hides still has to be found, to be refused by name.
 export function numbered_windows(windows: readonly WindowLike[]): NumberedWindow[] {
@@ -71,8 +71,11 @@ export function bookmark_rows(nodes: readonly BookmarkNode[], folders: readonly 
   folders.forEach((folder, index) => {
     for (const node of folder.bookmarks) copies.set(node.url as string, [...(copies.get(node.url as string) ?? []), { added: node.dateAdded ?? 0, folder: index }]);
   });
+  const newest_ids = new Map<string, string>();
+  for (const node of nodes) if (node.url !== undefined && node.id !== undefined && !newest_ids.has(node.url)) newest_ids.set(node.url, node.id);
   const rows = with_usage(bookmark_items(nodes), usage).map((item) => ({
     ...item,
+    ...(newest_ids.has(item.url) ? { id: newest_ids.get(item.url) } : {}),
     folders: [...new Set((copies.get(item.url) ?? []).sort((a, b) => b.added - a.added).map((copy) => copy.folder))],
   }));
   return { rows, folders: folders.map((folder) => folder.path) };
@@ -221,7 +224,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     if (kind === "send_workspaces") return asker.incognito ? [] : deps.send_workspaces(asker.window_id);
     if (kind === "saved_quickmarks") return deps.saved_quickmarks(asker.incognito);
     if (kind === "folders") return folder_items(await deps.folders());
-    if (kind === "windows") return listed_windows(await deps.query_windows(), asker).map(({ number, title }) => ({ number, title }));
+    if (kind === "windows") return listed_windows(await deps.query_windows(), asker).map(({ number, title, id }) => ({ number, title, id }));
     return (await deps.bookmark_view(asker.incognito)).rows;
   };
 

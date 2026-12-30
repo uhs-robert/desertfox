@@ -1,5 +1,6 @@
 // The answer to the files editor's messages: the stored files out, one save in.
 
+import { count_warnings_after_reload } from "./reload_warnings.ts";
 import type { ConfigFilesAnswer, ConfigFilesRequest, SnippetPreview } from "../shared/messages/page.ts";
 import type { ConfigFiles } from "../shared/config_build/source_files.ts";
 import { AUTOCONFIG_FILE } from "../shared/config_build/source_files.ts";
@@ -24,7 +25,8 @@ export async function answer_config_files(request: ConfigFilesRequest, deps: Con
     }
     const saved = await deps.save(request.path, request.text, request.base, request.accepted);
     if ("consent" in saved) return { ok: false, message: "A snippet runs as code with every permission. Read it and accept it to save.", consent: saved.consent };
-    const where = saved.warnings === 0 ? "" : `, with ${saved.warnings} warning(s) on the Help page`;
+    const warnings = await count_warnings_after_reload(saved.warnings);
+    const where = warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`;
     return { ok: true, message: request.text === null ? `Deleted ${request.path}${where}.` : `Saved ${request.path}${where}.` };
   } catch (error) {
     if (!(error instanceof ConfigRefusal)) return { ok: false, message: message_of(error) };

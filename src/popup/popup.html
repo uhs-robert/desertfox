@@ -12,7 +12,7 @@
   /* The font sits on an inner element, like every DesertFox surface, so a theme or the font settings reach it there. */
   .desertfox-popup {
     --desertfox-font: calc(14px * var(--desertfox-font-scale, 1))/1.4 var(--desertfox-font-family, "Jura", system-ui, sans-serif);
-    box-sizing: border-box; width: 18.5rem; padding: .6rem; display: flex; flex-direction: column; gap: .5rem;
+    box-sizing: border-box; width: 18.5rem; padding: .5rem .6rem; display: flex; flex-direction: column; gap: .5rem;
     background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); font: var(--desertfox-font);
   }
   .desertfox-popup-header { display: flex; align-items: center; gap: .5em; padding-bottom: .5em; border-bottom: 1px solid var(--reticle-hairline-faint); }
@@ -31,6 +31,9 @@
   .desertfox-popup-segment input:checked { cursor: default; }
   .desertfox-popup-segment input:not(:checked):hover + .desertfox-popup-segment-text { color: var(--desertfox-fg-core); }
   .desertfox-popup-segment input:focus-visible + .desertfox-popup-segment-text { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
+  .desertfox-popup-switch { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: 0 .2em; }
+  .desertfox-popup-switch .desertfox-popup-segments { flex: none; }
+  .desertfox-popup-switch .desertfox-popup-segment-text { padding: .25em .55em; font-size: .85em; }
   /* The card's frame and corner brackets come from the box rules in the Reticle sheet. */
   .desertfox-popup-card { display: flex; flex-direction: column; gap: .25em; padding: .6em .7em; }
   .desertfox-popup-host { font-weight: bold; overflow-wrap: anywhere; }

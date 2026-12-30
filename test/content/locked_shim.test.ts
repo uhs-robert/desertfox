@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
 import { release_options } from "../support/metafile.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION as V, MAX_KIND_BYTES } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION as V, encode_keymap_value, MAX_KEYMAP_DECODED_BYTES, MAX_KIND_BYTES } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
@@ -31,8 +31,8 @@ type Shimmed = {
   storage: { local: { get: (keys: unknown) => Promise<Record<string, unknown>> }; onChanged: { addListener: (listener: (changes: Record<string, { newValue?: unknown }>, area: string) => void) => void } };
 };
 
-function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_flag = true } = {}) {
-  const state = { alive: true, calls: [] as string[], bundles: [] as string[], mode_active: [] as boolean[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
+function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_flag = true, caret_flag = true } = {}) {
+  const state = { alive: true, calls: [] as string[], bundles: [] as string[], mode_active: [] as boolean[], field_caret: [] as boolean[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
   let push: ((message: string) => Promise<string>) | undefined;
   let snapshot_changed: ((part: SnapshotPart) => void) | undefined;
   const transport = {
@@ -51,8 +51,10 @@ function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_fla
     on_snapshot: (listener: (part: SnapshotPart) => void) => void (snapshot_changed = listener),
     on_push: (listener: (message: string) => Promise<string>) => void (push = listener),
     ...(mode_flag && { set_mode_active: (on: boolean) => void state.mode_active.push(on) }),
+    ...(caret_flag && { set_field_caret: (hidden: boolean) => void state.field_caret.push(hidden) }),
   };
-  const context = vm.createContext({ desertfox_locked_transport: transport, TextEncoder });
+  // The page window lends the sandbox its gzip and Blob globals, which the keymap decode uses.
+  const context = vm.createContext({ desertfox_locked_transport: transport, TextEncoder, atob, Blob, Response, DecompressionStream });
   vm.runInContext(bundle, context);
   const scope = context as { browser?: Shimmed; desertfox_locked_transport?: unknown };
   assert.equal(scope.desertfox_locked_transport, undefined, "the shim takes the transport off the global");
@@ -65,7 +67,9 @@ const resolve = () => ({ runs_in: "content" as const, label: "x", count: "ignore
 const KEYMAP = { normal: { j: { id: "a.j" }, k: { id: "a.k" }, q: { id: "macro.record" }, ",i": { id: "a.i" } }, browser: {} };
 const SITE_RULES = [{ site: "https://pass.test/*", pass: "j" }, { site: "https://off.test/*", off: true }, { site: "https://only.test/*", only: "k" }, { site: "https://bind.test/*", bind: { j: { id: "a.bound" } } }];
 const stored_keymap = compile_keymap(KEYMAP as never, { site_rules: SITE_RULES } as never, resolve).compiled as CompiledKeymap;
-const keymap_snapshot = snap(JSON.parse(JSON.stringify(keymap_snapshot_of(stored_keymap))));
+// As the extension writes it: encoded text. A snapshot of a plain object is the form an extension before the encoding wrote.
+const keymap_snapshot = snap(await encode_keymap_value(keymap_snapshot_of(stored_keymap)));
+const plain_keymap_snapshot = snap(JSON.parse(JSON.stringify(keymap_snapshot_of(stored_keymap))));
 // What the background's `read_keymap_state` answers for a locked tab.
 const state_of = (state: Record<string, unknown>) => async () => JSON.stringify({ value: state });
 const storage_of = (keymap: CompiledKeymap) => ({ get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: keymap }) }) as never;
@@ -134,19 +138,37 @@ test("on a page a site rule names, the root which-key panel comes from the backg
 
 test("a new keymap snapshot sends the root panel to the background until a keymap read made on it finishes", async () => {
   const panel = { title: [], rows: [], border: "square" };
-  const { browser, state, changed } = load({ keymap: keymap_snapshot, which_key: snap(panel) });
-  state.answer = state_of({ address: "https://example.test/" });
-  await browser.runtime.sendMessage({ type: "read_keymap", join: true });
-  assert.deepEqual(await browser.runtime.sendMessage({ type: "list_keys", mode: "normal", prefix: [], url: "" }), panel, "no rule names the page");
-  // A read starts on the old snapshot, and a new one (which may name the site) lands before it ends.
-  let finish: (text: string) => void = () => undefined;
-  state.answer = () => new Promise((done) => (finish = done));
-  const stale_read = browser.runtime.sendMessage({ type: "read_keymap", join: true });
-  changed("keymap");
-  finish(JSON.stringify({ value: { address: "https://example.test/" } }));
-  await stale_read;
-  state.answer = async () => JSON.stringify({ value: { from: "background" } });
-  assert.deepEqual(plain(await browser.runtime.sendMessage({ type: "list_keys", mode: "normal", prefix: [], url: "" })), { from: "background" });
+  // The new snapshot lands while the old one decodes, or while the state call is out.
+  for (const lands of ["in the decode", "in the call"]) {
+    const { browser, state, changed } = load({ keymap: keymap_snapshot, which_key: snap(panel) });
+    state.answer = state_of({ address: "https://example.test/" });
+    await browser.runtime.sendMessage({ type: "read_keymap", join: true });
+    assert.deepEqual(await browser.runtime.sendMessage({ type: "list_keys", mode: "normal", prefix: [], url: "" }), panel, "no rule names the page");
+    let finish: (text: string) => void = () => undefined;
+    let asked = false;
+    state.answer = () => new Promise((done) => ((asked = true), (finish = done)));
+    const stale_read = browser.runtime.sendMessage({ type: "read_keymap", join: true });
+    if (lands === "in the call") while (!asked) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(asked, lands === "in the call", lands);
+    changed("keymap");
+    while (!asked) await new Promise((resolve) => setImmediate(resolve));
+    finish(JSON.stringify({ value: { address: "https://example.test/" } }));
+    await stale_read;
+    state.answer = async () => JSON.stringify({ value: { from: "background" } });
+    assert.deepEqual(plain(await browser.runtime.sendMessage({ type: "list_keys", mode: "normal", prefix: [], url: "" })), { from: "background" }, lands);
+  }
+});
+
+test("an encoded keymap and the plain object an older extension wrote give the same answer", async () => {
+  const answers = [];
+  for (const keymap of [keymap_snapshot, plain_keymap_snapshot]) {
+    const { browser, state } = load({ keymap });
+    state.answer = state_of({ address: "https://bind.test/a" });
+    const answer = await ask(browser);
+    assert.equal(JSON.stringify(answer!.keymap.modes.normal.children["j"]).includes("a.bound"), true, "the site rule resolves");
+    answers.push(JSON.stringify(answer));
+  }
+  assert.equal(answers[0], answers[1]);
 });
 
 const ask = async (browser: Shimmed, extra: Record<string, unknown> = {}) => {
@@ -199,6 +221,14 @@ test("a state that fails, is missing or is malformed, or a row the resolver cann
     assert.equal(browser.runtime.id, undefined, "the page code sees the extension gone");
     await assert.rejects(browser.runtime.sendMessage({ type: "register_read", name: "a" }), /invalidated/);
   }
+});
+
+test("a keymap snapshot that inflates past the decoded limit leaves the page code stopped", async () => {
+  const bomb = snap(await encode_keymap_value({ format_version: 1, modes: {}, pad: "a".repeat(MAX_KEYMAP_DECODED_BYTES) }));
+  const { browser, state } = load({ keymap: bomb });
+  state.answer = state_of({ address: "https://example.test/" });
+  assert.equal(await ask(browser), undefined);
+  assert.equal(browser.runtime.id, undefined, "the page code sees the extension gone");
 });
 
 test("recording, the insert join and the bar flag pass through; other joins and junk do not", async () => {
@@ -315,6 +345,24 @@ test("each mode report tells the module whether a mode that Escape ends is on, a
   assert.equal(older.state.calls.length, 1);
 });
 
+test("the caret of an email or number field goes to the module as yes or no, never to the background, and an older module keeps both carets with no error", async () => {
+  const { browser, state } = load();
+  for (const hidden of [true, false, "yes", 1, undefined]) assert.equal(await browser.runtime.sendMessage({ type: "field_caret", hidden }), undefined);
+  assert.deepEqual(state.field_caret, [true, false, false, false, false]);
+  assert.deepEqual(state.calls, []);
+  const older = load({}, { caret_flag: false });
+  assert.equal(await older.browser.runtime.sendMessage({ type: "field_caret", hidden: true }), undefined);
+  assert.deepEqual(older.state.calls, []);
+});
+
+test("a refused shim gives the hidden field caret back, as no later call reaches the module", async () => {
+  const { browser, state } = load();
+  await browser.runtime.sendMessage({ type: "field_caret", hidden: true });
+  assert.equal(await browser.runtime.sendMessage({ type: "read_keymap", join: true, url: "" }), undefined);
+  await assert.rejects(browser.runtime.sendMessage({ type: "field_caret", hidden: true }), /invalidated/);
+  assert.deepEqual(state.field_caret, [true, false]);
+});
+
 test("a panel's root which-key always comes from the background, as the snapshot lists every key", async () => {
   for (const [state, expected] of [[{ address: PANEL, own: ADDON_PANEL_KEYS }, 1], [{ address: PANEL }, 0]] as const) {
     const shim = load_place(state);
@@ -333,9 +381,10 @@ test("a tab page's keymap is byte for byte the one its page facts give, whatever
   for (const claim of [{ own: ADDON_PANEL_KEYS }, { state: { own: {} } }]) assert.equal(await keymap_for({ address }, claim), expected, "the page's own message");
 });
 
-test("a keymap snapshot that is missing, over its cap or of the wrong shape stops the page code and asks nothing", async () => {
+test("a keymap snapshot that is missing, over its cap, of the wrong shape or not decodable stops the page code and asks nothing", async () => {
   const wrong = JSON.parse(JSON.stringify(stored_keymap)) as Record<string, unknown>;
-  const cases: unknown[] = [undefined, { v: V }, { v: V + 1, value: wrong }, snap("text"), snap([1]), snap(null), snap({ ...wrong, modes: 5 }), snap({ ...wrong, modes: [] }), snap({ ...wrong, format_version: (wrong.format_version as number) + 1 })];
+  const encoded_junk = [snap(btoa("not gzip")), snap(await encode_keymap_value([1])), snap(await encode_keymap_value({ ...wrong, modes: 5 })), snap(await encode_keymap_value({ ...wrong, format_version: (wrong.format_version as number) + 1 })), snap((keymap_snapshot.value as string).slice(0, 200))];
+  const cases: unknown[] = [undefined, { v: V }, { v: V + 1, value: wrong }, snap("text"), ...encoded_junk, snap([1]), snap(null), snap({ ...wrong, modes: 5 }), snap({ ...wrong, modes: [] }), snap({ ...wrong, format_version: (wrong.format_version as number) + 1 })];
   for (const bad of cases) {
     const { browser, state } = load({ keymap: bad });
     state.answer = state_of({ address: "https://example.test/" });

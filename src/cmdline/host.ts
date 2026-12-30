@@ -440,7 +440,7 @@ if (!page.desertfox_cmdline_ready) {
     // As with the focus, a frame whose mode left the line first still ends that line's search.
     if (args.remote_id !== sent_line_id) return NOT_HERE;
     if (remote) remote.search_open_ = false;
-    return host.run_command_("find.end", "caret", { keep: args.keep === true });
+    return host.run_command_("find.end", "caret", { keep: args.keep === true, line_holds_mode_: () => asked_of_this_line(args) });
   });
   host.register_handler_("cmdline.headings_ask", (args): Outcome | Promise<Outcome> => {
     if (args.clear === true) return host.run_command_("heading.clear", "hints", {});

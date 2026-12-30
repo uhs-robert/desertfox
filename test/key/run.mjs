@@ -15,7 +15,7 @@ const key_test_dir = dirname(fileURLToPath(import.meta.url));
 const repo_dir = resolve(key_test_dir, "../..");
 // 8 shards peak at about 8.5 GB, under the recipe's 14 GB throttle, and finish about 9 s sooner than 6.
 const DEFAULT_SHARDS = 8;
-const DEFAULT_DEADLINE_S = 230;
+const DEFAULT_DEADLINE_S = 600;
 // Eight nested compositors and Firefoxes that start at once can push a session start past its own waits.
 const STARTUP_STAGGER_MS = 300;
 // A worker's own teardown (the session stop) gets this long after SIGTERM before it is killed.

@@ -5,6 +5,9 @@ import { registry } from "../shared/registry/builtin.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
+import { COMMAND_KEYS } from "../shared/vim_session/key_loop.ts";
+import { CLICK_KEY } from "../shared/vim_session/vim_insert_record.ts";
+import { joined_vim_keys } from "../shared/vim_session/vim_macro.ts";
 import { can_repeat } from "./record_step.ts";
 import type { RecordStep, StepOrigin, StepOutcome } from "./record_step.ts";
 import { as_stored } from "./repeat_memory.ts";
@@ -12,6 +15,7 @@ import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from
 import { create_write_queue } from "./store_turns.ts";
 import { is_replaying } from "./macro_replay.ts";
 import { best_effort, refused_as } from "../shared/swallow.ts";
+import type { ToastKind } from "../shared/messages/index.ts";
 import { send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 
 declare const browser: MessagingBrowser;
@@ -30,6 +34,8 @@ export type MacroRecorderDeps = {
   is_replaying?: () => boolean;
   // Says once per recording that a request did not fit.
   tell_full?: (is_private: boolean) => Promise<void>;
+  // Says that a click in an insert is not in the macro.
+  tell_click?: (is_private: boolean) => Promise<void>;
 };
 
 // A recording takes no more steps past this, so a long session cannot grow `storage.session` without end.
@@ -41,7 +47,9 @@ const is_recording = (value: unknown): value is Recording => typeof (value as Re
 
 // Starting and stopping a recording are the macro's own business, and a nested `macro.play` stays so macros can call macros.
 // `command.repeat` runs the saved steps through the router, which records them. Keeping it too would replay them twice.
-const NEVER_RECORDED = new Set(["macro.record", "macro.stop", "command.repeat"]);
+// The page reports a vim key's command as well, but only the vim session knows the whole command (`d` and then `w`) and whether the field is secret, so its `vim.keys` step is the one kept.
+// A register paste in insert mode is in the typed text already, as any paste is.
+const NEVER_RECORDED = new Set(["macro.record", "macro.stop", "command.repeat", "register.paste", ...Object.keys(COMMAND_KEYS)]);
 
 export function create_macro_recorder(deps: MacroRecorderDeps) {
   const in_turn = create_write_queue();
@@ -64,19 +72,25 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
 
   async function record_now(steps: readonly BoundInvocation[], outcome: StepOutcome, origin: StepOrigin): Promise<void> {
     // A prompted step runs again, with its value, as the request the command line sends. A hint pick's address opens again when the pick does.
-    if (origin.prompted || origin.skip_repeat || origin.held_repeat) return;
+    if (origin.prompted || origin.skip_repeat || origin.held_repeat || origin.vim_insert) return;
     const recording = await read(origin.is_private);
     if (!recording) return;
+    if (steps[0]?.id === "vim.keys" && steps[0].args?.keys === CLICK_KEY) {
+      if (deps.tell_click) void best_effort(deps.tell_click(origin.is_private));
+      return;
+    }
     const reached = outcome.failed_step === undefined ? steps : steps.slice(0, outcome.failed_step + 1);
     const kept = reached.filter((step) => !NEVER_RECORDED.has(step.id) && !refuses_replay(step) && (step.id !== "hint.run" || origin.from_pick === true)).map(as_stored);
     if (kept.length === 0 || recording.full === true) return;
+    const joined = kept.length === 1 && joined_vim_keys(recording.steps.at(-1), kept[0]!);
+    const recorded = joined ? [...recording.steps.slice(0, -1), joined] : [...recording.steps, ...kept];
     // A request that does not fit whole is dropped whole, so a replay never runs half a binding.
-    if (recording.steps.length + kept.length > MAX_RECORDED_STEPS) {
+    if (recorded.length > MAX_RECORDED_STEPS) {
       await deps.session().set({ [key_of(origin.is_private)]: { ...recording, full: true } });
       if (deps.tell_full) void best_effort(deps.tell_full(origin.is_private));
       return;
     }
-    await deps.session().set({ [key_of(origin.is_private)]: { ...recording, steps: [...recording.steps, ...kept], ...(origin.from_addon && { from_addon: true as const }) } satisfies Recording });
+    await deps.session().set({ [key_of(origin.is_private)]: { ...recording, steps: recorded, ...(origin.from_addon && { from_addon: true as const }) } satisfies Recording });
   }
 
   const record: RecordStep = (steps, outcome, origin) => (replay_running() ? Promise.resolve() : in_turn(() => record_now(steps, outcome, origin)));
@@ -123,6 +137,11 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
 
 export type MacroRecorder = ReturnType<typeof create_macro_recorder>;
 
+async function tell_recording_tab(is_private: boolean, id: string, message: string, kind: ToastKind): Promise<void> {
+  const [tab] = (await browser.tabs.query({ active: true, lastFocusedWindow: true })).filter((each) => each.incognito === is_private);
+  await show_toast_on_tab({ tab_id: tab?.id }, id, message, kind);
+}
+
 // Calls the browser at use, so the command modules load in Node for the commands.json build.
 export const browser_macro_recorder = create_macro_recorder({
   session: () => browser.storage.session,
@@ -133,8 +152,6 @@ export const browser_macro_recorder = create_macro_recorder({
     // Not awaited: a locked tab answers through the browser module, which can take a while or never, and a recording must not wait on it.
     for (const tab of tabs) if (tab.id !== undefined) void best_effort(send_to_tab(tab.id, { type: "tree_updated" }));
   },
-  tell_full: async (is_private) => {
-    const [tab] = (await browser.tabs.query({ active: true, lastFocusedWindow: true })).filter((each) => each.incognito === is_private);
-    await show_toast_on_tab({ tab_id: tab?.id }, "macro.full", `The macro is full at ${MAX_RECORDED_STEPS} steps, so it records no more`, "error");
-  },
+  tell_full: (is_private) => tell_recording_tab(is_private, "macro.full", `The macro is full at ${MAX_RECORDED_STEPS} steps, so it records no more`, "error"),
+  tell_click: (is_private) => tell_recording_tab(is_private, "macro.click", "The macro does not record the click", "info"),
 });

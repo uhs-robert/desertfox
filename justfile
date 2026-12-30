@@ -1,3 +1,4 @@
+# List the recipes.
 default:
     @just --list
 
@@ -126,6 +127,7 @@ compare-close:
     node --no-warnings tools/measure/rivals/compare.mjs close
 
 # Build main as pushed and publish it as a beta, by starting the CI beta workflow and watching its run. The watch polls once a minute to spare the GitHub API limit. A failed run is not rerun: start `just beta` again. Needs gh, logged in.
+[confirm]
 beta:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -163,15 +165,15 @@ beta_dispatch:
 host-test:
     python3 -m unittest discover -s host -p 'test_*.py'
 
-# Real key presses in a nested session. A full run takes about 34 s on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon and python3 (test/key/session.mjs).
+# Real key presses in a nested session. A full run takes about 6 to 8 minutes on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon and python3 (test/key/session.mjs).
 key-test: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
     # One run at a time: two sharded runs together break the memory budget. -o keeps the lock fd out of the run, so a session that outlives it does not hold the lock.
     lock_file=/tmp/desertfox-key-test.lock
     # A test Firefox that runs away would otherwise take the whole tmux window with it: the kernel kills it, and systemd then stops every process in the window's unit. In its own capped scope, only this run dies. The time limit is the run's own deadline plus a margin, so a serial run with a higher KEY_TEST_DEADLINE_S is not killed first. The margin covers the shutdown after the deadline: the worker stop grace (10 s, STOP_GRACE_MS in run.mjs), the session stop (about 5 s, in session.mjs) and the rest as slack for the sweep and the merge.
-    deadline_s="${KEY_TEST_DEADLINE_S:-230}"
-    if ! [[ "$deadline_s" =~ ^[1-9][0-9]*$ ]]; then deadline_s=230; fi
+    deadline_s="${KEY_TEST_DEADLINE_S:-600}"
+    if ! [[ "$deadline_s" =~ ^[1-9][0-9]*$ ]]; then deadline_s=600; fi
     # Inside agents.slice, keep the scope there too: a bare scope lands in app.slice and escapes the slice CPU cap.
     slice_args=(); if grep -q /agents.slice/ /proc/self/cgroup 2>/dev/null; then slice_args=(--slice=agents.slice); fi
     scope_args=(systemd-run --user --scope "${slice_args[@]}" --quiet -p MemoryMax=16G -p MemoryHigh=14G -p MemorySwapMax=0 -p CPUQuota=1400% -p TimeoutStopSec=20 -p RuntimeMaxSec=$((deadline_s + 70)))
@@ -193,7 +195,7 @@ key-test: build build-key-test
     fi
     exec flock -o -w "$lock_wait_s" "$lock_file" "${run_cmd[@]}"
 
-# Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 35 s). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
+# Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 6 to 8 minutes). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
 test-all: install_deps
     #!/usr/bin/env bash
     set -uo pipefail
@@ -402,6 +404,7 @@ sign_only channel="unlisted" metadata="" source="":
     if [ "$channel" = "unlisted" ]; then ls web-ext-artifacts/*.xpi; fi
 
 # Copy the signed add-on into a Firefox profile. Firefox loads it at the next start. No sudo.
+[confirm]
 install-profile profile_dir:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -446,14 +449,48 @@ release_guard:
     echo "release refuses to run with uncommitted changes. Commit or stash them first." >&2
     exit 1
 
-# Raise the patch version in package.json, package-lock.json and src/manifest.json. AMO rejects a version it has already signed. Runs no git.
+# Refuse a release when the version on this branch already differs from the one on main (package.json, package-lock.json or src/manifest.json), so a rerun cannot bump and publish a second version on top of a bump that is already committed. `release` calls it before it changes anything. It cannot live in release_guard, which `sign_listed` shares: a recovery run has the bump committed on purpose. The fetch must succeed: a stale ref could pass a branch that main has outrun.
 [private]
-release_bump:
+release_version_guard:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git fetch -q origin main || { echo "release could not fetch main from origin, so it cannot tell whether this branch already holds a bump. Nothing was changed. Fix the connection, then rerun." >&2; exit 1; }
+    # FETCH_HEAD is the commit this fetch just read, never an older origin/main.
+    versions_of() { jq -r '[.version, (.packages[""].version // empty)] | join(" / ")'; }
+    for file in package.json package-lock.json src/manifest.json; do
+        main_version=$(git show "FETCH_HEAD:$file" | versions_of)
+        branch_version=$(versions_of < "$file")
+        if [ "$main_version" != "$branch_version" ]; then
+            echo "release refuses to run: $file has version $branch_version on this branch and $main_version on main. Nothing was changed. Find out which case this is. If the bump was pushed or the GitHub release or the AMO submit happened (check 'git status -sb' and 'gh release view v<version>'), do not undo anything and do not rerun: follow Recovery in amo/README.md. If main holds a newer version than this branch, update the branch from main and never reset it. Only when HEAD is the unpushed bump commit of a dry run and 'gh release view v<version>' finds no release, undo it with 'git reset --keep HEAD~1'. For a version Mozilla rejected, merge its bump into main first, then release from a fresh branch." >&2
+            exit 1
+        fi
+    done
+
+# Print the version `release_bump <bump>` will write, from package.json, and refuse any bump but patch (x.y.z to x.y.(z+1)) or minor (x.y.z to x.(y+1).0). `release` calls it first for the release text check, and `release_bump` checks its own result against it, so the two cannot drift apart.
+[private]
+release_next_version bump="patch":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bump={{quote(bump)}}
+    case "$bump" in
+        patch|minor) ;;
+        *) echo "release takes 'patch' or 'minor', not '$bump'. Nothing was changed." >&2; exit 1 ;;
+    esac
+    jq -r --arg bump "$bump" '.version | split(".") | map(tonumber) | if $bump == "minor" then [.[0], (.[1] + 1), 0] else [.[0], .[1], (.[2] + 1)] end | map(tostring) | join(".")' package.json
+
+# Raise the version in package.json, package-lock.json and src/manifest.json by the given bump (patch or minor, see release_next_version). AMO rejects a version it has already signed. Runs no git.
+[private]
+release_bump bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
     command -v jq >/dev/null || { echo "release needs jq to edit src/manifest.json." >&2; exit 1; }
-    npm version patch --no-git-tag-version >/dev/null
+    expected=$(just release_next_version {{quote(bump)}})
+    npm version {{quote(bump)}} --no-git-tag-version >/dev/null
     new_version=$(jq -r .version package.json)
+    if [ "$new_version" != "$expected" ]; then
+        echo "npm wrote $new_version, but the release text was checked against $expected. Undo with 'git checkout -- package.json package-lock.json src/manifest.json'." >&2
+        exit 1
+    fi
     manifest_tmp=$(mktemp)
     jq --arg version "$new_version" '.version = $version' src/manifest.json > "$manifest_tmp"
     mv "$manifest_tmp" src/manifest.json
@@ -483,7 +520,7 @@ release_stamp version:
     # Callers pass the version from src/manifest.json, not package.json: npm refuses x.y.z.N, so a beta lives in the manifest only and package.json keeps the last stable version. A script, not recipe code, so BUILD.md can give a reviewer the same step without just.
     node tools/release_stamp.mjs {{quote(version)}}
 
-# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets RELEASE_TARGET when set, else HEAD, so push it first (release does). The beta workflow sets RELEASE_TARGET to the commit the build came from, which is older than HEAD when an approval took days. RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
+# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (the nightly attach-listed workflow adds it). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets RELEASE_TARGET when set, else HEAD, so push it first (release does). The beta workflow sets RELEASE_TARGET to the commit the build came from, which is older than HEAD when an approval took days. RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
 [private]
 release_publish version xpi="" notes_file="":
     #!/usr/bin/env bash
@@ -573,21 +610,27 @@ release_notes_file:
 release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
-# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. Add the approved xpi to the release with `gh release upload` (amo/README.md). The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
-release:
+# Release the next stable version (x.y.z) to the AMO listing: bump the patch version (`just release minor` bumps the middle number and resets the last to 0, so 1.0.3 becomes 1.1.0; any other argument is refused before anything else runs), stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. Refuses first, before anything changes, when the version on the branch differs from the one on main (release_version_guard), so a rerun after a release cannot bump a second version. RELEASE_DRY_RUN=1 rehearses it: it bumps the version and commits the bump locally, builds and lints, pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone, and at the end it takes its own bump commit back (`git reset --keep`, so local edits are never discarded), so a real run can follow.
+[confirm]
+release bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
+    # The bump is checked before everything else, so a typo never reaches the release text check, a build or a bump.
+    next_version=$(just release_next_version {{quote(bump)}})
     # First, before any bump, sign, commit, push or gh call: the release body is hand-written, never a default.
     notes_source=$(just release_notes_file)
     node tools/release_notes.mjs next "$notes_source" >/dev/null
-    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The version is the one `npm version patch` will write, so the link has its real length.
-    next_version=$(jq -r '.version | split(".") | .[2] = ((.[2] | tonumber) + 1 | tostring) | join(".")' package.json)
+    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The version is the one `release_bump` will write, so the link has its real length.
     node tools/release_notes.mjs text "$notes_source" "$next_version" | node tools/amo_notes.mjs >/dev/null
     # The key lives in shell variables that are never exported, so the build and install steps cannot read it. Only the submit command gets it. A key already in the environment moves into those variables before any child command runs. Build code on this machine stays trusted: it can still reach node_modules and an unlocked rbw.
     amo_key="${WEB_EXT_API_KEY:-}"
     amo_secret="${WEB_EXT_API_SECRET:-}"
     unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
     just release_guard
+    # Before anything changes: a branch that already holds a bump must not get a second one.
+    just release_version_guard
+    # Taken before the bump so a dry run can take back exactly its own commit.
+    head_before_bump=$(git rev-parse HEAD)
     # Before the bump, so a missing dependency never leaves a bump behind.
     just install_deps
     # Fail before the bump, so a missing gh login does not leave a bump with no host release.
@@ -599,7 +642,7 @@ release:
         source tools/amo_key.sh
         load_amo_key
     fi
-    just release_bump
+    just release_bump {{quote(bump)}}
     version=$(jq -r .version src/manifest.json)
     just release_stamp "$version"
     # Kept with the stamped files so a recovery run of release_publish and sign_listed sends the same text, even though RELEASE.md changes only after the submit.
@@ -611,19 +654,33 @@ release:
     # Check before the push and the submit: AMO signs a version once, so a build without the hashes must never reach it.
     just build
     if ! cmp -s "$RELEASE_ASSETS_DIR/host_sha256.json" dist/host_sha256.json; then
-        echo "The build does not carry the host hashes in $RELEASE_ASSETS_DIR/host_sha256.json, so its hosts could not update. Nothing was published or submitted. Fix the build, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release'." >&2
+        echo "The build does not carry the host hashes in $RELEASE_ASSETS_DIR/host_sha256.json, so its hosts could not update. Nothing was published or submitted. Fix the build, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release {{bump}}'." >&2
         exit 1
     fi
     # AMO validates the same way, so a validation error shows here and not after the GitHub release is public.
-    node_modules/.bin/web-ext lint --source-dir dist --ignore-files "**/*.map" || { echo "web-ext lint found errors in dist/. Nothing was pushed or published. Fix them, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release'." >&2; exit 1; }
+    node_modules/.bin/web-ext lint --source-dir dist --ignore-files "**/*.map" || { echo "web-ext lint found errors in dist/. Nothing was pushed or published. Fix them, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release {{bump}}'." >&2; exit 1; }
     just release_commit_push
-    # The host release comes before the submit: the add-on's install command points at it, and Mozilla may approve fast. It has no xpi, which the maintainer adds after approval.
+    # The host release comes before the submit: the add-on's install command points at it, and Mozilla may approve fast. It has no xpi: the nightly attach-listed workflow adds it after approval.
     just release_publish "$version" "" "$notes_file" || { echo "The bump is pushed, but the GitHub release failed and nothing was submitted to AMO. After fixing gh, run 'just release_publish $version \"\" $notes_file', then 'just sign_listed' and 'just release_notes_reset $version'. RELEASE.md is unchanged until then." >&2; exit 1; }
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_submit_listed "$version" "$notes_file" || { echo "The GitHub release v$version is published, but the listed submit failed. First look at the AMO developer hub: if it lists $version, the number is burned, so do not submit again. Otherwise fix the cause and run 'just sign_listed' (it submits $version with the notes in $notes_file). Then run 'just release_notes_reset $version'. RELEASE.md is unchanged until then. Do not rerun 'just release': it bumps a second version." >&2; exit 1; }
     # A dry run publishes nothing, so the notes are still unpublished.
     if [ "${RELEASE_DRY_RUN:-}" != "1" ]; then just release_notes_reset "$version"; fi
-    if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then echo "Dry run done. The bump is committed locally only."; exit 0; fi
-    echo "Submitted $(jq -r .version package.json) for review and published the GitHub release with the hosts. The bump is committed and pushed on this branch. Open a PR. After Mozilla approves, add the signed xpi to the release (amo/README.md)."
+    if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then
+        # Only the one bump commit this run made goes: HEAD must sit exactly one commit above where the run began, and that commit must be the bump and touch only the three version files. `reset --keep` then refuses rather than discards a local edit.
+        bump_files=$(git diff --name-only HEAD~1 HEAD | LC_ALL=C sort | tr '\n' ' ')
+        if [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$head_before_bump" ] \
+            && [ "$(git log -1 --format=%s)" = "chore(release): bump version to $version" ] \
+            && [ "$bump_files" = "package-lock.json package.json src/manifest.json " ] \
+            && git reset -q --keep "$head_before_bump"; then
+            echo "Dry run done. The local bump commit is taken back, so a real run can follow."
+            exit 0
+        fi
+        echo "Dry run done, but the branch is not exactly the bump commit above $head_before_bump, so nothing was taken back. Check 'git log' and 'git status'. If the top commit is the bump, undo it with 'git reset --keep $head_before_bump'. The next real run refuses until the version matches main." >&2
+        exit 1
+    fi
+    # The submit is done and cannot be undone, so a failed sync never fails the release. It names its step on stderr and the rerun command here.
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing || echo "The listing sync did not finish (the step is named above). The submit itself is done. Run 'just amo_listing' to sync the privacy policy and the previews again." >&2
+    echo "Submitted $(jq -r .version package.json) for review and published the GitHub release with the hosts. The bump is committed and pushed on this branch. Open a PR. The nightly attach-listed workflow adds the approved xpi to the release after Mozilla approves."
 
 # Check without a key what AMO would refuse after the GitHub release is public: the license and summary length of the listing metadata, and a source archive of HEAD that builds and fits the 200 MB limit.
 [private]
@@ -703,7 +760,8 @@ source_archive:
     git archive --format=zip -o "$archive" HEAD
     echo "$archive"
 
-# Submit the version in src/manifest.json to the listed channel on addons.mozilla.org: the manual entry and the recovery after a failed submit of `release` (release_submit_listed does the work). PUBLIC and one-way: AMO signs a version number once, and the listing page exists afterwards. The release notes come from RELEASE_ASSETS_DIR/release-notes-<version>.md when `release` kept them there, and otherwise amo/metadata.json keeps its neutral line. Mozilla then reviews it. Publish the GitHub release with the hosts first (`just release_publish <version>`), because the install command of the add-on points at it. Needs a clean release branch with the version bump committed. CI never runs it.
+# Submit the version in src/manifest.json to the listed channel on addons.mozilla.org: the manual entry and the recovery after a failed submit of `release` (release_submit_listed does the work). PUBLIC and one-way: AMO signs a version number once, and the listing page exists afterwards. The release notes come from RELEASE_ASSETS_DIR/release-notes-<version>.md when `release` kept them there, and otherwise amo/metadata.json keeps its neutral line. Mozilla then reviews it. Publish the GitHub release with the hosts first (`just release_publish <version>`), because the install command of the add-on points at it. Needs a clean release branch with the version bump committed. CI never runs it. After the submit it runs the listing sync (release_sync_listing), and a failed sync only prints the step and `just amo_listing`.
+[confirm]
 sign_listed:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -724,7 +782,36 @@ sign_listed:
     source tools/amo_key.sh
     load_amo_key
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_submit_listed "$version" "$notes_file"
-    echo "Submitted $version for review. Publish the GitHub release with the hosts now if you have not: 'just release_publish $version' (push the commit first, since the tag targets HEAD). Paste docs/privacy.md into the privacy policy field and add the previews on the listing page (see amo/README.md). After a recovery of 'just release', run 'just release_notes_reset $version'."
+    # Same rule as release: the submit is done, so a failed sync only says how to run it again.
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing || echo "The listing sync did not finish (the step is named above). The submit itself is done. Run 'just amo_listing' to sync the privacy policy and the previews again." >&2
+    echo "Submitted $version for review. Publish the GitHub release with the hosts now if you have not: 'just release_publish $version' (push the commit first, since the tag targets HEAD). After a recovery of 'just release', run 'just release_notes_reset $version'."
+
+# Sync the privacy policy (docs/privacy.md) and the previews (amo/previews.json) of the AMO listing, in the checkout you run it from (tools/amo_listing.ts). Each step reads the live listing and writes only when it differs, so it is safe to rerun and it fixes a sync that failed after a submit. The edits need no approved version. Reads the AMO key from rbw when the variables are empty, keeps it in unexported shell variables and gives it to the one node command. PUBLIC: it edits the live listing. CI never runs it.
+[confirm]
+amo_listing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "${CI:-}" ]; then
+        echo "amo_listing never runs in CI: it edits the public listing and GitHub holds no AMO key." >&2
+        exit 1
+    fi
+    amo_key="${WEB_EXT_API_KEY:-}"
+    amo_secret="${WEB_EXT_API_SECRET:-}"
+    unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
+    source tools/amo_key.sh
+    load_amo_key
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing
+
+# The sync that `release`, `sign_listed` and `amo_listing` share. Needs the AMO key in WEB_EXT_API_KEY and WEB_EXT_API_SECRET, which only the node command sees.
+[private]
+release_sync_listing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${WEB_EXT_API_KEY:-}" ] || [ -z "${WEB_EXT_API_SECRET:-}" ]; then
+        echo "The listing sync needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET in its environment." >&2
+        exit 1
+    fi
+    node tools/amo_listing.ts
 
 # Everything the beta does before signing, with no secret: check the stamped manifest, stamp and hash the hosts, build dist/ and check that it carries the hashes. CI runs it as its own job.
 [private]
@@ -749,6 +836,7 @@ release_beta_build:
     fi
 
 # Build the beta in the workspace as stamped in src/manifest.json (see tools/stamp_beta_manifest.ts): release_beta_build, then sign dist/ and wait for the approval, then create the prerelease v<version> with the signed xpi attached. CI runs the same recipes as separate jobs, each with only the secret it needs, and does not wait: its upload job runs `sign_only unlisted_nowait`, and a later fetch job downloads the approved xpi (tools/amo_signed.ts). Never bumps, never writes package.json, never installs and never commits. RELEASE_DRY_RUN=1 skips the signing and the release and runs the rest. Reads the AMO key from the environment only.
+[confirm]
 release_beta:
     #!/usr/bin/env bash
     set -euo pipefail

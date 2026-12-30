@@ -10,7 +10,7 @@ import { browser_discard_deps, describe_result, set_unloaded } from "../backgrou
 import type { DiscardDeps, SetUnloadedResult } from "../background/tab_discard.ts";
 import { browser_complete_items_deps, read_tabs } from "../background/complete_items.ts";
 import { get_config } from "../background/config_main.ts";
-import { counts_as_visible } from "../shared/tab_visible.ts";
+import { counts_as_visible, is_switch_stop } from "../shared/tab_visible.ts";
 import { shared_last_used_tabs } from "../background/last_used_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
@@ -59,6 +59,8 @@ export type TabDeps = TabActionDeps & {
   focus_window: (window_id: number) => Promise<void>;
   // Undefined when the tab is gone.
   tab_place: (tab_id: number) => Promise<{ window_id: number; incognito: boolean } | undefined>;
+  // The ids of the tab groups of the window that are collapsed.
+  collapsed_group_ids: (window_id: number) => Promise<number[]>;
   // The tab used before the current one in any window of this privacy.
   last_used_tab_of: (incognito: boolean) => Promise<number | undefined>;
   // What `tab.unload` and `tab.load` act through.
@@ -92,11 +94,39 @@ export function make_tab_handlers(deps: TabDeps) {
     return { tabs, current };
   }
 
-  // The tabs a position command counts, as Firefox's Ctrl+Tab does. The current tab stays in the list so a position always exists.
-  async function visible_position_of(ctx: CommandContext): Promise<{ visible: TabInfo[]; place: number }> {
-    const { tabs, current } = await position_of(ctx);
-    const visible = tabs.filter(counts_as_visible);
-    return { visible, place: visible.indexOf(current) };
+  // The tabs a place number counts, collapsed groups included.
+  async function visible_position_of(ctx: CommandContext): Promise<{ visible: TabInfo[] }> {
+    const { tabs } = await position_of(ctx);
+    return { visible: tabs.filter(counts_as_visible) };
+  }
+
+  // The ids of the collapsed tab groups, read only when some tab of the window is in a group.
+  async function collapsed_groups_of(window_id: number, tabs: readonly TabInfo[]): Promise<ReadonlySet<number>> {
+    if (tabs.every((tab) => (tab.group_id ?? -1) === -1)) return new Set();
+    return new Set(await deps.collapsed_group_ids(window_id));
+  }
+
+  // The tabs that count as stops for a close. The closing tab stands in for the active tab, as the key may come from a tab that is no longer active.
+  const stops_for = (tabs: readonly TabInfo[], collapsed: ReadonlySet<number>, current_id: number): TabInfo[] =>
+    tabs.filter((tab) => is_switch_stop({ ...tab, active: tab.id === current_id }, collapsed));
+
+  // The tabs a close may hand the focus to: the shown tabs outside collapsed groups (the closing tab stays so its place holds) first, then all shown tabs,
+  // so a close whose only fitting tabs sit in collapsed groups keeps its old choice.
+  async function focus_pools(window_id: number, tabs: readonly TabInfo[], current_id: number): Promise<{ open: TabInfo[]; shown: TabInfo[] }> {
+    const shown = tabs.filter(counts_as_visible);
+    return { open: stops_for(shown, await collapsed_groups_of(window_id, tabs), current_id), shown };
+  }
+
+  // The pool for a close that picks by place: the open tabs, or all shown tabs when no open tab is left outside the closing ones.
+  async function place_pool(window_id: number, tabs: readonly TabInfo[], current_id: number, closing: readonly number[]): Promise<TabInfo[]> {
+    const { open, shown } = await focus_pools(window_id, tabs, current_id);
+    return open.some((tab) => !closing.includes(tab.id)) ? open : shown;
+  }
+
+  // The nearest tab that `fits` outside collapsed groups, else among all shown tabs.
+  async function nearest_focus(window_id: number, tabs: readonly TabInfo[], current_id: number, index: number, fits: (tab: TabInfo) => boolean): Promise<TabInfo | undefined> {
+    const { open, shown } = await focus_pools(window_id, tabs, current_id);
+    return nearest_tab(open, index, fits) ?? nearest_tab(shown, index, fits);
   }
 
   // The focus leaves the closing tabs for the nearest shown tab first, as `dd` moves it, so Firefox does not pick its own tab.
@@ -104,8 +134,16 @@ export function make_tab_handlers(deps: TabDeps) {
     const tabs = await deps.tabs_in_window(window_id);
     const active = tabs.find((tab) => tab.active);
     if (!active || !closing.includes(active.id)) return;
-    const outside = nearest_tab(tabs.filter(counts_as_visible), active.index, (tab) => !closing.includes(tab.id));
+    const outside = await nearest_focus(window_id, tabs, active.id, active.index, (tab) => !closing.includes(tab.id));
     if (outside) await deps.activate(outside.id);
+  }
+
+  // `steps` single presses of the tab switch, as one step. A tab that leaves the stops once the focus moves (hidden, or in a collapsed group) is not counted again when the walk wraps past it.
+  async function switch_by(ctx: CommandContext, steps: number): Promise<void> {
+    const { tabs, current } = await position_of(ctx);
+    const collapsed = await collapsed_groups_of(ctx.window_id!, tabs);
+    const target = switch_target(tabs, current, collapsed, steps);
+    await deps.activate((target ?? current).id);
   }
 
   async function activate_at(tabs: TabInfo[], index: number): Promise<void> {
@@ -131,14 +169,42 @@ export function make_tab_handlers(deps: TabDeps) {
 
   // Firefox moves a split view as one unit, so the place is where the pair starts. A move onto the partner's place swaps the two tabs instead,
   // and `tab.split_swap` is the key for that, so one step right jumps the tab after the pair over it.
-  async function move_split_pair(tabs: TabInfo[], current: TabInfo, target: number | undefined, offset: number, first_place: number): Promise<void> {
+  async function move_split_pair(tabs: TabInfo[], current: TabInfo, target: number | undefined, offset: number, first_place: number): Promise<boolean> {
     const pair = tabs.filter((tab) => tab.split_id === current.split_id);
     const start = Math.min(...pair.map((tab) => tab.index));
     const place = Math.min(Math.max(target ?? start + offset, first_place), tabs.length - pair.length);
-    if (place === start) return;
+    if (place === start) return false;
     const step_over = place === start + 1 ? tabs.find((tab) => tab.index === start + pair.length) : undefined;
     if (step_over) await move_tabs(deps, [step_over.id], start);
     else await move_tabs(deps, [pair.find((tab) => tab.index === start)!.id], place);
+    return true;
+  }
+
+  // One move as the line says it. False when the tab already sat at its place, so a stepping count stops there.
+  async function move_once(ctx: CommandContext, args: { tab: string; offset: number }, { tabs, current }: Position): Promise<boolean> {
+    const target = await move_target(ctx, tabs, args);
+    const wanted = target ?? clamp_index(current.index + args.offset, tabs.length);
+    // Firefox ignores a move across the pinned boundary, so land at the nearest place on the tab's own side.
+    const pinned_count = tabs.filter((tab) => tab.pinned).length;
+    if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, current.pinned ? 0 : pinned_count);
+    const place = clamp_to_own_side(wanted, { pinned: current.pinned, pinned_count, total: tabs.length });
+    await move_tabs(deps, [current.id], place);
+    return place !== current.index;
+  }
+
+  // One move of the whole offset equals the same count of single moves for a tab in no split view whose way crosses no other split view, no tab group edge and no collapsed group.
+  // Firefox moves those as a unit, so a single move onto them can land differently from the one jump.
+  async function jump_is_exact(ctx: CommandContext, { tabs, current }: Position, total_offset: number): Promise<boolean> {
+    if (current.split_id !== -1) return false;
+    const pinned_count = tabs.filter((tab) => tab.pinned).length;
+    const place = clamp_to_own_side(clamp_index(current.index + total_offset, tabs.length), { pinned: current.pinned, pinned_count, total: tabs.length });
+    const low = Math.min(current.index, place);
+    const high = Math.max(current.index, place);
+    const way = tabs.filter((tab) => tab.index >= low && tab.index <= high && tab.id !== current.id);
+    const group_id = current.group_id ?? -1;
+    if (way.some((tab) => tab.split_id !== -1 || (tab.group_id ?? -1) !== group_id)) return false;
+    if (group_id === -1 || ctx.window_id === undefined) return true;
+    return !(await deps.collapsed_group_ids(ctx.window_id)).includes(group_id);
   }
 
   // The subject is the tab named by `tab`, else the line's own tab. A side acts on the neighbors and leaves the subject, except `site`, which acts on the subject too. A count adds neighbors after the subject. Neighbors skip pinned tabs, the subject never does.
@@ -166,26 +232,30 @@ export function make_tab_handlers(deps: TabDeps) {
 
   return {
     next: async (ctx: CommandContext) => {
-      const { visible, place } = await visible_position_of(ctx);
-      await activate_at(visible, wrap_index(place + 1, visible.length));
+      await switch_by(ctx, ctx.count ?? 1);
     },
     prev: async (ctx: CommandContext) => {
-      const { visible, place } = await visible_position_of(ctx);
-      await activate_at(visible, wrap_index(place - 1, visible.length));
+      await switch_by(ctx, -(ctx.count ?? 1));
     },
     goto: async (ctx: CommandContext, args: { index: number }) => {
-      const { visible, place } = await visible_position_of(ctx);
-      if (args.index === NEXT_TAB_INDEX) return activate_at(visible, wrap_index(place + 1, visible.length));
+      if (args.index === NEXT_TAB_INDEX) return switch_by(ctx, 1);
+      const { visible } = await visible_position_of(ctx);
       await activate_at(visible, goto_target_index(args.index, visible.length));
     },
     move: async (ctx: CommandContext, args: { tab: string; offset: number }) => {
-      const { tabs, current } = await position_of(ctx);
-      const target = await move_target(ctx, tabs, args);
-      const wanted = target ?? clamp_index(current.index + args.offset, tabs.length);
-      // Firefox ignores a move across the pinned boundary, so land at the nearest place on the tab's own side.
-      const pinned_count = tabs.filter((tab) => tab.pinned).length;
-      if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, current.pinned ? 0 : pinned_count);
-      await move_tabs(deps, [current.id], clamp_to_own_side(wanted, { pinned: current.pinned, pinned_count, total: tabs.length }));
+      const count = ctx.count ?? 1;
+      const first = await position_of(ctx);
+      if (count === 1 || args.tab.trim() !== "" || !(await jump_is_exact(ctx, first, args.offset * count))) {
+        // A place or a tab name ignores the count: its repeats would find the tab already there. A stepping move reads the tabs again before each step.
+        let position: Position | undefined = first;
+        // A tab reaches an end of the strip in at most as many steps as there are tabs, so more steps could only repeat a move that Firefox did not make.
+        for (let step = 0; step < (args.tab.trim() === "" ? Math.min(count, first.tabs.length) : 1); step++) {
+          if (!(await move_once(ctx, args, position ?? (await position_of(ctx))))) break;
+          position = undefined;
+        }
+        return;
+      }
+      await move_once(ctx, { tab: "", offset: args.offset * count }, first);
     },
     duplicate: async (ctx: CommandContext) => {
       const { current } = await position_of(ctx);
@@ -247,7 +317,7 @@ export function make_tab_handlers(deps: TabDeps) {
         const closing = site_tabs(visible, current).map((tab) => tab.id);
         // A pinned tab of the site stays open but must not take focus: the focus leaves the site.
         const site = site_key(current.url ?? "").key;
-        const outside = nearest_tab(visible, current.index, (tab) => site_key(tab.url ?? "").key !== site);
+        const outside = await nearest_focus(ctx.window_id!, tabs, current.id, current.index, (tab) => site_key(tab.url ?? "").key !== site);
         return close_tabs(closing, outside?.id);
       }
       if (args.side === "others") {
@@ -273,15 +343,17 @@ export function make_tab_handlers(deps: TabDeps) {
         const behind = (step === 1 ? below : above).filter((tab) => !tab.pinned);
         closing.push(...ahead.slice(0, count - closing.length));
         closing.push(...behind.slice(0, count - closing.length));
-        const kept = visible.filter((tab) => !closing.includes(tab));
+        const closing_ids = closing.map((tab) => tab.id);
+        const kept = (await place_pool(ctx.window_id!, tabs, current.id, closing_ids)).filter((tab) => !closing.includes(tab));
         const focus = step === 1 ? (kept.find((tab) => tab.index > high) ?? kept[kept.length - 1]) : (kept.findLast((tab) => tab.index < low) ?? kept[0]);
         return close_tabs(closing.sort((a, b) => a.index - b.index).map((tab) => tab.id), focus?.id);
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
       if (partner) return close_tabs([current.id], partner.id);
-      const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
-      return close_tabs([current.id], neighbor_index === undefined ? undefined : visible[neighbor_index]?.id);
+      const pool = await place_pool(ctx.window_id!, tabs, current.id, [current.id]);
+      const neighbor_index = focus_index_after_close(pool.indexOf(current), pool.length, args.side === "focus_previous" ? "previous" : "next");
+      return close_tabs([current.id], neighbor_index === undefined ? undefined : pool[neighbor_index]?.id);
     },
     // A count reopens single tabs, so `3u` after a batch close reopens three of its tabs. A private window records no batch, so `u` there reopens one tab.
     undo_close: async (ctx: CommandContext, args: { count: number }) => {
@@ -348,6 +420,17 @@ export function pick_tab(tabs: readonly ListedTab[], text: string, current_windo
 
 // `tab.goto` fills `index` with this when the user gives neither an index nor a count.
 export const NEXT_TAB_INDEX = 0;
+
+// The tab that `steps` presses of Firefox's tab switch reach (negative for the way back), or undefined when no stop is left to move to.
+// A current tab that is no stop for another tab (hidden, or in a collapsed group) drops out after the first press, so the walk counts from the gap where it sat.
+export function switch_target(tabs: readonly TabInfo[], current: TabInfo, collapsed: ReadonlySet<number>, steps: number): TabInfo | undefined {
+  const stays = is_switch_stop({ ...current, active: false }, collapsed);
+  const stops = tabs.filter((tab) => (tab.id === current.id ? stays : is_switch_stop({ ...tab, active: false }, collapsed)));
+  if (stays) return stops[wrap_index(stops.indexOf(current) + steps, stops.length)];
+  if (stops.length === 0) return undefined;
+  const before = stops.filter((tab) => tab.index < current.index).length;
+  return stops[wrap_index(steps > 0 ? before + steps - 1 : before + steps, stops.length)];
+}
 
 export function wrap_index(index: number, length: number): number {
   return ((index % length) + length) % length;
@@ -439,6 +522,7 @@ export const browser_tab_deps: TabDeps = {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab?.windowId === undefined ? undefined : { window_id: tab.windowId, incognito: tab.incognito };
   },
+  collapsed_group_ids: async (window_id) => (await browser.tabGroups.query({ windowId: window_id, collapsed: true })).map((group) => group.id),
   last_used_tab_of: (incognito) => shared_last_used_tabs().previous_of(incognito),
   discard: browser_discard_deps,
   toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.unload", message, kind),
@@ -469,20 +553,22 @@ const count_param = { name: "count", type: "int", min: 1, default: 1, when: { si
 
 define("tab.next", {
   label: "Next tab",
-  intent: "Switch to the next tab. It wraps from the last tab to the first. A count prefix repeats it.",
+  intent: "Switch to the next tab, as Firefox does. It skips hidden tabs and the tabs of a collapsed tab group, except the tab you are on. It wraps from the last tab to the first. A count prefix repeats it.",
   bridge: true,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.next(ctx),
 });
 
 define("tab.prev", {
   label: "Previous tab",
-  intent: "Switch to the previous tab. It wraps from the first tab to the last. A count prefix repeats it.",
+  intent: "Switch to the previous tab, as Firefox does. It skips hidden tabs and the tabs of a collapsed tab group, except the tab you are on. It wraps from the first tab to the last. A count prefix repeats it.",
   bridge: true,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.prev(ctx),
 });
@@ -520,6 +606,7 @@ define("tab.move", {
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   run: (ctx, args) => handlers.move(ctx, args),
 });
 
@@ -541,7 +628,7 @@ define("tab.detach", {
 
 define("tab.goto", {
   label: "Go to tab",
-  intent: "Switch to a tab by its position. Index 1 is the first tab and -1 the last. Index 0 means the next tab.",
+  intent: "Switch to a tab by its position. Index 1 is the first tab and -1 the last, and a collapsed tab group counts its tabs. Index 0 means the next tab, found as `tab.next` finds it.",
   params: [{ name: "index", type: "int", default: NEXT_TAB_INDEX }],
   bridge: true,
   runs_in: "background",
@@ -594,7 +681,7 @@ define("tab.mute", {
 
 define("tab.close", {
   label: "Close tab",
-  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix closes that many tabs in one step, this tab and the ones after it (before it with focus_previous), then the other side when too few remain. A split partner counts as the next tab. The other sides ignore a count.",
+  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous, skipping the tabs of a collapsed tab group unless every other shown tab is in one. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix closes that many tabs in one step, this tab and the ones after it (before it with focus_previous), then the other side when too few remain. A split partner counts as the next tab. The other sides ignore a count.",
   params: [
     {
       name: "side",
@@ -641,7 +728,7 @@ define("tab.switch", {
 
 define("tab.unload", {
   label: "Unload tab",
-  intent: "Unload the tab to free its memory. It stays in the tab bar and loads again when opened. Audible tabs stay loaded. Without a tab it unloads this one and switches to a loaded tab first. With all_before or all_after it keeps the tab and unloads the unpinned tabs on that side. With site it unloads the tab and the unpinned tabs of its site in the window. A count prefix unloads that many tabs from the tab on. A count prefix over 20 is refused.",
+  intent: "Unload the tab to free its memory. It stays in the tab bar and loads again when opened. Audible tabs stay loaded. Without a tab it unloads this one and switches to a loaded tab first, outside collapsed tab groups when it can. With all_before or all_after it keeps the tab and unloads the unpinned tabs on that side. With site it unloads the tab and the unpinned tabs of its site in the window. A count prefix unloads that many tabs from the tab on. A count prefix over 20 is refused.",
   params: [subject_param, side_param("Unload"), count_param],
   bridge: false,
   runs_in: "background",

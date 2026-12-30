@@ -1,6 +1,7 @@
 // What a start does with the config folder the native host reads, when the browser holds its own copy of the files.
 // A folder that differs replaces the browser copy on its own only while the copy holds no browser change: an import, an editor save or a snippet change makes the start store a pending record, and the user chooses on the settings page.
 
+import { count_warnings_after_reload } from "./reload_warnings.ts";
 import type { ConfigFiles } from "../shared/config_build/source_files.ts";
 import { AUTOCONFIG_FILE } from "../shared/config_build/source_files.ts";
 import type { HostFileChange, HostStartChoice, HostStartChoiceAnswer, HostStartPending } from "../shared/messages/page.ts";
@@ -125,8 +126,9 @@ export async function answer_host_start_choice(request: HostStartChoice, choose:
     return { ok: false, message: "The choice names no known option and digests." };
   }
   try {
-    const { warnings } = await choose(request.choice, { host_digest: request.host_digest, browser_digest: request.browser_digest });
+    const chosen = await choose(request.choice, { host_digest: request.host_digest, browser_digest: request.browser_digest });
     if (request.choice === "keep_browser") return { ok: true, message: "Kept the browser copy. You are asked again when the config folder changes." };
+    const warnings = await count_warnings_after_reload(chosen.warnings);
     return { ok: true, message: `Loaded the config folder${warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`}. Your saved edits stay on top.` };
   } catch (error) {
     if (error instanceof ConfigRefusal && error.problems.length > 0) return { ok: false, message: `The config folder does not build, so the browser copy stays. ${error.problems.length} problem(s):`, problems: error.problems };

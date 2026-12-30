@@ -37,6 +37,7 @@ function make_flow(in_field = false, escape_to_page = false, sink: Sink | undefi
   const state = create_mode_state();
   const ran: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => field?.on ?? in_field,
     user_input_seen_: () => input_seen,
     blur_window_open_: () => blur_window.open,
@@ -741,6 +742,7 @@ function make_passing_flow() {
   const ran: string[] = [];
   const replayed_to_page: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => false,
     user_input_seen_: () => false,
     blur_window_open_: () => false,

@@ -117,6 +117,43 @@ export async function run_cases(context) {
     }
   });
 
+  // The terminal look sizes each key box to its own key inside a slot of one shared width, so the labels share one column, and it draws a > on the current row.
+  await run_case("on about:preferences the terminal panel fits each key box to its key, keeps one label column and marks the current row with >", async () => {
+    await home("wk_style_terminal");
+    await run_line(":set -t ui_style terminal");
+    await poll_until("the state to name terminal", async () => (await session_value(STATE_KEY))?.ui_style === "terminal");
+    await open_tab("about:preferences");
+    await ready("about:preferences");
+    await shows_g("about:preferences");
+    await poll_until("the terminal look to show", async () => (await chrome(PANEL_LOOK))?.visibility === "", { timeout_ms: 3000 });
+    const measured = await chrome(`(() => {
+  const w = ${W};
+  const host = [...w.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host.openOrClosedShadowRoot;
+  const rows = [...root.querySelectorAll(".row:not(.divider)")];
+  rows[2].classList.add("current");
+  const view = root.querySelector(".row").ownerDocument.defaultView;
+  const keys = rows.map((row) => row.querySelector(".key").getBoundingClientRect().width);
+  const slots = rows.map((row) => row.querySelector(".key-slot").getBoundingClientRect().width);
+  const first_column = rows.filter((row) => Math.abs(row.getBoundingClientRect().left - rows[0].getBoundingClientRect().left) < 2);
+  return {
+    keys, slots,
+    label_lefts: first_column.map((row) => Math.round(row.querySelector(".label").getBoundingClientRect().left)),
+    current: view.getComputedStyle(rows[2], "::before").content,
+    other: view.getComputedStyle(rows[1], "::before").content,
+  };
+})()`);
+    const widest = Math.max(...measured.keys);
+    expect(widest > Math.min(...measured.keys) + 2 || measured.keys.every((width) => width < measured.slots[0]), `the key boxes are all the same width: ${JSON.stringify(measured)}`);
+    expect(measured.keys.every((width) => width < measured.slots[0] - 2), `a key box fills its slot: ${JSON.stringify(measured)}`);
+    expect(new Set(measured.label_lefts).size === 1, `the labels do not share one column: ${JSON.stringify(measured)}`);
+    expect(measured.current === '">"' && measured.other !== '">"', `the current row's marker is ${measured.current} and another row's is ${measured.other}`);
+    await press_keys("-k", "Escape");
+    await gone("Escape");
+    await close_selected_tab();
+    await run_line(":set -t ui_style reticle");
+  });
+
   await run_case("on the PDF viewer with browser_module_pages off g shows the panel and Escape hides it", async () => {
     await pages_setting(false);
     on_teardown(async () => {

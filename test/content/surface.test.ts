@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BACKDROP_RESET_CSS, create_surface, mount_surface } from "../../src/content/surface.ts";
+import { BACKDROP_RESET_CSS } from "../../src/content/backdrop_reset.ts";
+import { create_surface, mount_surface } from "../../src/content/surface.ts";
 import { LAYERS } from "../../src/shared/layers.ts";
 
 type FakeHost = HTMLElement & { is_open: boolean; attached: boolean };

@@ -71,3 +71,12 @@ test("^ skips the tabs and spaces of an indent, and stops at the line break of a
   assert.equal(screen_line_target(line_first_model("x\n\t foo"), 6, { unit: "line_first", direction: "back" }).index, 4);
   assert.equal(screen_line_target(line_first_model("x\n\t\t\nbar"), 3, { unit: "line_first", direction: "back" }).index, 4);
 });
+
+test("a stalled line step goes to the first line of a text that opens with a line break", () => {
+  const model = { text: "\nabc\nd", tree_runs_: () => [] } as unknown as TextModel;
+  assert.equal(line_target(model, 2, 2, "back"), 0);
+  assert.equal(line_target(model, 1, 1, "back"), 0);
+  assert.equal(line_target(model, 5, 5, "back"), 1);
+  assert.equal(line_target(model, 0, 0, "forward"), 1);
+  assert.equal(line_target(model, 2, 2, "forward"), 5);
+});

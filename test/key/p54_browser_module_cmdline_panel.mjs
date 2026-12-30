@@ -2,6 +2,7 @@
 // On about:preferences `:` opens it with DesertFox's principal, Enter runs the line and closes it, Escape closes it and gives the focus back, closing the tab under it closes it, and the module's keys stay out of it.
 // A prompt key opens it with the command typed in, and a private window gets a private line.
 import { createServer as create_http_server } from "node:http";
+import { ALT } from "./harness.mjs";
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["cmdline", "tabs", "keys"];
@@ -10,26 +11,31 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const EXTENSION_ID = "desertfox@uhs-robert";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background, take_shot } = context;
+  const { run_case: run_case_of_harness, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background, take_shot } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
-  const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
+  const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page, selected_spec } = steps;
   const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
   const close_others = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
+  // A failed case leaves its tabs behind, and the next one would start on the wrong tab; so every case starts with the one tab.
+  const run_case = (name, body, ...rest) => run_case_of_harness(name, async () => {
+    await close_others();
+    return body();
+  }, ...rest);
   const bar_state = () => chrome(`(async () => { const bar = ${W}.gURLBar; return { focused: bar.focused, value: bar.value }; })()`);
   // Where the focus is once the panel closed: on the page of the selected tab, not in the browser UI.
   const page_has_focus = () => chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return Services.focus.focusedElement === b || b.contentDocument?.hasFocus?.() === true; })()`);
   const closes = (what) => poll_until(`${what} to close the panel`, async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
   // Escape first closes the completion list, then the line, as on a web page.
-  async function escape_until_closed() {
-    for (let press = 0; press < 3 && (await panel.state()).state !== "none"; press++) {
-      await press_keys("-k", "Escape");
-      await sleep(300);
-    }
-    await closes("Escape");
-  }
+  const panel_open = async () => (await panel.state()).state !== "none";
+  const escape_until_closed = () => panel.escape_to_close("Escape", panel_open);
+  const escape_from_normal_mode = () => panel.escape_to_close("Escape from VIM [N]", panel_open, { in_normal_mode: true });
   // A case that failed with the panel open must not leave it holding the focus for the next case.
   const close_panel = () => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
+  // A cleanup step that opens the command line. Its error names the step and shows where the key went.
+  const on_teardown_with_line = (step, body) => on_teardown(() => body().catch(async (error) => {
+    throw new Error(`${step}: ${error.message} ${await steps.cmdline_failure_state(panel.state)}`, { cause: error });
+  }));
   async function prefs_with_tab_after() {
     await close_panel();
     await home("bmp_home");
@@ -92,6 +98,86 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // The panel's box against the page's, in screen coordinates (the panel is a window of its own), and the place the line's page drew for.
+  const panel_box = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const line = w.document.getElementById("desertfox-cmdline-panel").querySelector("browser");
+      const page = w.gBrowser.selectedBrowser;
+      const rect = line.getBoundingClientRect();
+      const page_rect = page.getBoundingClientRect();
+      return { top: line.screenY - page.screenY, bottom: line.screenY + rect.height - (page.screenY + page_rect.height), left: line.screenX - page.screenX, right: line.screenX + rect.width - (page.screenX + page_rect.width), width: rect.width, page_width: page_rect.width, page_height: page_rect.height };
+    })()`);
+  const drawn_place = () => panel.in_panel(`(win) => ({ placement: win.document.body.dataset.placement ?? null, placed: win.document.body.dataset.placed !== undefined, opacity: win.getComputedStyle(win.document.querySelector(".desertfox-cmdline")).opacity })`);
+  const near = (value, expected, what) => expect(Math.abs(value - expected) <= 2, `${what}: ${value}, expected ${expected}`);
+  const set_theme = async (setting, value) => {
+    await run_line(`:set -t ${setting} ${value}`);
+    await poll_until(`the stored ${setting} to read ${value}`, async () => (await in_background(`browser.storage.local.get("desertfox_theme").then((stored) => (${JSON.stringify(setting)} === "ui_style" ? stored.desertfox_theme?.ui_style?.name : stored.desertfox_theme?.cmdline_position) ?? "style")`)) === value);
+  };
+
+  for (const position of ["top", "center", "bottom"]) {
+    await run_case(`with cmdline_position ${position} the panel over about:preferences sits at the ${position}, draws for it, and a find line stays at the bottom`, async () => {
+      on_teardown_with_line(`cmdline_position back from ${position}`, async () => {
+        await close_panel();
+        await set_theme("cmdline_position", "style");
+      });
+      await close_panel();
+      await home("bmp_place");
+      await set_theme("cmdline_position", position);
+      await open_tab("about:preferences");
+      await focus_page();
+      await press_keys(":");
+      await panel.wait_open(`: with ${position}`);
+      const box = await panel_box();
+      const drawn = await drawn_place();
+      if (position === "bottom") near(box.bottom, 0, "the line's bottom edge against the page's");
+      else near(box.top, position === "top" ? 0 : box.page_height * 0.2, "the line's top edge against the page's");
+      if (position === "center") {
+        near(box.width, Math.min(720, box.page_width * 0.92), "the card's width");
+        near(box.left, (box.page_width - box.width) / 2, "the card's left edge");
+      } else near(box.width, box.page_width, "the line's width");
+      expect(drawn.placement === position && drawn.placed && drawn.opacity === "1", `the line's page drew ${JSON.stringify(drawn)}`);
+      await escape_until_closed();
+      await focus_page();
+      await press_keys("/");
+      await panel.wait_open("/ with the place set");
+      const found = await panel_box();
+      near(found.bottom, 0, "the find line's bottom edge against the page's");
+      near(found.width, found.page_width, "the find line's width");
+      expect((await drawn_place()).placement === "bottom", "the find line's page drew for another place");
+      await escape_until_closed();
+      await close_others();
+    });
+  }
+
+  // DESERTFOX_SHOT_DIR set saves the panel at each place in each style, over about:preferences.
+  if (process.env.DESERTFOX_SHOT_DIR) {
+    for (const style of ["reticle", "neovim", "terminal", "modern"]) {
+      for (const position of ["top", "center", "bottom"]) {
+        await run_case(`screenshot of the panel at the ${position} in the ${style} style`, async () => {
+          on_teardown_with_line(`cmdline_position back from ${position} and ui_style back from ${style}`, async () => {
+            await close_panel();
+            await set_theme("cmdline_position", "style");
+            await set_theme("ui_style", "reticle");
+          });
+          await close_panel();
+          await home("bmp_shot");
+          await set_theme("ui_style", style);
+          await set_theme("cmdline_position", position);
+          await open_tab("about:preferences");
+          await focus_page();
+          await press_keys(":");
+          await panel.wait_open(`: ${style} ${position}`);
+          await panel.type_in_line("tab.");
+          await sleep(800);
+          await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/cmdline_panel_${style}_${position}.png`);
+          await escape_until_closed();
+          await close_others();
+        });
+      }
+    }
+  }
+
   await run_case("Escape closes the panel and the focus goes back to about:preferences", async () => {
     await prefs_with_tab_after();
     await press_keys(":");
@@ -101,6 +187,90 @@ export async function run_cases(context) {
     expect(!(await bar_state()).focused, "the focus went to the address bar");
     // The keys work again at once.
     await steps.switches_one("J after the panel closed");
+    await close_others();
+  });
+
+  const label = () => panel.in_panel(`(win) => win.document.querySelector("#vim")?.textContent`);
+  const wait_label = (expected) => poll_until(`the panel label ${expected}`, async () => (await label()) === expected, { timeout_ms: 8000 }).catch(async (error) => {
+    throw new Error(`${error.message}: it shows ${JSON.stringify(await label())}`, { cause: error });
+  });
+  const set_vim_on_escape = async (on) => {
+    await press_keys(":");
+    await panel.wait_open(":set");
+    await panel.type_in_line(`set -t vim_on_escape ${on}`);
+    await press_keys("-k", "Return");
+    await closes("the set command");
+  };
+
+  await run_case("Alt+N in the panel enters VIM [N], the edits land and the panel closes on Escape with the focus back on the page", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": on about:preferences");
+    await panel.type_in_line("wrong tab.next");
+    await press_keys(...ALT("n"));
+    await wait_label("VIM [N]");
+    await press_keys("0", "d", "w");
+    await panel.line_holds("tab.next");
+    expect((await panel.state()).state === "open", "the panel closed while vim mode edited");
+    await escape_from_normal_mode();
+    await poll_until("the focus to return to the page", page_has_focus);
+    await close_others();
+  });
+
+  await run_case("a yank and a put in the panel go through the register store, which the panel's page reaches with no tab of its own", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": on about:preferences");
+    await panel.type_in_line("abc");
+    await press_keys(...ALT("n"));
+    await wait_label("VIM [N]");
+    await press_keys("0", "y", "l", "$", "p");
+    await panel.line_holds("abca");
+    await escape_from_normal_mode();
+    await close_others();
+  });
+
+  await run_case("with vim_on_escape on, Escape in the panel enters VIM [N] and keeps the panel, and the second Escape closes it", async () => {
+    on_teardown_with_line("vim_on_escape back to false", async () => {
+      await close_panel();
+      await close_others();
+      await focus_page();
+      await run_line(":set -t vim_on_escape false", {});
+    });
+    await prefs_with_tab_after();
+    await set_vim_on_escape("true");
+    await press_keys(":");
+    await panel.wait_open(": with vim_on_escape");
+    await panel.type_in_line("tab.next");
+    await press_keys("-k", "Escape");
+    await wait_label("VIM [N]");
+    expect((await panel.state()).state === "open", "the first Escape closed the panel");
+    await escape_from_normal_mode();
+    await poll_until("the focus to return to the page", page_has_focus);
+    // The panel opened again starts as a fresh line: VIM [I], and Escape works the same.
+    await press_keys(":");
+    await panel.wait_open(": again");
+    await wait_label("VIM [I]");
+    await press_keys("-k", "Escape");
+    await wait_label("VIM [N]");
+    await escape_from_normal_mode();
+    await set_vim_on_escape("false");
+    await close_others();
+  });
+
+  await run_case("with vim_on_escape off, the first Escape in the panel still closes it once the list is closed, and an Escape on a panel that has not let keys through closes it too", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": plain");
+    await escape_until_closed();
+    await poll_until("the focus to return to the page", page_has_focus);
+    // Before the page says its line started, the panel has no `ignorekeys` and Firefox closes it on Escape. The attribute is taken off a started panel, so the state is the same every run.
+    await press_keys(":");
+    await panel.wait_open(": early Escape");
+    await panel.line_started("early Escape");
+    await chrome(`(async () => ${W}.document.getElementById("desertfox-cmdline-panel").removeAttribute("ignorekeys"))()`);
+    await press_keys("-k", "Escape");
+    await closes("an Escape on a panel that has not let keys through");
     await close_others();
   });
 
@@ -138,6 +308,59 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // 60 ms between keys is fast typing, and each opening loads a new page that takes no key for its first 100 ms or more. No wait between the opening key and the rest: that gap is what the case is about.
+  const TYPING_PACE_MS = 60;
+  const paced = (...keys) => keys.flatMap((key) => ["-s", String(TYPING_PACE_MS), ...[key].flat()]);
+  await run_case("letters typed 60 ms apart right after tM all reach the line, in order", async () => {
+    await prefs_with_tab_after();
+    for (let round = 0; round < 3; round++) {
+      await press_keys("tM", ...paced(..."abcdefghijklmnop"));
+      await panel.line_holds("tab.move --offset=abcdefghijklmnop");
+      await close_panel();
+      await closes("the round's end");
+      await focus_page();
+    }
+    await close_others();
+  });
+
+  await run_case("a : command typed 60 ms apart with a Backspace in it and ended with Enter runs once", async () => {
+    await prefs_with_tab_after();
+    await steps.watch_switches();
+    await press_keys(":", ...paced(..."tab.nexx", ["-k", "BackSpace"], "t", ["-k", "Return"]));
+    await poll_until("the command to switch the tab", async () => (await steps.switch_count()) === 1, { timeout_ms: 5000 });
+    await closes("Enter");
+    await sleep(NO_EFFECT_MS);
+    expect((await steps.switch_count()) === 1, "the command ran more than once");
+    expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:robots", "tab.next went elsewhere");
+    await close_others();
+  });
+
+  // At these paces the Escape comes before the panel exists on some rounds and after it on others.
+  await run_case(": Escape : and letters typed fast open one line with the letters, and : Escape alone opens none", async () => {
+    await prefs_with_tab_after();
+    await steps.watch_switches();
+    for (const pace of [10, 20, 40, 60]) {
+      const fast = (...keys) => keys.flatMap((key) => ["-s", String(pace), ...[key].flat()]);
+      await press_keys(":", ...fast(["-k", "Escape"], ":", ..."abcdefgh"));
+      try {
+        await panel.line_holds("abcdefgh");
+      } catch (error) {
+        throw new Error(`${pace} ms apart: ${error.message}, address bar ${JSON.stringify(await bar_state())}`, { cause: error });
+      }
+      expect((await bar_state()).focused === false, `${pace} ms apart: the address bar took the focus`);
+      await close_panel();
+      await closes("the round's end");
+      await focus_page();
+      await press_keys(":", ...fast(["-k", "Escape"]));
+      await sleep(NO_EFFECT_MS);
+      expect(!(await panel_open()), `${pace} ms apart: : Escape left a line open`);
+    }
+    // The keys are the page's again.
+    await press_keys("J");
+    await poll_until("J to switch the tab", async () => (await steps.switch_count()) === 1, { timeout_ms: 5000 });
+    await close_others();
+  });
+
   await run_case("w1 on about:preferences switches the window's workspace", async () => {
     const shown_workspace = () =>
       in_background(`(async () => {
@@ -146,7 +369,8 @@ export async function run_cases(context) {
         const id = await browser.sessions.getWindowValue(tab.windowId, "workspace_active");
         return names.find((entry) => entry.id === id)?.name ?? null;
       })()`);
-    on_teardown(() =>
+    // Also run when the case fails, so the next case does not start in workspace b with hidden tabs.
+    const reset_workspaces = () =>
       in_background(`(async () => {
         const tabs = await browser.tabs.query({});
         const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
@@ -155,23 +379,31 @@ export async function run_cases(context) {
         for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous", "workspace_left_at"]) await browser.sessions.removeWindowValue(window.id, value);
         await browser.storage.local.remove("desertfox_workspaces");
         await browser.storage.session.remove("desertfox_workspace_seen");
-      })()`),
-    );
-    await close_panel();
-    await home("bmp_ws");
-    await run_line(":workspace.new b");
-    // The module has answered Firefox's hidden tabs notice, so no panel waits for a click.
-    await poll_until("workspace b to show", async () => (await shown_workspace()) === "b");
-    await open_tab("about:preferences");
-    await focus_page();
-    await press_keys("w1");
-    await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
-    await press_keys("wl");
-    await poll_until("wl to go back to workspace b from about:preferences", async () => (await shown_workspace()) === "b", { timeout_ms: 8000 });
-    await press_keys("ws");
-    await panel.wait_open("ws");
-    await poll_until("the line to start with workspace.number", async () => (await panel.line_text())?.startsWith("workspace.number ") === true);
-    await escape_until_closed();
+      })()`);
+    on_teardown(reset_workspaces);
+    try {
+      await close_panel();
+      await home("bmp_ws");
+      await run_line(":workspace.new b");
+      // The module has answered Firefox's hidden tabs notice, so no panel waits for a click.
+      await poll_until("workspace b to show", async () => (await shown_workspace()) === "b");
+      // The stored value comes before the tab (so a crash between the two heals), so wait for what the user sees: the new tab on top.
+      await poll_until("the tab of workspace b", async () => (await selected_spec()).endsWith("/newtab.html"), { timeout_ms: 8000 });
+      await open_tab("about:preferences");
+      await focus_page();
+      await press_keys("w1");
+      await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
+      await poll_until("the page of workspace 1", async () => (await selected_spec()).includes("bmp_ws"), { timeout_ms: 8000 });
+      await press_keys("wl");
+      await poll_until("wl to go back to workspace b from about:preferences", async () => (await shown_workspace()) === "b", { timeout_ms: 8000 });
+      await poll_until("about:preferences again", async () => (await selected_spec()) === "about:preferences", { timeout_ms: 8000 });
+      await press_keys("ws");
+      await panel.wait_open("ws");
+      await poll_until("the line to start with workspace.number", async () => (await panel.line_text())?.startsWith("workspace.number ") === true);
+      await escape_until_closed();
+    } finally {
+      await reset_workspaces();
+    }
     await close_others();
   });
 
@@ -231,7 +463,7 @@ export async function run_cases(context) {
     await open_tab(`http://127.0.0.1:${closed_port}/`, { loaded: (spec) => spec.includes(String(closed_port)) });
     await poll_until("the error page", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:neterror")`));
     // The error page keeps its text in the open shadow root of net-error-card. The code has no comment: it travels as one line.
-    const picked_json = await in_selected_page(`(win) => {
+    const pick_text = () => in_selected_page(`(win) => {
       const doc = win.document;
       const root = doc.querySelector("net-error-card")?.shadowRoot ?? doc.body;
       const walker = doc.createTreeWalker(root, win.NodeFilter.SHOW_TEXT);
@@ -246,7 +478,17 @@ export async function run_cases(context) {
       }
       return JSON.stringify({ problem: "no text on the page" });
     }`);
-    const picked = typeof picked_json === "string" ? JSON.parse(picked_json) : { problem: `unexpected result ${JSON.stringify(picked_json)}` };
+    // The address comes before the card's text.
+    let picked;
+    try {
+      await poll_until("the error page to hold text", async () => {
+        const picked_json = await pick_text();
+        picked = typeof picked_json === "string" ? JSON.parse(picked_json) : { problem: `unexpected result ${JSON.stringify(picked_json)}` };
+        return picked.word?.length > 0;
+      });
+    } catch (error) {
+      throw new Error(`${error.message} (last read ${JSON.stringify(picked)})`, { cause: error });
+    }
     // Count the frame script's replies from the chrome side, so the case passes only when that path answered.
     await chrome(`(async () => { const core = Services.desertfox_key_test_selection ??= { replies: 0 }; core.replies = 0; core.listener ??= () => core.replies++; Services.mm.addMessageListener("desertfox-browser-module:selection-text", core.listener); })()`);
     on_teardown(() => chrome(`(async () => { const spy = Services.desertfox_key_test_selection; if (spy) Services.mm.removeMessageListener("desertfox-browser-module:selection-text", spy.listener); })()`));
@@ -316,4 +558,7 @@ export async function run_cases(context) {
     await close_selected_tab();
     await closes("closing the tab");
   });
+
+  // Registered last, so it runs first in the cleanup. One trace serves every step: a call to Firefox between two steps would change the timing that a failure depends on.
+  on_teardown(() => steps.trace_keys());
 }

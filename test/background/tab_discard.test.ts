@@ -4,10 +4,11 @@ import { browser_discard_deps, describe_result, set_unloaded, unload_left_tab } 
 import type { DiscardDeps, DiscardTab } from "../../src/background/tab_discard.ts";
 
 // A small browser: `tabs.discard` does nothing for the active tab and for ids in `privileged`, as Firefox does, and never rejects.
-function make(tabs: Partial<DiscardTab>[], { alternate, privileged = [] as number[] } = {} as { alternate?: number; privileged?: number[] }) {
+function make(tabs: Partial<DiscardTab>[], { alternate, privileged = [] as number[], collapsed = [] as number[] } = {} as { alternate?: number; privileged?: number[]; collapsed?: number[] }) {
   const state: DiscardTab[] = tabs.map((tab, index) => ({ id: index + 1, window_id: 1, index, active: false, audible: false, discarded: false, ...tab }));
   const log: string[] = [];
   const deps: DiscardDeps = {
+    collapsed_group_ids: async () => (log.push("read groups"), new Set(collapsed)),
     read_tab: async (id) => state.find((tab) => tab.id === id),
     tabs_in_window: async (window_id) => state.filter((tab) => tab.window_id === window_id),
     alternate_of: async () => alternate,
@@ -145,4 +146,19 @@ test("a tab shares when Firefox lists its screen, camera or microphone, and a ta
   assert.deepEqual(await read({ sharingState: { camera: false, microphone: false }, splitViewId: -1 }), [false, false, false]);
   for (const sharingState of [{ screen: "Window", camera: false, microphone: false }, { camera: true, microphone: false }, { camera: false, microphone: true }]) assert.deepEqual(await read({ sharingState }), [true, false, false]);
   assert.deepEqual(await read({ splitViewId: 3, status: "loading" }), [false, true, true]);
+});
+
+test("unloading the current tab skips the tabs of a collapsed group, the alternate included", async () => {
+  const { deps, log } = make([{ group_id: 5 }, { active: true }, { group_id: 5 }, {}], { alternate: 1, collapsed: [5] });
+  await set_unloaded(deps, [2], true, { leave_active: 2 });
+  assert.deepEqual(log, ["read groups", "activate 4", "discard 2"]);
+});
+
+test("unloading the current tab keeps its old choice when every other loaded tab is in a collapsed group, and reads no group when no tab has one", async () => {
+  const grouped = make([{ active: true }, { group_id: 5 }, { group_id: 5 }], { collapsed: [5] });
+  await set_unloaded(grouped.deps, [1], true, { leave_active: 1 });
+  assert.deepEqual(grouped.log, ["read groups", "activate 2", "discard 1"]);
+  const plain = make([{ active: true }, {}]);
+  await set_unloaded(plain.deps, [1], true, { leave_active: 1 });
+  assert.deepEqual(plain.log, ["activate 2", "discard 1"]);
 });

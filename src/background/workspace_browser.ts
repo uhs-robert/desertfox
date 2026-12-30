@@ -15,6 +15,7 @@ import { record_close_batch } from "./close_batches.ts";
 import type { RecordBatch } from "./close_batches.ts";
 import { browser_discard_deps, unload_left_tab } from "./tab_discard.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
+import { normalize_session_name } from "./session_store.ts";
 import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_close_others, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
 import type { DueWorkspace, LeftTimes, MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
@@ -469,6 +470,17 @@ export function create_workspaces(deps: WorkspaceDeps) {
     const active = await deps.read_active(window_id);
     if (active === undefined) throw new RuntimeRefusal(NO_WORKSPACES);
     return active;
+  }
+
+  // The workspace a rename or a number acts on: the one named, else the one the window shows.
+  // The validator fills an omitted optional string with "", so that counts as omitted too.
+  // A named one needs no shown workspace, so a window that shows none can still act on it.
+  async function target_of(window_id: number, text: string | undefined): Promise<string> {
+    const name = normalize_session_name(text ?? "");
+    if (name === "") return active_of(window_id);
+    const entry = find_by_name(await read_entries(), name);
+    if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+    return entry.id;
   }
 
   // A name held only by a workspace with no open tab is free: the old entry drops, and a window reopened later names that workspace again.
@@ -1042,15 +1054,16 @@ export function create_workspaces(deps: WorkspaceDeps) {
     },
 
     // Changes numbers only: no tab moves and no window gets the focus, so a partner another window shows or hides is fine. One write.
-    reorder: async (ctx_window_id: number | undefined, plan: ReorderPlan): Promise<string> => {
+    reorder: async (ctx_window_id: number | undefined, plan: ReorderPlan, target_name?: string): Promise<string> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, async () => {
-        const active = await active_of(window_id);
+        const target = await target_of(window_id, target_name);
         return registry_turn(async () => {
-          const live = new Set([...(await numbered_live()), active]);
-          const named = await live_ids();
-          const entries = with_ids(with_numbers(await read_entries(), live), [active], { live, named });
-          const result = reorder_numbers(entries, { live, named }, active, plan);
+          const live = new Set([...(await numbered_live()), target]);
+          // The target keeps its name even when no window holds it, so its numeric name follows its number and no other workspace takes it.
+          const named = new Set([...(await live_ids()), target]);
+          const entries = with_ids(with_numbers(await read_entries(), live), [target], { live, named });
+          const result = reorder_numbers(entries, { live, named }, target, plan);
           if (result.refused) throw new RuntimeRefusal(result.text);
           if (result.entries) await write_entries(result.entries);
           return result.text;
@@ -1176,16 +1189,16 @@ export function create_workspaces(deps: WorkspaceDeps) {
       });
     },
 
-    rename: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+    rename: async (ctx_window_id: number | undefined, name: string, target_name?: string): Promise<string> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, async () => {
-        const active = await active_of(window_id);
+        const target = await target_of(window_id, target_name);
         return registry_turn(async () => {
-          const live = new Set([...(await numbered_live()), active]);
+          const live = new Set([...(await numbered_live()), target]);
           const named = await live_ids();
-          const entries = await free_name(with_ids(with_numbers(await read_entries(), live), [active], { live, named }), name, named, active);
-          const old_name = entries.find((entry) => entry.id === active)?.name ?? "";
-          await write_entries(entries.map((entry) => (entry.id === active ? { ...entry, name } : entry)));
+          const entries = await free_name(with_ids(with_numbers(await read_entries(), live), [target], { live, named }), name, named, target);
+          const old_name = entries.find((entry) => entry.id === target)?.name ?? "";
+          await write_entries(entries.map((entry) => (entry.id === target ? { ...entry, name } : entry)));
           return old_name;
         });
       });

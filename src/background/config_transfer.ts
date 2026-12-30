@@ -1,5 +1,6 @@
 // The settings page's export, snippet list and snippet removal. The page builds the zips itself, so this answers with raw files.
 
+import { count_warnings_after_reload } from "./reload_warnings.ts";
 import { stringify } from "smol-toml";
 import type { SettingOverrides } from "../shared/config.ts";
 import { parse_snippet } from "../shared/config_build/snippet.ts";
@@ -100,7 +101,7 @@ export async function answer_config_transfer(request: ExportConfig | ListSnippet
       };
     }
     if (typeof request.path !== "string") return { ok: false, message: "The removal names no snippet." };
-    const { warnings } = await deps.remove(request.path);
+    const warnings = await count_warnings_after_reload((await deps.remove(request.path)).warnings);
     return { ok: true, message: `Removed ${request.path}${warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`}. A config.reload brings it back while the file stays in the config folder.` };
   } catch (error) {
     return { ok: false, message: error instanceof ConfigRefusal ? error.message : message_of(error) };

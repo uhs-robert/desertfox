@@ -20,7 +20,7 @@ const { page_mode } = await import("../../src/content/page_mode.ts");
 const { mode_set } = await import("../../src/content/handlers/mode.ts");
 const { bundles } = await import("../../src/content/bundles.ts");
 // caret.js never loads here, so a caret mode stays pending and the frame still reads as normal.
-bundles.connect({ request_bundle_: () => new Promise<boolean>(() => {}), on_idle_: () => {}, hold_first_: () => {}, set_mode_: page_mode.set_mode_, show_error_: () => {} });
+bundles.connect({ request_bundle_: () => new Promise<boolean>(() => {}), on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, set_mode_: page_mode.set_mode_, show_error_: () => {} });
 
 beforeEach(() => {
   // Insert mode clears the guard time, as it does between two real hand-offs.

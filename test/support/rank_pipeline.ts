@@ -27,6 +27,8 @@ export type PipelineOptions = {
   crashes_after_start?: () => boolean;
   // Messages to the Worker that it never handles, as a Worker that hangs.
   worker_ignores?: (message: ToWorker) => boolean;
+  // Holds the background's answer to a Worker question after the browser was read, so a test can change the history while the answer is on its way.
+  answer_gate?: (kind: "listed" | "fallback") => Promise<void>;
   // The service's restart waits, scaled, so a test need not wait seconds.
   timer_scale?: number;
 };
@@ -89,8 +91,16 @@ export function rank_pipeline(options: PipelineOptions) {
       if (hold_searches) await new Promise<void>((resolve) => held_searches.push(resolve));
       return options.history().slice(0, max);
     },
-    listed: async (url) => options.history().some((visit) => visit.url === url),
-    fallback: async () => options.history().slice(0, 1000).map((visit) => ({ url: visit.url, title: visit.title, last_visit: visit.lastVisitTime, visit_count: visit.visitCount })),
+    listed: async (url) => {
+      const listed = options.history().some((visit) => visit.url === url);
+      await options.answer_gate?.("listed");
+      return listed;
+    },
+    fallback: async () => {
+      const read = options.history().slice(0, 1000).map((visit) => ({ url: visit.url, title: visit.title, last_visit: visit.lastVisitTime, visit_count: visit.visitCount }));
+      await options.answer_gate?.("fallback");
+      return read;
+    },
     inputs: options.inputs,
     is_opener: options.is_opener ?? (async () => true),
     is_line_page: () => true,

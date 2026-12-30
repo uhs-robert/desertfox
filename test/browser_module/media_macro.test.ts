@@ -195,3 +195,14 @@ test("a replayed aa answers once the mode started, so the mode key after it find
   assert.ok(w.in_mode());
   assert.deepEqual(await w.replay({ tab_id: w.tab_id, rows: "media:m", count: 0 }), { ok: true });
 });
+
+test("in media mode a key typed right after : goes to the line and runs no row of the mode", async () => {
+  const w = world({ table: { ...TABLE, pass: [":"] } });
+  await w.enter();
+  const acts_before = w.acts().length;
+  assert.equal(w.type(":").prevented, true);
+  for (const key of ["m", "l"]) assert.equal(w.type(key).prevented, true, key);
+  assert.equal(w.acts().length, acts_before, "m muted the video");
+  const core = w.core as unknown as { claim_line_keys(win: unknown): { take(): string[] } };
+  assert.deepEqual(plain(core.claim_line_keys(w.win).take()), ["m", "l"]);
+});

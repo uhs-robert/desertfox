@@ -481,7 +481,7 @@ test("? shows the media key list and is taken, and with no list drawn the key go
   const core = w.core as unknown as { show_root_list: (...args: unknown[]) => unknown };
   core.show_root_list = (...args) => (calls.push(args), true);
   assert.equal(w.type("?").prevented, true);
-  assert.deepEqual(calls, [[w.win, "media"]]);
+  assert.deepEqual(calls, [[w.win, "keymap:media"]]);
   assert.equal(w.asked().length, 1, "only the enter went to the frame script");
   core.show_root_list = (...args) => (calls.push(args), false);
   assert.equal(w.type("?").prevented, false, "nothing drawn: the page gets the key");

@@ -142,3 +142,36 @@ test("a tag that fails to load answers the could-not-load refusal, and a later r
   pending[1]!.settle();
   assert.deepEqual(await retry, { ok: true });
 });
+
+test("the chatbot's page loads through the module with the same join and deadline, and only it may ask again", async () => {
+  const asked: { document_id: string; name: string; retry: boolean }[] = [];
+  const settles: ((error?: Error) => void)[] = [];
+  const loader = create_bundle_loader({
+    timeout_ms: 50,
+    inject: () => Promise.reject(new Error("a tab's injection never reaches the chatbot")),
+    add_script_tag: () => Promise.reject(new Error("no")),
+    load_chat: (chat, name, retry) => new Promise<void>((resolve, reject) => (asked.push({ document_id: chat.document_id, name, retry }), settles.push((error) => (error ? reject(error) : resolve())))),
+    is_extension_page: () => false,
+  });
+  const sender = { tab: { id: 5 }, frameId: -9, documentId: "doc_chat", surface_kind: "chat" };
+  const first = loader.answer(sender, "vim");
+  const second = loader.answer(sender, "vim");
+  assert.equal(asked.length, 1, "a second ask joins the first");
+  settles[0]!();
+  assert.deepEqual(await Promise.all([first, second]), [{ ok: true, check: true }, { ok: true, check: true }], "the page confirms a chatbot load");
+  const again = loader.answer(sender, "vim", true);
+  assert.deepEqual(asked.at(-1), { document_id: "doc_chat", name: "vim", retry: true }, "a retry runs at once");
+  settles[1]!();
+  assert.deepEqual(await again, { ok: true, check: true });
+  const stuck = await loader.answer(sender, "hints");
+  assert.equal(stuck.ok, false, "the deadline ends a load the module never answers");
+  assert.match(stuck.ok ? "" : stuck.refusal.message, /no answer in 50 ms/);
+  const refused = loader.answer(sender, "caret");
+  settles[3]!(new Error("This is not the AI chatbot's page"));
+  const refusal = await refused;
+  assert.equal(refusal.ok, false);
+  assert.match(refusal.ok ? "" : refusal.refusal.message, /not the AI chatbot's page/);
+  const injected = await loader.answer({ tab: { id: 5 }, frameId: 0, documentId: "doc_tab" }, "vim", true);
+  assert.deepEqual(injected, { ok: true }, "a tab's retry answers ok and injects nothing");
+  assert.equal(asked.length, 4);
+});

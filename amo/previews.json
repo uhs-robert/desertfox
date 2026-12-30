@@ -1,0 +1,7 @@
+[
+  { "file": "docs/images/hints.png", "caption": "Press f. Every link and button gets a label. Type it to click." },
+  { "file": "docs/images/which-key.png", "caption": "Forgot a key? The which-key popup lists every key and what it does." },
+  { "file": "docs/images/command-line.png", "caption": "Press : to run any command by name, with completion as you type." },
+  { "file": "docs/images/theme-switch.png", "caption": "29 built-in themes. One command switches, and a message confirms it." },
+  { "file": "docs/images/drag.png", "caption": "Drag and drop without the mouse: grab a card, then type the label on its target." }
+]

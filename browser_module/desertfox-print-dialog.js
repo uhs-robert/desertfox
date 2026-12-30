@@ -171,16 +171,26 @@
     const percent_offset = (percent, scroll_size, client_size) => (Math.max(0, scroll_size - client_size) * Math.min(100, Math.max(0, percent))) / 100;
     const finite = (...values) => values.every((value) => Number.isFinite(value));
 
+    // Instant on a repeat or while the window that holds the box asks for reduced motion, else smooth. The same function sits in desertfox-tabs-scroll.js and desertfox-print-dialog.js, because module files cannot import each other (test/browser_module/scroll_behavior.test.ts keeps the copies equal). The query is read from the box's own window: about: pages, the print settings and the preview clone are three different windows.
+    function scroll_behavior(box, repeat) {
+      if (repeat) return "instant";
+      try {
+        return box.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+      } catch (_) {
+        return "smooth";
+      }
+    }
+
     // The args come from the checked tree, and each is checked again for its type, as the core checks a row.
     function scroll_settings(place, id, args, repeat) {
-      const behavior = repeat ? "instant" : "smooth";
       if (id === "scroll.lines" && finite(args.count)) scroll_box(place, "y")?.scrollBy({ top: args.count * LINE_PIXELS, behavior: "instant" });
       else if (id === "scroll.pixels" && finite(args.dx, args.dy)) scroll_box(place, args.dy !== 0 ? "y" : "x")?.scrollBy({ left: args.dx, top: args.dy, behavior: "instant" });
       else if (id === "scroll.pages" && finite(args.fraction, args.count)) {
         const box = scroll_box(place, "y");
-        box?.scrollBy({ top: args.fraction * args.count * box.clientHeight, behavior });
+        box?.scrollBy({ top: args.fraction * args.count * box.clientHeight, behavior: scroll_behavior(box, repeat) });
       } else if (id === "scroll.to" && finite(args.percent) && (args.axis === "x" || args.axis === "y")) {
         const box = scroll_box(place, args.axis);
+        const behavior = box ? scroll_behavior(box, repeat) : "instant";
         if (args.axis === "x") box?.scrollTo({ left: percent_offset(args.percent, box.scrollWidth, box.clientWidth), behavior });
         else box?.scrollTo({ top: percent_offset(args.percent, box.scrollHeight, box.clientHeight), behavior });
       } else return false;

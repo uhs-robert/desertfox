@@ -19,6 +19,7 @@ function make_flow(mode: Mode) {
   const ran: string[] = [];
   const sink_tokens: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     in_editable_field_: () => false,
@@ -130,4 +131,11 @@ test("insert mode Escape is unchanged", () => {
   const { flow, state } = make_flow("insert");
   flow.handle_token_("<Escape>");
   assert.equal(state.get_mode_(), "normal");
+});
+
+test("the sink never sees the key a command waits for", () => {
+  const { flow, ran, sink_tokens } = make_flow("visual");
+  for (const key of ["f", "x", "l"]) flow.handle_token_(key);
+  assert.deepEqual(ran, ["caret.find", "caret.move"]);
+  assert.deepEqual(sink_tokens, ["f", "l"]);
 });

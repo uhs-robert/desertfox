@@ -66,6 +66,7 @@ function make_page() {
     },
   });
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     get_mode_: state.get_mode_,
@@ -93,7 +94,7 @@ function make_page() {
   host.connect({
     request_bundle_: async () => true,
     on_idle_: flow.release,
-    hold_first_: flow.hold_first_,
+    hold_first_: flow.hold_first_, drop_held_: flow.drop_held_,
     set_mode_: state.set_mode_,
     show_error_: () => {},
     show_toast_: () => {},

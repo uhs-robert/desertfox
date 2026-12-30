@@ -52,6 +52,21 @@ test("key rows skip guarded leaves, args the registry refuses, multi-step leaves
 test("a tab record gives its mode and live mark, and only tab mode keys name a tab", () => {
   assert.deepEqual(tab_state_of({ top_mode: "insert", live: true }), { mode: "insert", live: true });
   assert.deepEqual(tab_state_of({ awaiting_commit: true }), { mode: "normal", live: false });
+  const session = (mode: "vim" | "insert", badge?: "vim_insert") => ({ top_mode: mode, ...(badge && { top_badge: badge }), live: true }) as const;
+  // The bar across a session: enter, insert, Escape back, leave.
+  const steps = [session("vim"), session("insert", "vim_insert"), session("vim"), { top_mode: "normal", live: true } as const].map((record) => tab_state_of(record, true).mode);
+  assert.deepEqual(steps, ["vim", "vim_insert", "vim", "normal"]);
+  assert.equal(tab_state_of(session("insert"), true).mode, "insert", "plain insert stays insert");
+  const block = { top_mode: "insert", top_badge: "vim_visual_block", live: true } as const;
+  assert.equal(tab_state_of(block, true, true, true).mode, "vim_visual_block", "a module with bar_vim_block draws block visual");
+  assert.equal(tab_state_of(block, true, true).mode, "vim_visual", "a module without it draws VIM [V]");
+  // A module without `bar_vim` skips a mode it does not know and keeps the old one, so it gets insert for the whole session.
+  assert.deepEqual([session("vim"), session("insert", "vim_insert")].map((record) => tab_state_of(record).mode), ["insert", "insert"]);
+  const replace = { top_mode: "insert", top_badge: "vim_replace", live: true } as const;
+  assert.equal(tab_state_of(replace, true, true).mode, "vim_replace", "a module with bar_vim_replace draws Replace");
+  assert.equal(tab_state_of(replace, true).mode, "vim_insert", "a module with bar_vim only draws it as the insert of the session");
+  assert.equal(tab_state_of(replace).mode, "insert", "a module with no vim parts gets insert");
+  assert.equal(tab_state_of({ top_mode: "normal", live: true }).mode, "normal");
   assert.equal(tab_id_of_key(`${TAB_MODE_STORAGE_PREFIX}12`), "12");
   assert.equal(tab_id_of_key(`${TAB_MODE_STORAGE_PREFIX}insert_12`), undefined);
 });
@@ -353,6 +368,53 @@ test("the extension starts a call: a listed kind is written, an unlisted one is 
   assert.equal((await module.send("note")).ok, false, "nothing is sent while the setting is off");
 });
 
+const REAL_KINDS = { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS };
+const PANEL_UUID = "0b9f6a52-3c1d-4f5e-8a7b-1c2d3e4f5a6b";
+const SCRUB_REQUESTS: [string, Record<string, unknown>][] = [["cmdline_panel.take_keys", { panel: PANEL_UUID }], ["held_keys.take", {}]];
+
+for (const [kind, args] of SCRUB_REQUESTS) {
+  test(`the first sync after a start removes a leftover ${kind} request, and keeps a bare reply and a request of another kind`, async () => {
+    const { data, module } = setup({ kinds: REAL_KINDS });
+    const reply = { v: 1, reply_to: "k1", ok: true };
+    const other = { v: 1, id: "xold-1", kind: "devtools.keys", args: { keys: DEVTOOLS_TREE_KEYS }, sent_at: 10_000 };
+    data.set(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind, args, sent_at: 10_000 }, reply, other]);
+    await module.sync();
+    assert.deepEqual(outbox_of(data).map((message) => message.reply_to ?? message.id), ["k1", "xold-1"]);
+  });
+}
+
+test("a scrub request this background sent before its first sync stays and gets its answer", async () => {
+  const { data, module, flush, replies } = setup({ kinds: REAL_KINDS });
+  const sent = await module.send("cmdline_panel.take_keys", { panel: PANEL_UUID });
+  assert.ok(sent.ok);
+  const id = sent.ok ? sent.id : "";
+  data.set(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind: "held_keys.take", args: {}, sent_at: 10_000 }, ...outbox_of(data)]);
+  await module.sync();
+  assert.deepEqual(outbox_of(data).map((message) => message.id), [id]);
+  from_module(data, [{ v: 1, reply_to: id, ok: true, value: "abc" }]);
+  module.storage_changed({ [BROWSER_MODULE_FROM_MODULE_STORAGE_KEY]: {} }, "session");
+  await flush();
+  assert.deepEqual(replies, [{ v: 1, reply_to: id, ok: true, value: "abc" }]);
+});
+
+test("a start write that fails removes the leftover scrub request at the next sync", async () => {
+  const data = new Map<string, unknown>([[BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind: "held_keys.take", args: {}, sent_at: 10_000 }]]]);
+  let failing = 1;
+  const session = {
+    get: async (key: string) => ({ [key]: data.get(key) }),
+    set: async (items: Record<string, unknown>) => {
+      if (failing-- > 0) throw new Error("quota");
+      Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value)));
+    },
+    remove: async () => {},
+  };
+  const module = create_browser_module({ session: session as never, is_on: async () => true, read_disabled: async () => false, read_keymap: async () => keymap({ J: leaf("tab.next") }), read_tab_records: async () => ({}), check_args: real_check, kinds: REAL_KINDS, handlers: {}, now: () => 10_000, later: () => {} });
+  await assert.rejects(module.sync(), /quota/);
+  assert.equal(outbox_of(data).length, 1);
+  await module.sync();
+  assert.deepEqual(outbox_of(data), []);
+});
+
 test("the extension's list keeps at most 16 messages, newest last", async () => {
   const { data, module } = setup();
   for (let index = 0; index < 20; index++) await module.send("nudge", { n: index });
@@ -615,6 +677,10 @@ test("a flip of the bar tells the pages once, from a hello, from the setting and
   assert.deepEqual(await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round" })), { left: ["mode"], right: [], border: "round" }, "an absent style stays out of the config");
   assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "badge" })))?.mode_style, "badge");
   assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "box" })))?.mode_style, undefined, "a refused style is left out");
+  const look = (value: unknown) => read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_look: value }));
+  assert.equal((await look("strip"))?.look, "strip", "the strip look reaches the bar config");
+  assert.equal((await look("bar"))?.look, "bar");
+  assert.equal((await look("neon"))?.look, undefined, "a refused look is left out");
   const edge = (value: unknown) => read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_focus_edge: value }));
   assert.equal((await edge(false))?.focus_edge, false, "the setting off reaches the bar config");
   assert.equal((await edge(true))?.focus_edge, true);

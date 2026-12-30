@@ -16,7 +16,7 @@ import { prompt_pick } from "./prompt_line.ts";
 import { collect_pick } from "./collect_copy.ts";
 import { copy_yank } from "../../shared/copy/copy_text.ts";
 import { keeps_narrowing, drop_targets_of } from "../lib/drop_targets.ts";
-import { list_targets, collect, drop_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
+import { box_of, list_targets, pick_target_of, collect, drop_off_screen, is_element_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
 import type { Found, HintFilter, SiteSelectors } from "../lib/candidates.ts";
 import { clean_letters, item_first, keep_labels, narrow } from "../../shared/hints/labels.ts";
 import { create_picker, is_text_key } from "../../shared/hints/pick.ts";
@@ -130,6 +130,14 @@ function observe_intersecting(elements: Element[]): Promise<Set<Element>> {
   });
 }
 
+// Firefox paints an off-screen frame of another process about once a second, so the count of such a child would come late and hold every frame's labels. Nothing of a child outside this frame's view can show, so the background stops waiting for it. `is_element_off_screen` places a box with no area on screen, hence the area test. A frame not made yet has the id -1. `collect` also finds frames in shadow roots, and the ones inside a readable child frame are left to that frame's own report.
+const hidden_frames = (): number[] =>
+  collect(document, { selector: "iframe,frame,embed,object" }).flatMap(({ element: frame, frames }) => {
+    const { width, height } = frame.getBoundingClientRect();
+    const frame_id = frames.length || (width > 0 && height > 0 && !is_element_off_screen(frame)) ? 0 : browser.runtime.getFrameId(frame);
+    return frame_id > 0 ? [frame_id] : [];
+  });
+
 // The top window plus every same-origin frame window that holds a candidate: a scroll inside a frame moves its labels too.
 function windows_of(found: Found[]): Window[] {
   const frame_windows = found.flatMap((item) => item.frames.map((frame) => (frame as HTMLIFrameElement).contentWindow));
@@ -168,16 +176,16 @@ async function shown_of(current: Pick<Session, "filter" | "action" | "lower_text
 async function keep_visible_ones(candidates: Found[], filter: HintFilter, skips_cover_test = false): Promise<Found[]> {
   const own_rects = (element: Element) => Array.from(element.getClientRects());
   const children = (element: Element) => Array.from(element.children);
-  const owners = new Map(candidates.map((found) => [found.element, box_owners(found.element, own_rects, children)]));
+  const owners = new Map(candidates.map((found) => [found.element, box_owners(box_of(found), own_rects, children)]));
   const seen = await observe_intersecting([...new Set([...owners.values()].flat())]);
   const probe: PageProbe<Found> = {
     is_intersecting_: (found) => owners.get(found.element)!.some((owner) => seen.has(owner)),
-    rects_of_: (found) => boxes_with_fallback(found.element, own_rects, children),
-    clips_of_: (found) => scroll_clips_in_page(found.element),
+    rects_of_: (found) => boxes_with_fallback(box_of(found), own_rects, children),
+    clips_of_: (found) => scroll_clips_in_page(box_of(found)),
     viewport_of_: (found) => viewport_size(found.element.ownerDocument, window_of(found.element)),
-    is_hidden_by_style_: (found) => window_of(found.element).getComputedStyle(found.element).visibility === "hidden",
+    is_hidden_by_style_: (found) => window_of(found.element).getComputedStyle(box_of(found)).visibility === "hidden",
     // Site players lay click-catching controls over the video, and a card lays a stretched link over its picture, so a cover test would drop them.
-    is_reachable_at_: (found, x, y) => uncovered_through_frames(found, x, y, skips_cover_test || filter === "images" || (filter === "media" && is_media(found.element))),
+    is_reachable_at_: (found, x, y) => uncovered_through_frames({ element: box_of(found), frames: found.frames }, x, y, skips_cover_test || filter === "images" || (filter === "media" && is_media(found.element))),
   };
   return keep_visible_deduplicated(candidates, probe);
 }
@@ -435,7 +443,7 @@ function register(host: PageHostApi): void {
     starting++;
     let answer: HintFramesStartAnswer | undefined;
     try {
-      const asked = ignore_refusal(browser.runtime.sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found) } satisfies HintFramesStart));
+      const asked = ignore_refusal(browser.runtime.sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesStart));
       answer = (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, ACROSS_START_WAIT_MS))])) as HintFramesStartAnswer | undefined;
       // A late answer drew labels in the other frames, which this frame no longer picks from.
       if (!answer) void asked.then((late: HintFramesStartAnswer | undefined) => late?.ok && send_across({ type: "hint_frames_end", session_id: late.session_id }));
@@ -458,7 +466,7 @@ function register(host: PageHostApi): void {
   // `leaves` is whether the pick ends hint mode here, which hands its keys over. A rapid pick keeps them for its next build.
   function pick_run(current: Session, labeled: Labeled, index: number, leaves: boolean): { run: () => unknown; left?: Promise<string[]> } {
     const own = labeled.own_of_(index);
-    if (own !== undefined) return { run: () => perform_pick(current, labeled.found[own]!.element as HTMLElement) };
+    if (own !== undefined) return { run: () => perform_pick(current, pick_target_of(labeled.found[own]!, current.action) as HTMLElement) };
     const keys = !leaves || current.waiting_tokens_.length === 0 ? undefined : [...current.waiting_tokens_];
     const answer: Promise<HintFramesPickAnswer | undefined> = browser.runtime.sendMessage({ type: "hint_frames_pick", session_id: labeled.session_id_!, label: labeled.labels[index]!, ...(keys && { keys }) } satisfies HintFramesPick);
     if (current.action === "hover") hovers_across.push({ session_id: labeled.session_id_!, answered: best_effort(answer) });
@@ -796,13 +804,18 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     }
     if (across !== current) return;
     current.found = found;
-    void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found) } satisfies HintFramesReport));
+    report_found(current, found);
+  }
+
+  function report_found(current: Across, found: Found[]): void {
+    void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesReport));
   }
 
   // The answer of a pick is the action's outcome, which the keyboard frame shows. A copy or a prompt answers with its text, which the keyboard frame copies or opens.
   function pick_here(current: Across, label: string, keys?: string[]): Promise<HintFramesPickAnswer> {
     const index = current.labels?.indexOf(label) ?? -1;
-    const element = current.found?.[index]?.element as HTMLElement | undefined;
+    const found = current.found?.[index];
+    const element = found && (pick_target_of(found, current.args.action as string) as HTMLElement);
     clear();
     if (!element) return Promise.resolve({ ok: false, message: "That hint is gone" });
     const { args } = current;
@@ -830,6 +843,11 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     if (message.type === "hint_frames_end") end_keyboard_session(message.session_id);
     if (message.type === "hint_frames_collect") {
       if (starting > 0) return undefined;
+      // The background asks again when this frame's document finishes parsing during the wait, and drops the count it had, so the same document sends that count again instead of recounting.
+      if (across?.session_id === message.session_id) {
+        if (across.found) report_found(across, across.found);
+        return undefined;
+      }
       clear();
       across = { session_id: message.session_id, args: message.args, typed: "" };
       void collect_here(across);

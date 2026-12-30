@@ -3,6 +3,7 @@
 // Types only. Nothing here reaches a bundle, and the args stay unchecked at run time.
 
 import type { Mode } from "../shared/command.ts";
+import type { HistoryDirection } from "../shared/page_history.ts";
 import type { HeadingItem } from "../shared/messages/content.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import type { BundleName } from "../shared/bundles.ts";
@@ -35,7 +36,8 @@ type BundleCalls = {
   // `Mode`, not `CaretMode`: `is_caret_mode` is a boolean, so a caller cannot narrow to the caret modes. The handler narrows.
   "caret.mode": { bundle: "caret"; args: { mode: Mode } };
   "find.live": { bundle: "caret"; args: { text: string; report: (status: string) => void } };
-  "find.end": { bundle: "caret"; args: { keep: boolean } };
+  // `line_holds_mode_`: from a subframe, whether the top frame's line of this search still holds the subframe's mode, which tells it from a newer `:` line.
+  "find.end": { bundle: "caret"; args: { keep: boolean; line_holds_mode_?: (() => boolean) | undefined } };
   // Where the open search line sits in the frame's window, in pixels from the top, after each change of its size.
   "find.line_box": { bundle: "caret"; args: { top: number; bottom: number } };
   "find.clear": { bundle: "caret"; args: Record<string, never> };
@@ -64,6 +66,7 @@ type BundleCalls = {
   "ui.badge": { bundle: "ui"; args: Partial<BadgeState> };
 
   "text.input": { bundle: "text"; args: { field_: Element; before_: string; type_?: string | undefined; autocomplete_?: string | undefined } };
+  "text.settle": { bundle: "text"; args: Record<string, never> };
   "text.flush": { bundle: "text"; args: { after_?: string | undefined } };
 
   "item.start": { bundle: "item"; args: { selectors?: string[] | undefined; resume?: boolean | undefined } };
@@ -78,6 +81,20 @@ type BundleCalls = {
   // A one-shot normal command started, and every mode change after it (`page/once_return.ts`).
   "once.start": { bundle: "page"; args: { mode_: Mode; focused_: Element | null } };
   "once.mode": { bundle: "page"; args: { mode_: Mode } };
+
+  // The background asks for the one history jump of a counted `page.back` or `page.forward` (`page/history_go.ts`).
+  "page.history_go": { bundle: "page"; args: { direction: HistoryDirection; steps: number } };
+
+  // The mode just began in this frame. The bundle loads on this call, and the keys wait for it.
+  "vim.start": { bundle: "vim"; args: { back?: 1 | undefined } };
+  // Loads `vim_virtual` for a field with no caret API, before the session starts there.
+  "vim_virtual.ready": { bundle: "vim_virtual"; args: Record<string, never> };
+  // Loads `vim_rich` for a contenteditable box, before the session starts there.
+  "vim_rich.ready": { bundle: "vim_rich"; args: Record<string, never> };
+  // Loads `vim_editor` for a code editor's field, before the session starts there.
+  "vim_editor.ready": { bundle: "vim_editor"; args: Record<string, never> };
+  // Loads `vim_block` on the first block visual key (`<C-v>`).
+  "vim_block.ready": { bundle: "vim_block"; args: Record<string, never> };
 
   "page.send_key": { bundle: "site_actions"; args: SendKeyArgs };
   "page.clipboard": { bundle: "site_actions"; args: ClipboardArgs };

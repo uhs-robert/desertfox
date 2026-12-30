@@ -24,6 +24,9 @@ const keymap: CompiledKeymap = {
 
 type Load = { finish: (register: () => void) => void };
 
+const page_document = { hidden: false };
+Object.assign(globalThis, { document: page_document });
+
 // One document wired as main.ts wires it, with the replay hold built the way main.ts builds it on `replay_hold`.
 function make_page() {
   const state = create_mode_state();
@@ -31,6 +34,7 @@ function make_page() {
   const events: string[] = [];
   const loads: Load[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     get_mode_: state.get_mode_,
@@ -51,7 +55,7 @@ function make_page() {
   host.connect({
     request_bundle_: () => new Promise<boolean>((resolve) => loads.push({ finish: (register) => (register(), resolve(true)) })),
     on_idle_: flow.release,
-    hold_first_: flow.hold_first_,
+    hold_first_: flow.hold_first_, drop_held_: flow.drop_held_,
     set_mode_: state.set_mode_,
     show_error_: (message) => events.push(`error ${message}`),
   });
@@ -61,7 +65,7 @@ function make_page() {
   const replay_hold = () => {
     let answer!: (ended: { ok: boolean }) => void;
     const ended = new Promise<{ ok: boolean }>((resolve) => (answer = resolve));
-    host.api.hold_keys_until_(ended.then((reply) => (reply.ok || flow.drop_held_(), [])), true);
+    host.api.hold_keys_until_(ended.then((reply) => !reply.ok), true);
     return answer;
   };
   const press = (...tokens: string[]) => tokens.map((token) => flow.handle_token_(token));
@@ -166,12 +170,18 @@ test("the replay's own key hold and its replay hold both end before the keys run
   }
 });
 
-test("a page that goes away ends its replay hold, so its keys run there at once", async () => {
-  const page = make_page();
-  page.replay_hold();
-  page.press("j");
-  page.host.page_hidden_();
-  await page.settle();
-  assert.deepEqual(page.events, ["run log_j in normal"]);
-  assert.equal(page.host.is_loading_(), false);
+test("a page that hides drops the keys typed during its replay, however the replay ends and whenever its answer comes", async () => {
+  for (const ok of [true, false]) {
+    const page = make_page();
+    const end = page.replay_hold();
+    page.press("j", "k");
+    page.host.page_hidden_();
+    assert.equal(page.host.is_loading_(), false);
+    // The tab is shown again before the answer: new keys run at once, and the late answer changes nothing.
+    page.press("k");
+    end({ ok });
+    await page.settle();
+    assert.deepEqual(page.events, ["run log_k in normal"], `replay ok: ${ok}`);
+    assert.equal(page.host.is_loading_(), false);
+  }
 });

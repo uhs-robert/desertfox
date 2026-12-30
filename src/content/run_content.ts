@@ -4,7 +4,7 @@ import { settle } from "./bundle_host.ts";
 import { content_handlers } from "./handler_map.ts";
 import type { ContentHandler } from "./handlers/types.ts";
 import { scroll_by } from "./handlers/scroll.ts";
-import { args_for_count } from "./invocation_args.ts";
+import { COUNTS_ITSELF_IN_CONTENT, args_for_count } from "./invocation_args.ts";
 
 // A command whose code sits in a bundle runs through the bundle host, which loads the bundle on the first run. A bundle that registers no handler yet refuses with `needs <bundle name>`.
 const lazy_handler = ({ id, bundle }: Invocation): ContentHandler => {
@@ -33,7 +33,7 @@ const scroll_if_refused = (args: Record<string, unknown>, run: Promise<Outcome>)
 export const run_content_invocation = (invocation: Invocation, count_rule: CountBehavior, repeat = false): Promise<Outcome> =>
   settle(async () => {
     const handler = content_handlers[invocation.id] ?? lazy_handler(invocation);
-    for (const args of args_for_count(invocation.args ?? {}, invocation.count, count_rule)) {
+    for (const args of args_for_count(invocation.args ?? {}, invocation.count, count_rule, COUNTS_ITSELF_IN_CONTENT.has(invocation.id))) {
       // A throw reaches the outer settle, which answers it as failed.
       const outcome = (await handler.run(args, repeat)) as Outcome | undefined;
       if (outcome && (!outcome.ok || outcome.cancelled)) return outcome;

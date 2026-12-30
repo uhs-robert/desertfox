@@ -1,6 +1,6 @@
 // Decides, for one key token, whether the page keeps the key. Holds keys that
 // arrive before the compiled keymap is read, while a bundle loads or while the command line hands focus back, and replays them in order once they can run.
-// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. During a load only keys that can bind wait, so every other key keeps its default action.
+// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. The exception is a printable key held in a field, which types there while that field keeps the focus. That covers a vim start that refused or failed, a session that leaves to insert, and keys held in a field behind `<A-o>` before the first keymap read (see `replay`). During a load only keys that can bind wait, so every other key keeps its default action.
 
 import type { Mode, TreeBranch, TreeLeaf } from "../shared/index.ts";
 import type { MatchResult } from "../shared/keys/index.ts";
@@ -20,7 +20,7 @@ export const DEFAULT_CHORDS = /^<(?:C-[adfgioruvx[]|CS-g|A-[,?jkmo])>$/;
 export type OnReplayPass = () => void;
 
 // A key waiting for replay. Keys handed back by the command line have no way to reach the page again.
-type HeldKey = { token_: string; on_replay_pass_?: OnReplayPass | undefined; repeat?: boolean | undefined; physical_?: string | null | undefined };
+type HeldKey = { token_: string; field_?: unknown; on_replay_pass_?: OnReplayPass | undefined; repeat?: boolean | undefined; physical_?: string | null | undefined };
 
 // The keys typed so far in a half-typed sequence. Which-key reads it.
 // `held_` marks a group a hold keeps open: the panel shows at once and says how to leave.
@@ -45,6 +45,8 @@ export type KeyFlowDeps = {
   run_leaf_: (leaf: TreeLeaf, count: number | undefined, repeat: boolean) => boolean | void;
   leave_insert_: () => void;
   in_editable_field_: () => boolean;
+  // The deepest focused element. A key held in a field replays as typing only while that same field has the focus.
+  focused_: () => unknown;
   // True once a click or a first key of the user's own reached this window.
   user_input_seen_: () => boolean;
   // True while a load or switch blur window is open (blur_on_load or focus_on_load).
@@ -59,9 +61,11 @@ export type KeyFlowDeps = {
   sink_of_: (mode: Mode) => Sink | undefined;
   // Called with the prefix after each key that leaves a sequence half-typed, and with nothing when the sequence ends or resets. `at_once` skips the pause before the panel.
   on_prefix_: (prefix: PendingPrefix | undefined, at_once?: boolean) => void;
+  // Types text into the focused field as the user's own input. Absent types nothing.
+  type_text_?: (text: string) => void;
 };
 
-// Stands in the held keys for a key the page got while a sequence waited. It ends that sequence on replay, as the key would have. No binding uses it, so reading ahead through it ends the sequence too.
+// Stands in the held keys for a key the page got while a sequence waited. It is empty, so the held key reads as false. It ends that sequence on replay, as the key would have. No binding uses it, so reading ahead through it ends the sequence too.
 const SEQUENCE_BREAK = "";
 
 // Insert and ignore mode give keys to the page, and hint and cmdline mode own theirs. Every other mode blocks Quick Find, so a new mode does too.
@@ -83,10 +87,12 @@ const bundle_may_take = (active: Matcher, held: readonly string[], bundle: Bundl
   sink_takes_by_itself(bundle, token) || !!MODES_OF_BUNDLE[bundle]?.some((mode) => active.binds_after_(mode, held, token));
 
 // Which unbound keys the page never sees. Firefox starts Quick Find on `/` and `'` in page content, beside DesertFox's own page search. A caret mode is for reading, so a site shortcut there moves the user away from the caret. In a field every key is typing, and a chord stays with Firefox and the page (Ctrl+C copies a selection).
+// Vim mode is the exception: no key may type there, so it cancels every plain key, in a field too, but focus moves, function keys and the keys that scroll or move the caret (`CARET_PAGE_KEYS`) pass.
 export const cancels_unbound_key = (mode: Mode, token: string, in_field: boolean): boolean => {
+  if (mode === "vim") return !is_chord(token) && !CARET_PAGE_KEYS.test(token);
   if (in_field || is_chord(token)) return false;
   if (is_caret_mode(mode)) return !KEYS_PAST_CARET_MODES.test(token);
-  return (token === "/" || token === "'") && !MODES_WITHOUT_QUICK_FIND_BLOCK.includes(mode);
+  return /^[/']$/.test(token) && !MODES_WITHOUT_QUICK_FIND_BLOCK.includes(mode);
 };
 
 export function create_key_flow(deps: KeyFlowDeps) {
@@ -114,7 +120,23 @@ export function create_key_flow(deps: KeyFlowDeps) {
     deps.on_prefix_(prefix, at_once);
   };
 
+  // Vim's `timeoutlen`: the keys of a half-typed insert sequence type once this many ms pass with no next key. Absent means they wait (vim's `notimeout`).
+  let timeoutlen: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop_timer = () => clearTimeout(timer);
+  // The token as typed, before the layout fallback swapped in its Latin letter. `held_typed` keeps one per key of the sequence, so a held `о` types `о` and not `j`.
+  let typed_now = "";
+  let held_typed: string[] = [];
+  // An insert sequence that ends without a match types its keys, as in vim, so `jk` bound in insert still lets `ja` type `ja`. A named key or a chord has no text to type.
+  // Empty text is skipped, because inserting it deletes a selection. A hold has run a leaf of its group already, so its keys are spent.
+  const text_of = (key: string) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key);
+  const type_held = () => {
+    const text = held_typed.map(text_of).join("");
+    if (text && !holding && insert_waits() && deps.in_editable_field_()) deps.type_text_?.(text);
+  };
+  const insert_waits = () => sequence_in_progress && deps.get_mode_() === "insert";
   const reset_sequence_ = () => {
+    stop_timer();
     deps.take_once_();
     matcher?.reset();
     typed = [];
@@ -133,6 +155,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
   const run_browser_chord = (token: string): boolean => {
     const node = browser_chord_in(deps.get_mode_(), token);
     if (node?.kind !== "leaf") return false;
+    type_held();
     if (deps.take_once_() && node.any_mode) reset_sequence_();
     else {
       reset_sequence_();
@@ -152,13 +175,13 @@ export function create_key_flow(deps: KeyFlowDeps) {
   // A held any-mode chord can arm the one-shot normal prefix on replay, and that changes the mode every key after it reads. `token` counts as held too.
   const arm_held = (token?: string) => [...held_tokens(), token].some(any_mode_chord);
 
-  // The held keys are not fed yet, so the check reads ahead through them. It cannot read through Backspace, which edits the sequence, an insert mode Escape, which leaves the mode on replay, or an any-mode chord, so those keys and every key after them wait.
+  // The held keys are not fed yet, so the check reads ahead through them. It cannot read through Backspace, which edits the sequence, an insert mode Escape, which leaves the mode on replay, or an any-mode chord, so those keys and every key after them wait. The pattern reads the held keys as one text.
   const waits_for_replay = (active: Matcher, mode: Mode, token: string): boolean =>
     deps.loading_sink_bundles_().some((bundle) => bundle_may_take(active, held_tokens(), bundle, token)) ||
     !!deps.sink_of_(mode) ||
     token === "<Backspace>" ||
     (mode === "insert" && token === "<Escape>") ||
-    held_keys.some((held) => held.token_ === "<Backspace>" || held.token_ === "<Escape>") ||
+    /<(Backspace|Escape)>/.test(held_tokens() as unknown as string) ||
     arm_held() ||
     active.binds_after_(mode, held_tokens(), token);
 
@@ -170,17 +193,17 @@ export function create_key_flow(deps: KeyFlowDeps) {
     const mode = deps.get_mode_();
     const typed_token = token;
     token = layout_token(token, physical);
-    // Keys in a field never wait, except an any-mode chord and the keys behind it, which it may make normal keys. A chord waits only when the keymap binds it, so a bound chord runs after the load and does not reach Firefox's own shortcut. A waiting key is cancelled, so the page does not act on it twice.
-    if ((deps.in_editable_field_() && !arm_held(token)) || (is_chord(token) && matcher?.binds_after_(mode, held_tokens(), token) === false && !browser_chord_in(mode, token))) return "pass";
+    // Keys in a field never wait, except in vim mode, in an insert with a sink (a macro plays there), and an any-mode chord with the keys behind it, which it may make normal keys. A chord waits only when the keymap binds it, so a bound chord runs after the load and does not reach Firefox's own shortcut. A waiting key is cancelled, so the page does not act on it twice.
+    if ((deps.in_editable_field_() && mode !== "vim" && !deps.sink_of_(mode) && !arm_held(token)) || (is_chord(token) && matcher && !matcher.binds_after_(mode, held_tokens(), token) && !browser_chord_in(mode, token))) return "pass";
     // Before the keymap is read nothing is known to bind, so every key waits, and a default chord such as <C-o> must not reach Firefox's own shortcut (Open File). A chord outside the default keymap passes at once, because a held one replays as a synthetic key and loses its Firefox action.
     if (!matcher && is_chord(token) && !DEFAULT_CHORDS.test(token)) return "pass";
     if (!matcher || browser_chord_in(mode, token) || waits_for_replay(matcher, mode, token)) {
-      held_keys.push({ token_: typed_token, on_replay_pass_, repeat, physical_: physical });
+      held_keys.push({ token_: typed_token, field_: deps.in_editable_field_() && deps.focused_(), on_replay_pass_, repeat, physical_: physical });
       return "cancel";
     }
     const last_held = held_keys.at(-1)?.token_;
-    if (last_held === undefined) reset_sequence_();
-    else if (last_held !== SEQUENCE_BREAK) held_keys.push({ token_: SEQUENCE_BREAK });
+    if (last_held == null) reset_sequence_();
+    else if (last_held) held_keys.push({ token_: SEQUENCE_BREAK });
     return !matcher.passes_(mode, token) && cancels_unbound_key(mode, token, false) ? "cancel" : "pass";
   };
 
@@ -190,6 +213,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     if (mode === "insert" && token !== "<Escape>" && !deps.in_editable_field_()) return "pass";
     // The page ends its own edit on this Escape. The mode follows the field when the page drops it.
     if (mode === "insert" && token === "<Escape>" && deps.escape_to_page_() && deps.in_editable_field_()) {
+      type_held();
       reset_sequence_();
       return "pass";
     }
@@ -197,19 +221,31 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // Backspace drops the last key of a half-typed sequence. The matcher cannot step back, so the shorter prefix is typed again.
     if (was_in_progress && token === "<Backspace>") {
       const kept = at_hold ? keys : keys.slice(0, -1);
+      const kept_typed = held_typed.slice(0, kept.length);
       reset_sequence_();
       for (const key of kept) step(active, key, false);
+      held_typed = kept_typed;
       show_prefix(shown_prefix, true);
       return "cancel";
     }
     // The auto-repeat of the Space that opened the hold must not end it: only a distinct press does.
     if (repeat && holding && token === "<Space>") return "cancel";
+    stop_timer();
     let result = active.feed(mode, token);
+    // A key that breaks the sequence makes the matcher start over, so its result holds that key alone, or nothing. A Space that opens a hold keeps the keys before it, and one that ends a hold is spent.
+    const broke = was_in_progress && (result.kind_ === "no_match" ? !result.ended_ : result.keys?.length === 1 && !result.held_);
+    // Before the breaking key reaches the field, so the text keeps the typed order.
+    // A page that moves the focus on the typed text resets the sequence inside `type_held`. The key then starts fresh in the new field, on the reset matcher.
+    if (broke && (type_held(), !sequence_in_progress)) result = active.feed(mode, token);
     // A find key waits for its target, unless a find is live: then the same press repeats it.
     if (result.kind_ === "pending" && result.node.children[LIVE_KEY] && deps.sink_of_(mode)?.live_?.()) result = active.feed(mode, LIVE_KEY);
     holding = result.kind_ !== "no_match" && !!result.held_;
     sequence_in_progress = result.kind_ === "pending" || holding;
-    if (result.kind_ === "pending") ({ typed_: typed, keys, register_keys_: register } = result);
+    if (result.kind_ === "pending") {
+      ({ typed_: typed, keys, register_keys_: register } = result);
+      // A hold Space stays out of `keys`, so it stays out of `held_typed` too.
+      if (keys.at(-1) === token) held_typed = [...held_typed.slice(0, keys.length - 1), typed_now];
+    }
     else if (result.kind_ === "match" && holding) keys = result.keys!;
     at_hold = holding && (result.kind_ === "match" || typed.length === (result as { held_: string[] }).held_.length);
     awaiting_argument = result.kind_ === "pending" && (register === '"' || !!result.node.children[ANY_KEY]);
@@ -224,9 +260,17 @@ export function create_key_flow(deps: KeyFlowDeps) {
       return passed ? "pass" : "cancel";
     }
     if (result.kind_ === "no_match" && result.ended_) return "cancel";
-    if (result.kind_ === "pending") return "cancel";
+    if (result.kind_ === "pending") {
+      // Only insert sequences time out. The normal keymap stands in for vim's own commands, which wait, and a which-key group stays open there.
+      if (mode === "insert" && timeoutlen != null && !holding)
+        timer = setTimeout(() => {
+          type_held();
+          reset_sequence_();
+        }, timeoutlen);
+      return "cancel";
+    }
     // The page sees this Escape too, so it can close its own dialog.
-    if (mode === "insert" && token === "<Escape>") deps.leave_insert_();
+    if (/insert|vim/.test(mode) && token === "<Escape>") deps.leave_insert_();
     return !active.passes_(mode, token) && cancels_unbound_key(mode, token, deps.in_editable_field_()) ? "cancel" : "pass";
   };
 
@@ -239,7 +283,8 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // Ahead of the sink, so the one-shot normal prefix reaches hint, caret and command line mode too. The other chords run only in normal and insert mode, which have no sink.
     if (run_browser_chord(token)) return "cancel";
     // A sink takes the token before the keymap, and "pass" lets the keymap see it.
-    if (deps.sink_of_(deps.get_mode_())?.on_token_(token, layout_fallback ? physical : null) === "handled") {
+    // The key a command waits for as its argument is the keymap's.
+    if (!awaiting_argument && deps.sink_of_(deps.get_mode_())?.on_token_(token, layout_fallback ? physical : null) === "handled") {
       reset_sequence_();
       return "cancel";
     }
@@ -250,10 +295,17 @@ export function create_key_flow(deps: KeyFlowDeps) {
 
   // A replayed key can start another load, and the keys behind it wait for that load too.
   const replay = () => {
-    while (matcher && held_keys.length > 0 && !deps.is_loading_()) {
-      const { token_: token, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
-      if (token === SEQUENCE_BREAK) reset_sequence_();
-      else if (decide(matcher, layout_token(token, physical_, []), repeat === true, physical_) === "pass") on_replay_pass_?.();
+    while (matcher && held_keys.length && !deps.is_loading_()) {
+      const { token_: token, field_, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
+      typed_now = token;
+      if (!token) reset_sequence_();
+      else if (decide(matcher, layout_token(token, physical_, []), !!repeat, physical_) === "pass") {
+        // A key held in a field (vim mode waiting on its load) that passes after the start refused or failed. A synthetic key event has no default action, so a printable key types through the editing path, in the field it was pressed in. Other held keys keep the synthetic replay.
+        const text = text_of(typed_now);
+        if (text && field_ === deps.focused_()) deps.type_text_?.(text);
+        // Called with the token alone, and only by this line: a key the keymap left, for the sink of an insert during a macro replay.
+        else if (deps.sink_of_("insert")?.on_token_(typed_now) !== "handled") on_replay_pass_?.();
+      }
     }
   };
 
@@ -265,15 +317,19 @@ export function create_key_flow(deps: KeyFlowDeps) {
       }
       if (drops_repeat(repeat, token)) return "cancel";
       if (!matcher || deps.is_loading_(true)) return hold(token, on_replay_pass_, repeat, physical);
+      typed_now = token;
       return decide(matcher, layout_token(token, physical), repeat, physical);
     },
     reset_sequence_,
     // The caller leaves the press record of a dropped repeat alone: the queued press of the same key still owns it.
     drops_repeat_: drops_repeat,
-    // The window lost the focus to another frame or the browser. A hold and the one-shot normal prefix end there.
-    end_hold_: () => (holding || deps.take_once_()) && reset_sequence_(),
+    // The window lost the focus to another frame or the browser. A hold, an insert sequence and the one-shot normal prefix end there.
+    end_hold_: () => (holding || insert_waits() || deps.take_once_()) && reset_sequence_(),
+    // The field of an insert sequence lost the focus. Its held keys belong to that field, and manual insert mode keeps the mode, so no mode change drops them.
+    field_left_: () => insert_waits() && reset_sequence_(),
     layout_token_: layout_token,
     set_layout_fallback_: (on: boolean) => void (layout_fallback = on),
+    set_timeoutlen_: (ms?: number) => void (timeoutlen = ms),
     // The first call also replays the held keys. Later calls swap the keymap.
     set_matcher_: (next: Matcher, next_browser_chords?: TreeBranch) => {
       matcher = next;

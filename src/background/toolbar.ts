@@ -1,5 +1,6 @@
 // The on/off switch behind the toolbar popup and its shortcut. Browser access comes in as arguments, so tests run without a browser.
 
+import { count_warnings_after_reload } from "./reload_warnings.ts";
 import { site_pattern } from "../shared/site/site_state.ts";
 import { COMPILED_KEYMAP_VERSION } from "../shared/prefix_tree.ts";
 import type { ToolbarAnswer, ToolbarRequest } from "../shared/messages/page.ts";
@@ -97,7 +98,9 @@ export async function answer_toolbar_request(request: ToolbarRequest, deps: Tool
       return { ok: true, message: `${request.action === "disable" ? "Disabled on this site" : "Enabled on this site"}${note}` };
     }
     if (request.type === "toolbar_reload_config") {
-      const { config_dir, warnings } = await deps.reload_config();
+      const reloaded = await deps.reload_config();
+      const { config_dir } = reloaded;
+      const warnings = await count_warnings_after_reload(reloaded.warnings);
       return { ok: true, message: `Reloaded ${config_dir}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}` };
     }
     return { ok: false, message: "unknown request" };

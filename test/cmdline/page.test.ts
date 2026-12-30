@@ -67,10 +67,11 @@ function fake_element() {
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
 // `theme`: the stored theme record, which carries the style name and `cmdline_position`. Absent reads as no record.
+// `panel_start.held`: the answers to the page's ask for the keys the browser module held. Absent stands for a module that holds none.
 // `list_chunk`: whether the list script loads at once (the default), fails, or waits for `land_list` or `fail_list`.
-type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
+type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; panel_start?: { prefill: string; held?: () => Promise<string[]> }; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
 
-async function load_page(t: TestContext, tag: string, { list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { panel_start, list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
   // The body's data attributes: the place the page read, and `placed` once the host moved the frame.
@@ -122,6 +123,8 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   const model_ports: { name: string; disconnected: boolean; posted: unknown[]; deliver: (message: unknown) => void; drop: () => void }[] = [];
   // Setting the value puts the caret at the end, as Firefox does.
   let value = "";
+  // The page's root style, which the look hold sets while the theme and the style file load.
+  const root_style = { visibility: "", opacity: "" };
   const input = {
     get value() {
       return value;
@@ -133,7 +136,12 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     selectionStart: 0,
     selectionEnd: 0,
     focus_count: 0,
-    focus: () => void input.focus_count++,
+    // Firefox gives a hidden element no focus and throws nothing.
+    is_active: false,
+    focus: () => {
+      input.focus_count++;
+      if (root_style.visibility !== "hidden") input.is_active = true;
+    },
     setSelectionRange(start: number, end: number) {
       input.selectionStart = start;
       input.selectionEnd = end;
@@ -150,19 +158,29 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   const status = fake_element();
   // Starts with the default that cmdline.html holds.
   const prompt = Object.assign(fake_element(), { textContent: "> " });
+  // The panel page is its own top window and asks the background for its data. `release_panel_answer` lets that answer through, so a test can type first.
+  let closes = 0;
+  // Firefox draws a frame only when the test says so.
+  const frames: (() => void)[] = [];
+  const draw_frame = () => frames.splice(0).forEach((run) => run());
+  let release_panel_answer = () => {};
+  const panel_answer_gate = new Promise<void>((resolve) => void (release_panel_answer = resolve));
   const page_window = {
+    close: () => void closes++,
     parent: { postMessage: (message: unknown) => void to_parent.push(message) },
     addEventListener: (type: string, listener: (event: unknown) => void) => void (type === "message" ? window_listeners.push(listener) : (other_window_listeners[type] = listener as () => void)),
   };
+  if (panel_start) page_window.parent = page_window as never;
   Object.assign(globalThis, {
+    requestAnimationFrame: (run: () => void) => void frames.push(run),
     window: page_window,
     document: {
       querySelector: (selector: string) => (selector === "#line" ? input : selector === "#list" ? list : selector === "#note" ? note : selector === ".desertfox-cmdline" ? panel : selector === ".desertfox-cmdline-prompt" ? prompt : selector === "#status" ? status : { textContent: "", hidden: true }),
       // The page listens for keys on the document. The fake sends them through the input's table.
       addEventListener: (type: string, listener: (event: unknown) => void) => void (input_listeners[type] = listener),
-      body: { dataset: body_data, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
+      body: { dataset: body_data, style: {}, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
-      documentElement: { style: { visibility: "" } },
+      documentElement: { style: root_style },
       head: {
         append: (element: { textContent: string; src?: string; onload?: () => void; onerror?: () => void }) => {
           if (element.src === undefined) return void head.push(element);
@@ -207,6 +225,11 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
         sendMessage: async (message: { type: string; ticket?: string }) => {
           to_background.push(message.type);
           sent.push(message);
+          if (message.type === "open_panel_cmdline") {
+            await panel_answer_gate;
+            return { ...opened_answer, text: panel_start?.prefill ?? "", mode: "normal", place: "bottom", ...(panel_start?.held && { holds_keys: true }) };
+          }
+          if (message.type === "take_panel_keys") return panel_start?.held?.();
           if (message.type === "run" && run_answer) return run_answer(message);
           if (message.type === "complete_items") return new Promise((resolve) => void item_asks.push((items) => resolve({ items })));
           if (message.type === "open_cmdline" && message.ticket === TICKET && (with_tab_command || extra_commands.length > 0)) return { ...opened_answer, commands: [...OPENED.commands, ...(with_tab_command ? [TAB_COMMAND] : []), ...extra_commands] };
@@ -220,7 +243,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   });
   const page_url = new URL("../../src/cmdline/page.ts", import.meta.url).href;
   await import(`${page_url}?${tag}`);
-  await until(() => to_parent.length === 1);
+  if (!panel_start) await until(() => to_parent.length === 1);
 
   const ports: MessagePort[] = [];
   t.after(() => ports.forEach((port) => port.close()));
@@ -245,11 +268,12 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     input_listeners.keydown!({ isTrusted: true, isComposing: false, key, code: key, ...modifiers, preventDefault: () => void (cancelled = true) });
     return cancelled;
   };
-  const set_focus = (focused: boolean) => {
+  // `blur: false` is a focus move that Firefox reports with no blur: a frame of another site taking the focus.
+  const set_focus = (focused: boolean, { blur = true } = {}) => {
     has_focus = focused;
-    if (!focused) other_window_listeners.blur?.();
+    if (!focused && blur) other_window_listeners.blur?.();
   };
-  return { body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { draw_frame, frames, close_count: () => closes, release_panel_answer, root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -408,6 +432,28 @@ test("keys that reach the frame after Enter are typed nowhere and go back to the
   set_focus(false);
   await until(() => late_keys_of(host.received) !== undefined);
   assert.deepEqual([host.submits(), late_keys_of(host.received)], [submit_of("my.jira"), ["j", "x", "k"]]);
+});
+
+test("a frame of another site that takes the focus with no blur still gets the late keys back once the page lost the focus", async (t) => {
+  const { post_start, press_enter, press, set_focus } = await load_page(t, "late_keys_no_blur");
+  const host = post_start(TICKET, "jira");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  set_focus(true);
+  await settle();
+  press_enter();
+  press("j");
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await settle();
+  assert.equal(late_keys_of(host.received), undefined);
+  press("k");
+  set_focus(false, { blur: false });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), ["j", "k"]);
+  // The blur that may still come later answers nothing a second time.
+  set_focus(false);
+  await settle();
+  assert.equal(host.received.filter((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "drained").length, 1);
 });
 
 test("a forwarded Enter ends the line, so keys typed in the frame before the host said focused go back as late keys", async (t) => {
@@ -638,6 +684,94 @@ test("a refocus from the host focuses the input and leaves the caret and selecti
   host.port.postMessage({ desertfox_cmdline: { kind: "refocus" } });
   await until(() => input.focus_count === before + 1);
   assert.deepEqual([input.focus_count, input.value, input.selectionStart, input.selectionEnd], [before + 1, "open here", 2, 6]);
+});
+
+test("the input takes the focus while the style file is still loading, because the page is held transparent and not hidden", async (t) => {
+  const { input, root_style, post_start } = await load_page(t, "focus_while_held");
+  const host = post_start(TICKET, "open here");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => input.focus_count >= 2);
+  assert.equal(input.is_active, true, "the input is not the active element");
+  assert.equal(root_style.visibility, "", "a hidden page takes no focus in Firefox");
+  assert.equal(root_style.opacity, "0", "the page is still held");
+});
+
+test("text typed in the panel before its line starts is kept after the start text the line opens with", async (t) => {
+  const { input, release_panel_answer } = await load_page(t, "panel_early_text", { panel_start: { prefill: "tab " } });
+  input.value = "ab";
+  release_panel_answer();
+  await until(() => input.value === "tab ab");
+  assert.equal(input.value, "tab ab");
+});
+
+// The panel page with the module's held keys: `answer` settles the page's ask. The page's age moves only by `grow_to`, and starts past Firefox's limit unless it is `young`.
+async function held_panel(t: TestContext, tag: string, { prefill = "", young = false } = {}) {
+  let answer!: (tokens: string[]) => void;
+  const answered = new Promise<string[]>((resolve) => void (answer = resolve));
+  Object.defineProperty(performance, "timing", { configurable: true, value: { domLoading: performance.timeOrigin } });
+  let age_ms = young ? 0 : 1000;
+  t.mock.method(performance, "now", () => age_ms);
+  t.after(() => void Reflect.deleteProperty(performance, "timing"));
+  const page = await load_page(t, tag, { panel_start: { prefill, held: () => answered } });
+  page.release_panel_answer();
+  await until(() => page.frames.length > 0);
+  const asks = () => page.to_background.filter((type) => type === "take_panel_keys").length;
+  const draw = async (count: number) => {
+    for (let drawn = 0; drawn < count; drawn++) {
+      page.draw_frame();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { ...page, answer, asks, draw, grow_to: (ms: number) => void (age_ms = ms) };
+}
+
+test("the panel's page asks for the held keys once, after 4 frames, and runs them before a key that reached it meanwhile", async (t) => {
+  const { input, press, asks, draw, answer, frames } = await held_panel(t, "held_order", { prefill: "tab " });
+  await draw(3);
+  assert.equal(asks(), 0, "Firefox may still drop the page's keys");
+  await draw(1);
+  assert.equal(asks(), 1);
+  assert.equal((globalThis as unknown as { document: { title?: string } }).document.title, undefined, "Escape is still Firefox's");
+  assert.equal(press("c"), true, "a key that overtook the held ones waits");
+  assert.equal(input.value, "tab ");
+  answer(["a", "x", "<Backspace>", "b"]);
+  await until(() => input.value === "tab abc");
+  assert.equal(input.value, "tab abc");
+  assert.equal((globalThis as unknown as { document: { title?: string } }).document.title, "1");
+  assert.equal(press("d"), false, "the line takes its keys itself now");
+  assert.deepEqual([asks(), frames.length], [1, 0]);
+});
+
+test("a page younger than Firefox's limit asks for the held keys only once it is old enough", async (t) => {
+  const { asks, draw, grow_to } = await held_panel(t, "held_young", { young: true });
+  await draw(6);
+  assert.equal(asks(), 0);
+  grow_to(100);
+  await draw(1);
+  assert.equal(asks(), 0);
+  grow_to(120);
+  await draw(1);
+  assert.equal(asks(), 1);
+});
+
+test("a held command with its Enter runs once, and a key behind the Enter runs nothing", async (t) => {
+  const { sent, press, draw, answer, close_count } = await held_panel(t, "held_enter");
+  await draw(4);
+  press("z");
+  answer([..."jira", "<Enter>", "q"]);
+  await until(() => close_count() > 0);
+  await settle();
+  const runs = sent.filter(({ type }) => type === "run") as unknown as { invocations: { id: string }[] }[];
+  assert.deepEqual(runs.map(({ invocations }) => invocations.map(({ id }) => id)), [["my.jira"]]);
+});
+
+test("a module that holds no keys leaves the page as it was: it asks for none and takes keys at once", async (t) => {
+  const { release_panel_answer, press, to_background, frames, input } = await load_page(t, "held_none", { panel_start: { prefill: "tab " } });
+  release_panel_answer();
+  await until(() => input.value === "tab ");
+  assert.equal(press("a"), false);
+  assert.deepEqual([to_background.includes("take_panel_keys"), frames.length], [false, 0]);
 });
 
 // A click target the way the page reads it: the name cell with a help id, or an item with its index.
@@ -1245,6 +1379,13 @@ const DELETE_COMMANDS = [
   { id: "quickmark.delete", label: "Delete quickmark", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "saved_quickmarks" } }] },
   { id: "session.delete", label: "Delete session", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] },
   { id: "session.rename", label: "Rename session", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }, { name: "to", type: "string" }] },
+  { id: "workspace.close", label: "Close workspace", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] },
+  { id: "workspace.rename", label: "Rename workspace", intent: "", params: [{ name: "name", type: "string", rest: true, main: true }, { name: "workspace", type: "string", optional: true }] },
+  { id: "workspace.number", label: "Number workspace", intent: "", params: [{ name: "number", type: "int", min: 1, max: 99 }, { name: "workspace", type: "string", optional: true }] },
+  { id: "bookmark.remove", label: "Remove bookmark", intent: "", params: [{ name: "bookmark", type: "string", rest: true, main: true, optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.rename", label: "Rename bookmark", intent: "", params: [{ name: "title", type: "string", rest: true, main: true }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.edit_url", label: "Edit bookmark address", intent: "", params: [{ name: "url", type: "string", main: true }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.move", label: "Move bookmark", intent: "", params: [{ name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
   { id: "quickmark.list", name: "quickmarks", label: "List quickmarks", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "quickmarks" } }] },
 ];
 
@@ -1252,7 +1393,7 @@ async function marks_line(t: TestContext, tag: string, text: string, run_answer:
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
   const verbs = (id: string, extra: Record<string, unknown> = {}) => ({ kind: "branch", children: { ...extra, x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
-  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename", prompt: { param: "to" } }, runs_in: "content", count_rule: "ignore" }] } }) };
+  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename", prompt: { param: "to" } }, runs_in: "content", count_rule: "ignore" }] } }), list_workspace: verbs("workspace.close", { r: { kind: "leaf", steps: [{ invocation: { id: "workspace.rename", prompt: { param: "name" } }, runs_in: "content", count_rule: "ignore" }] }, n: { kind: "leaf", steps: [{ invocation: { id: "workspace.number", prompt: { param: "number" } }, runs_in: "content", count_rule: "ignore" }] } }), list_bookmark: verbs("bookmark.remove", { r: { kind: "leaf", steps: [{ invocation: { id: "bookmark.rename", prompt: { param: "title" } }, runs_in: "content", count_rule: "ignore" }] }, e: { kind: "leaf", steps: [{ invocation: { id: "bookmark.edit_url", prompt: { param: "url" } }, runs_in: "content", count_rule: "ignore" }] }, M: { kind: "leaf", steps: [{ invocation: { id: "bookmark.move", prompt: { param: "folder" } }, runs_in: "content", count_rule: "ignore" }] } }) };
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
   const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer, ...setup });
   const host = page.post_start(TICKET, text);
@@ -1303,6 +1444,150 @@ test("x on marked sessions sends one run for each row, and r renames the highlig
   line.press("r");
   await until(() => line.prompt.textContent === "to: ");
   assert.equal(line.prompt.textContent, "to: ");
+});
+
+test("x on marked workspaces sends one run for each row, and r and n open the value picker on the highlighted row", async (t) => {
+  const line = await marks_line(t, "workspaces_runs", "workspace.close ", async () => ({ ok: true }));
+  await line.answer("here_workspaces", ["mail", "docs", "play"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "workspace: ");
+  assert.equal(line.prompt.textContent, "workspace: ");
+  line.press(" ");
+  line.press(" ");
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs(), [[{ id: "workspace.close", args: { name: "mail" } }], [{ id: "workspace.close", args: { name: "docs" } }]]);
+  await line.answer("here_workspaces", ["play"]);
+  line.press("r");
+  await until(() => line.prompt.textContent === "name: ");
+  assert.equal(line.prompt.textContent, "name: ");
+  line.press("Escape");
+  await until(() => line.prompt.textContent === "workspace: ");
+  assert.equal(line.prompt.textContent, "workspace: ");
+  line.press("n");
+  await until(() => line.prompt.textContent === "number: ");
+  assert.equal(line.prompt.textContent, "number: ");
+});
+
+test("x on marked bookmarks sends one run for each guid, r and M open their pickers, and e opens the picker with the row's address", async (t) => {
+  const line = await marks_line(t, "bookmarks_runs", "bookmark.remove ", async () => ({ ok: true }));
+  await until(() => line.asks().includes("bookmarks"));
+  const rows = ["one", "two", "three"].map((name, index) => ({ title: name, url: `https://${name}.test/`, folders: [0], id: `guid0000000${index}` }));
+  line.item_asks[line.asks().indexOf("bookmarks")]!({ rows, folders: ["Toolbar"] } as never);
+  await settle();
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press(" ");
+  line.press(" ");
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs(), [[{ id: "bookmark.remove", args: { id: "guid00000000" } }], [{ id: "bookmark.remove", args: { id: "guid00000001" } }]]);
+  // The page reads the bookmarks again after the runs, and the keys wait for that read.
+  await until(() => line.asks().filter((kind) => kind === "bookmarks").length === 2);
+  line.item_asks[1]!({ rows: rows.slice(2), folders: ["Toolbar"] } as never);
+  await settle();
+  line.press("r");
+  await until(() => line.prompt.textContent === "title: ");
+  assert.equal(line.prompt.textContent, "title: ");
+  line.press("Escape");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press("e");
+  await until(() => line.prompt.textContent === "url: ");
+  assert.equal(line.prompt.textContent, "url: ");
+  assert.equal(line.input.value, "https://three.test/");
+  line.press("Escape");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press("M");
+  await until(() => line.prompt.textContent === "folder: ");
+  assert.equal(line.prompt.textContent, "folder: ");
+});
+
+test("x on marked history rows sends one run for each address, and the stale push after the removals takes the rows out", async (t) => {
+  const key = (id: string, args?: Record<string, unknown>, prompt?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }), ...(prompt && { prompt }) }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_history: { kind: "branch", children: { x: key("history.delete", undefined, { param: "url" }), "<Space>": key("list.select", { action: "toggle" }) } } };
+  const commands = [
+    { id: "history.open", name: "history", label: "Open history entry", intent: "", params: [{ name: "entry", type: "string", rest: true, main: true, values: { from: "history" } }] },
+    { id: "history.delete", label: "Delete history entry", intent: "", params: [{ name: "url", type: "string", rest: true, main: true, format: "url", values: { from: "history" } }] },
+  ];
+  const page = await load_page(t, "history_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "history ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.some((port) => port.name === "desertfox_rank" && port.posted.length > 0));
+  const rank_port = page.model_ports.find((port) => port.name === "desertfox_rank")!;
+  const answer = (rows: unknown[]) => rank_port.deliver({ type: "ranked", seq: (rank_port.posted.at(-1) as Posted).seq, rows, partial: false });
+  const rows = ["one", "two", "three"].map((name) => ranked_row(name, `https://${name}.test/`));
+  answer(rows);
+  await settle();
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "history: ");
+  assert.equal(page.prompt.textContent, "history: ");
+  page.press(" ");
+  page.press(" ");
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: unknown[] }).invocations);
+  await until(() => runs().length === 2);
+  assert.deepEqual(runs(), [[{ id: "history.delete", args: { url: "https://one.test/" } }], [{ id: "history.delete", args: { url: "https://two.test/" } }]]);
+  // The Worker pushes stale once the removals apply, and the page asks again.
+  const asked = rank_port.posted.length;
+  rank_port.deliver({ type: "stale" });
+  await until(() => rank_port.posted.length > asked);
+  assert.ok(rank_port.posted.length > asked, "the stale push makes the page ask again");
+  answer(rows.slice(2));
+  await until(() => page.list.children.length === 1);
+  assert.equal(page.list.children.length, 1);
+  assert.equal(page.input.value, "history https://three.test/ ");
+});
+
+test("x on marked group rows sends one close for each group id, and a mark of a group that closed elsewhere is dropped", async (t) => {
+  const key = (id: string, prompt: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, prompt }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_group: { kind: "branch", children: { x: key("tabgroup.close", { param: "id" }), "<Space>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "toggle" } }, runs_in: "content", count_rule: "ignore" }] } } } };
+  const commands = [{ id: "tabgroup.close", label: "Close tab group", intent: "", params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" } }, { name: "id", type: "string", optional: true }] }];
+  const page = await load_page(t, "group_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "tabgroup.close ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.some((port) => port.name === "desertfox_tab_model"));
+  const model = page.model_ports.find((port) => port.name === "desertfox_tab_model")!;
+  const group = (id: number, title: string) => ({ id, window_id: 10, title, color: "blue", collapsed: false });
+  model.deliver({ type: "snapshot", rev: 0, tabs: [1, 2, 3].map((id) => ({ ...ROW, id, index: id, group_id: id })), groups: [group(1, "One"), group(2, "Two"), group(3, "Three")] });
+  await until(() => page.list.children.length === 3);
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "group: ");
+  assert.equal(page.prompt.textContent, "group: ");
+  for (const _ of [1, 2, 3]) page.press(" ");
+  // Group 2 closes in another window or from the strip before x: its mark goes, the other two stay.
+  model.deliver({ type: "patch", rev: 1, upserts: [], removed: [2], groups_removed: [2] });
+  await until(() => page.list.children.length === 2);
+  assert.equal(page.list.children.length, 2);
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: unknown[] }).invocations);
+  await until(() => runs().length === 2);
+  assert.deepEqual(runs(), [[{ id: "tabgroup.close", args: { id: "1" } }], [{ id: "tabgroup.close", args: { id: "3" } }]]);
+});
+
+test("x on marked window rows sends one close for each window id, then reads the windows again", async (t) => {
+  const key = (id: string, prompt: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, prompt }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_window: { kind: "branch", children: { x: key("window.close", { param: "id" }), "<C-a>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "all" } }, runs_in: "content", count_rule: "ignore" }] } } } };
+  const commands = [{ id: "window.close", label: "Close window", intent: "", params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" } }, { name: "id", type: "string", optional: true }] }];
+  const page = await load_page(t, "window_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "window.close ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  const asked = () => page.sent.filter((message) => message.type === "complete_items" && message.kind === "windows").length;
+  await until(() => asked() === 1);
+  page.item_asks[page.sent.filter((message) => message.type === "complete_items").findIndex((message) => message.kind === "windows")]!([2, 3, 4].map((number) => ({ number, id: number * 10, title: `window ${number}` })));
+  await until(() => page.list.children.length === 3);
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "window: ");
+  assert.equal(page.prompt.textContent, "window: ");
+  page.press("a", { ctrlKey: true });
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: { args: unknown }[] }).invocations[0]!.args);
+  await until(() => runs().length === 3);
+  assert.deepEqual(runs(), [{ id: "20" }, { id: "30" }, { id: "40" }]);
+  await until(() => asked() === 2);
+  assert.equal(asked(), 2, "the windows are read again after the closes");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {

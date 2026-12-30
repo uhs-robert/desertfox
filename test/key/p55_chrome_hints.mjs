@@ -13,6 +13,11 @@ const LABELS = `(async () => {
   const doc = w.document;
   const candidates = [...doc.querySelectorAll("toolbarbutton, tab.tabbrowser-tab, menubar > menu, richlistitem, button, moz-button, .tab-group-label")];
   for (const host of doc.querySelectorAll("sidebar-main")) if (host.shadowRoot) candidates.push(...host.shadowRoot.querySelectorAll("moz-button, button"));
+  // The module labels an infobar's close button (in the bar's shadow root) and its link, which the list above cannot see.
+  for (const bar of doc.querySelectorAll("notification-message")) {
+    candidates.push(...bar.querySelectorAll(".notification-link"));
+    if (bar.openOrClosedShadowRoot) candidates.push(...bar.openOrClosedShadowRoot.querySelectorAll("moz-button.close, .notification-link"));
+  }
   const describe = (el) => el.id || (el.classList.contains("tab-group-label") ? "group-label" : "") || (el.localName === "tab" ? "tab:" + [...w.gBrowser.tabs].indexOf(el) : el.localName + ":" + (el.getAttribute("label") ?? el.textContent.trim().slice(0, 20)));
   const out = [];
   for (const host of doc.querySelectorAll(".desertfox-chrome-hints")) {
@@ -36,9 +41,9 @@ const LABELS = `(async () => {
 const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home, hide_a_toolbox, keep_firing } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
   // The page's blocked pop-up count goes to Firefox's own handler as the content process would send it, so Firefox builds the popup-blocked bar and its Options menu itself. A real window.open from the test page is not blocked here: the debugger's script counts as allowed.
@@ -95,6 +100,7 @@ export async function run_cases(context) {
     await poll_until(`${what}: j to scroll the page`, async () => (await steps.page_scroll()) > before, { timeout_ms: 3000 });
   }
 
+
   await setup("turn the module on and show the bookmarks toolbar and the menu bar", async () => {
     await steps.turn_on_module();
     on_teardown(() =>
@@ -139,6 +145,34 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await expect_no_layer("Escape");
     await keys_reach_page("after Escape");
+  });
+
+  await run_case(";C hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload, from before the first draw on, and a real resize of the window still ends them", async () => {
+    await home("ch_other_toolbox");
+    await hide_a_toolbox();
+    const stop_firing = await keep_firing(["resize", "unload"]);
+    try {
+      const labels = await start_hints(";C with resizes from another tab's toolbox");
+      expect(labels.length > 0, "no labels");
+      await sleep(700);
+      expect((await layers()) > 0 && (await session_value(SESSION_KEY)) !== null, "the resize of another tab's toolbox ended the hints");
+    } finally {
+      await stop_firing();
+    }
+    // A real resize: the window floats and shrinks by 100 px, then goes back.
+    const window_size = () => chrome(`(async () => ${W}.innerWidth + "x" + ${W}.innerHeight)()`);
+    const hyprctl = (script) => new Promise((resolve, reject) => spawn_client(["sh", "-c", `out=$(${script}); echo "$out"; case "$out" in *ok*) exit 0 ;; *) exit 1 ;; esac`], "hyprctl.log").once("exit", (code) => (code === 0 ? resolve() : reject(new Error("hyprctl failed")))));
+    const [width, height] = await chrome(`(async () => [${W}.outerWidth, ${W}.outerHeight])()`);
+    const size_before = await window_size();
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "enable" })'`);
+    on_teardown(() => hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "disable" })'`));
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width - 100}, y = ${height}, exact = true })'`);
+    await poll_until("the window to change its size", async () => (await window_size()) !== size_before, { timeout_ms: 3000, step_ms: 20 });
+    await expect_no_layer("a real resize of the browser window");
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width}, y = ${height}, exact = true })'`);
+    await poll_until("the window to get its size back", async () => (await window_size()) === size_before, { timeout_ms: 3000, step_ms: 20 });
+    await sleep(500);
+    await keys_reach_page("after the window resize");
   });
 
   await run_case("a label picks: reload, a tab, a bookmarks folder and a menu bar menu", async () => {

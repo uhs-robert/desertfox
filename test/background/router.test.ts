@@ -203,10 +203,34 @@ test("a content command goes to the tab with count repeated", async () => {
   assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [one, one] })}`]);
 });
 
+test("a content command that counts itself gets one invocation with the count in its args, and none at 1", async () => {
+  const other = { label: "Next", intent: "x", runs_in: "content" as const, bundle: "caret" as const, count: "repeat" as const };
+  const { deps, log } = make_fake({ "find.next": { ...other, counts_itself: true }, "find.other": other });
+  const router = create_router(deps);
+  await router.run({ invocations: [{ id: "find.next", count: 3 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.next", count: 1 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.next" }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.other", count: 2 }], mode: "normal", may_prompt: true });
+  const sent = (invocations: unknown[]) => `send 7 ${JSON.stringify({ type: "run_in_content", invocations })}`;
+  const plain = { id: "find.next", args: {}, bundle: "caret" };
+  assert.deepEqual(log, [
+    sent([{ ...plain, args: { count: 3 } }]),
+    sent([plain]),
+    sent([plain]),
+    sent([{ id: "find.other", args: {}, bundle: "caret" }, { id: "find.other", args: {}, bundle: "caret" }]),
+  ]);
+});
+
 test("a macro replay's content step runs as a held key's repeat, so a scroll jumps", async () => {
   const { deps, log } = make_fake({ "scroll.to": { label: "Scroll", intent: "x", runs_in: "content" } });
   await create_router(deps).run({ invocations: [{ id: "scroll.to" }], mode: "normal", instant: true });
   assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "scroll.to", args: {} }], repeat: true })}`]);
+});
+
+test("a macro replay's Escape is a press of its own, because a held Escape ends nothing in a vim session", async () => {
+  const { deps, log } = make_fake({ "mode.escape": { label: "Escape", intent: "x", runs_in: "content" } });
+  await create_router(deps).run({ invocations: [{ id: "mode.escape" }], mode: "vim", instant: true });
+  assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "mode.escape", args: {} }] })}`]);
 });
 
 test("a content command into a tab without a script refuses and stops the chain", async () => {
@@ -238,6 +262,28 @@ test("a background run that answers cancelled ends its count, and the steps afte
   });
   assert.deepEqual(await create_router(deps).run({ invocations: [{ id: "tab.close", count: 5 }, { id: "tab.next" }], mode: "normal" }), { ok: true });
   assert.deepEqual(ran, ["close", "close", "next"]);
+});
+
+test("a command that counts itself runs once with the count, and with no count in its context when there is none", async () => {
+  const seen: (number | undefined)[] = [];
+  let reads = 0;
+  const { deps } = make_fake(
+    { "tab.next": { label: "Next", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: (ctx) => void seen.push(ctx.count) } },
+    { active_tab: async () => (reads++, { tab_id: 1, window_id: 1, url: undefined }) },
+  );
+  const router = create_router(deps);
+  await router.run({ invocations: [{ id: "tab.next", count: 4 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "tab.next" }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "tab.next", count: 1 }], mode: "normal", may_prompt: true });
+  assert.deepEqual(seen, [4, undefined, undefined]);
+});
+
+test("a command that counts itself ends like the loop: a refusal refuses, a cancel is done", async () => {
+  const { deps, log } = make_fake({ "a.b": { label: "AB", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: () => { throw new Error("boom"); } } });
+  await create_router(deps).run({ invocations: [{ id: "a.b", count: 3 }], mode: "normal", may_prompt: true });
+  assert.deepEqual(log, ["refuse 7 boom"]);
+  const cancelled = make_fake({ "a.b": { label: "AB", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: () => ({ ok: true, cancelled: true }) } });
+  assert.deepEqual(await create_router(cancelled.deps).run({ invocations: [{ id: "a.b", count: 3 }], mode: "normal" }), { ok: true });
 });
 
 test("the active tab is read again for each repeat and each invocation", async () => {
@@ -430,6 +476,15 @@ function closed_sender_refusal(sender_private: boolean, active_private: boolean)
   );
   return { log, run: () => create_router(deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 }) };
 }
+
+test("a content failure with no message shows no refusal, and one with a message still does", async () => {
+  for (const message of ["", "No match"]) {
+    const log: string[] = [];
+    const { deps } = make_fake({ "scroll.lines": { label: "Scroll", intent: "x", runs_in: "content" } }, { send_to_tab: async () => ({ ok: false, message }), show_refusal: async (_tab_id, refusal) => void log.push(refusal.message) });
+    assert.equal((await create_router(deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 })).ok, false);
+    assert.deepEqual(log, message ? [message] : []);
+  }
+});
 
 test("a refusal for a private tab that closed mid-command is dropped when the active tab is normal", async () => {
   const { log, run } = closed_sender_refusal(true, false);
@@ -821,6 +876,32 @@ test("a content command that finds no page runs through the module's stand-in wh
   }
   const repeated = make_fake({ "scroll.lines": { label: "Scroll", intent: "x", runs_in: "content", count: "repeat" } }, { ...gone, run_without_page: async () => ({ ok: true }) });
   assert.equal((await create_router(repeated.deps).run({ invocations: [{ id: "scroll.lines", count: 3 }], mode: "normal", sender_tab_id: 1 })).ok, false, "a counted command is not served, so it never repeats through the module");
+});
+
+test("a typed mode.insert on a tab with no content script runs the stand-in for a panel run and refuses the rest, and writes no hold", async () => {
+  let entered = 0;
+  const commands = { "mode.insert": { label: "Insert mode", intent: "x", params: [], runs_in: "background", needs: ["content"], run: () => void entered++ } } as const;
+  const asked: [string, number, boolean][] = [];
+  const { deps, log } = make_fake(commands, { has_content_script: async () => false, run_without_page: async (id, _args, tab_id, from_panel) => (asked.push([id, tab_id, from_panel]), from_panel ? { ok: true as const } : undefined) });
+  const router = create_router(deps);
+  assert.equal((await router.run({ invocations: [{ id: "mode.insert" }], mode: "normal", sender_tab_id: 4, from_panel: true })).ok, true);
+  assert.equal((await router.run({ invocations: [{ id: "mode.insert" }], mode: "normal", sender_tab_id: 4 })).ok, false);
+  assert.deepEqual(asked, [["mode.insert", 4, true], ["mode.insert", 4, false]]);
+  assert.equal(entered, 0, "the hold is never written");
+  assert.deepEqual(log.filter((line) => line.startsWith("refuse")), ["refuse 4 Insert mode needs a page DesertFox runs on"]);
+});
+
+test("a typed mode.set with no page reaches the stand-in with its mode and the panel flag, and the router's own refusal shows where the stand-in leaves it", async () => {
+  const commands = { "mode.set": { label: "Set mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["caret", "item"], default: "caret" }], runs_in: "content" } } as const;
+  const gone = { send_to_tab: async () => { throw new Error("no content script"); } };
+  const asked: [string, unknown, number, boolean][] = [];
+  const stand_in = async (id: string, args: Record<string, unknown>, tab_id: number, from_panel: boolean) => (asked.push([id, args["mode"], tab_id, from_panel]), args["mode"] === "item" ? undefined : { ok: true as const });
+  const fake = make_fake(commands, { ...gone, run_without_page: stand_in });
+  const typed = (mode: string) => create_router(fake.deps).run({ invocations: [{ id: "mode.set", args: { mode } }], mode: "normal", sender_tab_id: 4, from_panel: true });
+  assert.equal((await typed("caret")).ok, true);
+  const refusal = await typed("item");
+  assert.deepEqual(refusal.ok === false && refusal.refusal.message, "Set mode needs a page DesertFox runs on");
+  assert.deepEqual(asked, [["mode.set", "caret", 4, true], ["mode.set", "item", 4, true]]);
 });
 
 test("a content step with no page to run on names its step only during a replay", async () => {
@@ -1417,4 +1498,25 @@ test("no recorder takes a step of a panel, whether the request ends, fails or is
     for (const id of ["open.search", "scroll.lines"]) await run({ invocations: [{ id }], skip_repeat: false, from_addon: undefined as never });
     assert.deepEqual(origins, [[true, true], [true, true]], JSON.stringify(result));
   }
+});
+
+test("a key of the chatbot's page that is no key of its own says so with a toast, and a panel's stays silent", async () => {
+  const { run, refusals, sends } = walk_fake({ "cmdline.open": { label: "Open", intent: "x", runs_in: "content" }, "mark.set": { label: "Mark", intent: "x", runs_in: "content" }, "scroll.lines": SCROLL });
+  assert.deepEqual(await run({ invocations: [{ id: "cmdline.open", args: {} }], surface_kind: "chat" }), { ok: true });
+  assert.deepEqual(refusals, [["This key does not work in the AI chat sidebar", SURFACE_FRAME]]);
+  assert.deepEqual(await run({ invocations: [{ id: "mark.set", args: {} }], surface_kind: "sidebar" }), { ok: true });
+  assert.equal(refusals.length, 1, "a panel's refusal is silent");
+  assert.deepEqual(await run({ invocations: [{ id: "scroll.lines" }], surface_kind: "chat" }), { ok: true });
+  assert.deepEqual(sends, [[7, SURFACE_FRAME]], "its own key runs in the page");
+});
+
+test("a background command from the chatbot's page walks to the tab its window shows, and its steps count as a web page's text", async () => {
+  const seen: unknown[] = [];
+  const records: unknown[] = [];
+  const { run } = walk_fake({ "tab.next": { label: "Next", intent: "x", runs_in: "background", run: (ctx) => void seen.push([ctx.tab_id, ctx.frame_id]) } }, { record_step: async (_steps, _outcome, origin) => void records.push(origin) });
+  assert.deepEqual(await run({ invocations: [{ id: "tab.next" }], surface_kind: "chat", from_addon: undefined as never }), { ok: true });
+  assert.deepEqual(seen, [[7, 0]]);
+  assert.equal((records[0] as { from_addon: boolean }).from_addon, false, "text of the chatbot's page is no add-on's text");
+  await run({ invocations: [{ id: "tab.next" }], surface_kind: "sidebar", from_addon: undefined as never });
+  assert.equal((records[1] as { from_addon: boolean }).from_addon, true, "a panel's is");
 });

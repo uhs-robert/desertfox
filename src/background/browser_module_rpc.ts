@@ -4,8 +4,8 @@
 // Every call is foreign input from chrome storage: the base channel (`browser_module.ts`) checks the envelope and the size, this file checks the message and builds the sender itself.
 
 import type { ModuleArgs, ModuleReply, ModuleStatus, PageAnswer, Snapshot, SnapshotPart } from "../shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, encode_keymap_value, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_KEYMAP_DECODED_BYTES, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
@@ -78,6 +78,9 @@ function page_message_of(text: string): Record<string, unknown> | undefined {
   return locked_route_of(type) === "background" ? (message as Record<string, unknown>) : undefined;
 }
 
+// Every page that loses DesertFox's page code when the keymap or config part is dropped.
+const LOCKED_SURFACES = "add-on popups, add-on tabs and sidebars, the PDF viewer, Reader View, view-source, the JSON viewer and blob pages";
+
 // The pages the module may run DesertFox's page code in: Reader View, view-source: of a web or file page, a blob: that a web page made, and the PDF viewer and the JSON viewer, whose tabs show the document's own address. Never another about: page, whose principal is the system principal, and never an extension page or its source: `runs_on` adds the pages of other add-ons, which have a setting of their own.
 export const runs_page_code = (address: string): boolean => address.startsWith("about:reader?") || /^(?:view-source:|blob:)?(?:https?|file):/.test(address);
 
@@ -131,6 +134,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   };
 
   // A tab is locked from its document's first call until the module says the document is gone (`page_gone`). The next document marks it again with its own first call. A call from a gone document is refused, so a call the old document sent before a reload of the same address cannot mark the tab again. False when the call may not run.
+  // A document never changes its origin, so a call under a new one is a tab that moved on while the old document's call was in flight. Marking it would hand the old page's text to the new page's store.
+  const origin_of = (url: string): string => /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(url.replace(/^(?:(?:view-source|blob):)+/i, ""))?.[0].toLowerCase() ?? "";
   const mark_locked = (tab_id: number, url: string, document_id: number, module_at_start: number): Promise<boolean> =>
     in_turn(async () => {
       // A call that started before the module went off must not lock the tab again after its locks ended.
@@ -138,6 +143,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       const locked = await read_locked();
       const entry = locked[tab_id] ?? {};
       if (entry.left?.includes(document_id)) return false;
+      if (entry.document_id === document_id && entry.url !== undefined && origin_of(entry.url) !== origin_of(url)) return false;
       if (entry.url === url && entry.document_id === document_id) return true;
       if (!(tab_id in locked) && Object.keys(locked).length >= MAX_STATE_TABS) return false;
       await deps.session.set({ [BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]: { ...locked, [tab_id]: { ...entry, url, document_id } } });
@@ -412,15 +418,24 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     return answer;
   };
 
-  // A dropped keymap or config part stops the page code, so the first drop of each part says so once instead of failing silently. A keymap with many site rules comes close to its cap.
+  // A dropped keymap or config part stops the page code on every locked page, so a drop says so on the help page and, once per part, in the console, instead of failing silently.
   const warned_over_cap = new Set<SnapshotPart>();
-  const warn_if_over_cap = (part: SnapshotPart, snapshot: unknown): void => {
+  const over_cap_lines = new Map<SnapshotPart, string>();
+  const over_cap_line = (part: SnapshotPart, snapshot: unknown): string | undefined => {
     const size = json_bytes(snapshot);
     const cap = snapshot_cap(part);
-    if (size === undefined || size <= cap || warned_over_cap.has(part)) return;
-    warned_over_cap.add(part);
-    const effect = part === "keymap" || part === "config" ? "DesertFox's page code stops on the PDF viewer and Reader View" : "the PDF viewer and Reader View go without it";
-    console.warn(`desertfox: the ${part} snapshot for locked pages is ${size} bytes, over its cap of ${cap}, so ${effect}`);
+    if (size === undefined || size <= cap) return undefined;
+    const effect = part === "keymap" || part === "config" ? `DesertFox keys stop on ${LOCKED_SURFACES}` : `${LOCKED_SURFACES} go without it`;
+    return `locked pages: the ${part} snapshot is ${size} bytes, over its cap of ${cap}, so ${effect}`;
+  };
+  const keymap_too_big_line = (decoded_bytes: number): string => `locked pages: the keymap is ${decoded_bytes} bytes decoded, over its limit of ${MAX_KEYMAP_DECODED_BYTES}, so DesertFox keys stop on ${LOCKED_SURFACES}`;
+  // Written only when the lines change, so an open help page redraws only then. The first write of a background life also clears the lines a previous one left.
+  let written_lines: string | undefined;
+  const write_over_cap_lines = async (): Promise<void> => {
+    const lines = [...over_cap_lines.values()];
+    if (JSON.stringify(lines) === written_lines) return;
+    await deps.session.set({ [BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY]: lines });
+    written_lines = JSON.stringify(lines);
   };
 
   // A part that fails its own check (over its cap) is removed, so the page reads nothing rather than an old copy.
@@ -431,6 +446,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       await deps.session.remove([...SNAPSHOT_PART_NAMES.map((part) => SNAPSHOT_PARTS[part].key), BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]);
       await surface_rows.clear();
       deps.surfaces_ended?.(undefined);
+      over_cap_lines.clear();
+      await write_over_cap_lines();
       return;
     }
     if (!(await deps.addons_on())) {
@@ -439,14 +456,24 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       deps.surfaces_ended?.(undefined);
     }
     for (const part of parts) {
-      const value = await deps.read_part[part]();
+      const read = await deps.read_part[part]();
+      const decoded_bytes = part === "keymap" && read !== undefined ? json_bytes(read) : undefined;
+      const too_big_line = decoded_bytes !== undefined && decoded_bytes > MAX_KEYMAP_DECODED_BYTES ? keymap_too_big_line(decoded_bytes) : undefined;
+      const value = part === "keymap" && read !== undefined && too_big_line === undefined ? await encode_keymap_value(read) : read;
       const snapshot: Snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, ...(value !== undefined && { value }), ...(part === "config" && surface_kinds_on.length > 0 && { surfaces: surface_kinds_on }) };
-      if (validate_snapshot(part, snapshot).ok) await deps.session.set({ [SNAPSHOT_PARTS[part].key]: snapshot });
+      const line = too_big_line ?? over_cap_line(part, snapshot);
+      if (line === undefined) over_cap_lines.delete(part);
+      else over_cap_lines.set(part, line);
+      if (too_big_line === undefined && validate_snapshot(part, snapshot).ok) await deps.session.set({ [SNAPSHOT_PARTS[part].key]: snapshot });
       else {
-        warn_if_over_cap(part, snapshot);
+        if (line !== undefined && !warned_over_cap.has(part)) {
+          warned_over_cap.add(part);
+          console.warn(`desertfox: ${line}`);
+        }
         await deps.session.remove(SNAPSHOT_PARTS[part].key);
       }
     }
+    await write_over_cap_lines();
   };
   const sync_parts = (parts: readonly SnapshotPart[]): Promise<void> => in_turn(() => write_parts(parts));
 
@@ -461,6 +488,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     window_removed,
     // Run at each background start. A setting change runs it too, through `storage_changed`.
     sync: () => sync_parts(SNAPSHOT_PART_NAMES),
+    // Resolves once every snapshot part is written for the stored config, so the snapshot warning lines are current. It queues behind a write that a publish already started, and its own write is a no-op for the lines when they are unchanged. With page code off the write only clears.
+    settled: () => sync_parts(SNAPSHOT_PART_NAMES),
     storage_changed(changes: Record<string, unknown>, area: string): void {
       if (area !== "local") return;
       // A settings change can turn the setting on or off, so it rewrites every part.

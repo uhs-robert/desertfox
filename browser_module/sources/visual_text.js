@@ -1,6 +1,8 @@
 // The text window of the visual feature: the text of a parent-process about: page as one string, so the web page's own motions (src/shared/text_motion.ts) run on it, and the way between its indexes and Firefox's selection.
 // The string reads as the page shows: text that does not show is left out, blanks collapse as the page renders them, and each block and <br> ends a line with "\n". A TreeWalker does not enter a shadow root, so the text of a shadow tree is not in the window: a motion steps over it, and a caret inside one does not move.
 // Firefox's caret is a boundary between two characters, and the web page's caret is the character after it. In visual mode the web page's selection takes both end characters, so a focus after the anchor is the boundary after the caret's character.
+import { after_base, base_start } from "../../src/shared/text_motion.ts";
+
 
 const SHOW_ALL = 0xffffffff;
 const ELEMENT_NODE = 1;
@@ -263,12 +265,12 @@ export function caret_of_boundary(text, boundary) {
 
 // The web cursor of a visual selection's boundaries: both end characters are in the selection.
 export function cursor_of_boundaries(text, anchor, focus) {
-  if (focus > anchor) return { anchor: clamp(text, anchor), caret: clamp(text, focus - 1) };
-  if (focus < anchor) return { anchor: clamp(text, anchor - 1), caret: clamp(text, focus) };
+  if (focus > anchor) return { anchor: clamp(text, anchor), caret: base_start(text, clamp(text, focus - 1)) };
+  if (focus < anchor) return { anchor: base_start(text, clamp(text, anchor - 1)), caret: clamp(text, focus) };
   return { anchor: clamp(text, focus), caret: clamp(text, focus) };
 }
 
-// The boundaries that select a web cursor: from before the earlier character to after the later one, the focus at the caret's side.
-export function boundaries_of_cursor({ anchor, caret }) {
-  return caret >= anchor ? { anchor, focus: caret + 1 } : { anchor: anchor + 1, focus: caret };
+// The boundaries that select a web cursor: from before the earlier character to after the later one, the focus at the caret's side. A character is a whole emoji or a base with its marks.
+export function boundaries_of_cursor(text, { anchor, caret }) {
+  return caret >= anchor ? { anchor, focus: after_base(text, caret) } : { anchor: after_base(text, anchor), focus: caret };
 }

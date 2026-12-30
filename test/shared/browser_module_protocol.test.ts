@@ -27,6 +27,7 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
+  bar_config_of,
   CHAT_PROMPTS,
   CHAT_REFUSAL_TEXTS,
   MAX_CHAT_TEXT_CHARS,
@@ -44,6 +45,10 @@ import {
   MAX_DEVTOOLS_KEY_ROWS,
   check_module_args,
   EXTENSION_TO_MODULE_KINDS,
+  LINE_KEYS_TAKE_KIND,
+  line_keys_of,
+  MAX_LINE_KEYS,
+  MAX_HISTORY_STEPS,
   MAX_ZOOM_TIMES,
   ZOOM_STEPS,
   MAX_HELLO_BYTES,
@@ -264,8 +269,8 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "tab_close.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop", "workspaces.read"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "context_menu.open", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "tab_close.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop", "workspaces.read", "vim_field.keys", "vim_field.end"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "chat_page.find", "chat_page.load", "chat_page.caret", "address_bar.open", "cmdline_panel.open", "cmdline_panel.take_keys", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "mode.start", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "context_menu.open", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "page_history.go", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -370,7 +375,9 @@ test("each snapshot part has its own check and cap, under the 512 KB ceiling", (
     assert.deepEqual(validate_snapshot(part, { v: V, value: good[part], later: 1 }), { ok: true, value: { v: V, value: good[part] } }, part);
     assert.deepEqual(validate_snapshot(part, { v: V }), { ok: true, value: { v: V } }, "every field but v is optional");
     for (const junk of [undefined, null, "x", [], { v: V + 1, value: good[part] }, { value: good[part] }, { v: V, value: 5 }]) assert.equal(validate_snapshot(part, junk).ok, false, `${part} ${JSON.stringify(junk)}`);
-    if (part === "keymap") for (const value of ["{}", { modes: {} }, { format_version: "1", modes: {} }, { format_version: 1, modes: [] }, { format_version: 1, modes: {}, site_rules: {} }]) assert.equal(validate_snapshot(part, { v: V, value }).ok, false, JSON.stringify(value));
+    // Only the keymap holds text: its encoded form, checked again once decoded.
+    assert.equal(validate_snapshot(part, { v: V, value: "{}" }).ok, part === "keymap", `${part} text`);
+    if (part === "keymap") for (const value of [{ modes: {} }, { format_version: "1", modes: {} }, { format_version: 1, modes: [] }, { format_version: 1, modes: {}, site_rules: {} }]) assert.equal(validate_snapshot(part, { v: V, value }).ok, false, JSON.stringify(value));
     assert.equal(validate_snapshot(part, { v: V, value: good[part], pad: "p".repeat(SNAPSHOT_PARTS[part].max_bytes) }).ok, false, `${part} over its cap`);
   }
   assert.equal(validate_snapshot("theme", { v: V, value: { dark: {} } }).ok, false);
@@ -423,6 +430,21 @@ test("the bar theme needs both schemes with every role as a color, else it is le
     const checked = validate_module_state(state({ bar_theme }));
     assert.ok(checked.ok && checked.value.bar_theme === undefined, JSON.stringify(bar_theme));
   }
+});
+
+test("the strip section roles are kept only when they are colors", () => {
+  const strip = { bg_mantle: "#141c24", selection: "#1e2a38", fg_muted: "#8a96a3" };
+  const kept = validate_module_state(state({ bar_theme: { dark: { ...COLORS, ...strip }, light: { ...COLORS, ...strip, selection: "red; x", fg_muted: undefined } } }));
+  assert.ok(kept.ok);
+  assert.deepEqual(kept.value.bar_theme, { dark: { ...COLORS, ...strip }, light: { ...COLORS, bg_mantle: "#141c24" } });
+});
+
+test("the bar look is kept when it is a known name and dropped otherwise", () => {
+  const config = { left: ["mode"], right: [], border: "none" };
+  assert.deepEqual(bar_config_of({ ...config, look: "strip" }), { ...config, look: "strip" });
+  assert.deepEqual(bar_config_of({ ...config, look: "bar" }), { ...config, look: "bar" });
+  assert.deepEqual(bar_config_of({ ...config, look: "neon" }), config);
+  assert.deepEqual(bar_config_of(config), config);
 });
 
 test("the toast role colors are kept only when they are colors, and each optional role is checked alone", () => {
@@ -786,11 +808,10 @@ test("a which-key hint panel rides along when it is valid, and a bad one leaves 
   }
 });
 
-test("the table's media panel is kept, and a bad one refuses the table", () => {
-  const media = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
-  assert.deepEqual(which_key_table_of({ ...WHICH_KEY, media })?.media, media);
-  assert.equal(which_key_table_of({ ...WHICH_KEY, media: { title: ["keys"], rows: [{ keys: "l", command: "x\u202ey" }] } }), undefined);
-  assert.equal(which_key_table_of({ ...WHICH_KEY, media: "keys" }), undefined);
+test("the media mode's root list in keymap_modes is kept, and a bad one refuses the table", () => {
+  const root = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
+  assert.deepEqual(which_key_table_of({ ...WHICH_KEY, keymap_modes: { media: { panels: {}, root } } })?.keymap_modes?.media, { panels: {}, root });
+  assert.equal(which_key_table_of({ ...WHICH_KEY, keymap_modes: { media: { panels: {}, root: { title: ["keys"], rows: [{ keys: "l", command: "x\u202ey" }] } } } }), undefined);
 });
 
 test("a which-key table with a delay of 0 is kept, for the root list alone", () => {
@@ -965,7 +986,19 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "cmdline_keys" && feature !== "strip_line_hold" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
+  assert.equal(has_hello_feature(checked_hello({ level: 25 }), "vim_field"), false, "level 26 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 26 }), "vim_field"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 26, off: ["vim-field"] }), "vim_field"), false, "a failed vim field part turns it off");
+  assert.equal(has_hello_feature(checked_hello({ level: 24 }), "cmdline_escape"), false, "level 25 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 25 }), "cmdline_escape"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 25, off: ["devtools"] }), "cmdline_escape"), true, "a failed DevTools part leaves it on");
+  assert.equal(has_hello_feature(checked_hello({ level: 27 }), "cmdline_keys"), false, "level 28 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 28 }), "cmdline_keys"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 28 }), "strip_line_hold"), false, "level 29 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 29 }), "strip_line_hold"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 26 }), "history_jump"), false, "level 27 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 27 }), "history_jump"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -984,6 +1017,19 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES["chrome-hints"].hint_context_menu - 1 }), "hint_context_menu"), false);
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES.zoom.pdf_zoom - 1 }), "pdf_zoom"), false, "the level before its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES.zoom.pdf_zoom }), "pdf_zoom"), true);
+  const bar_vim_level = MODULE_FEATURES.statusbar.bar_vim;
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level - 1 }), "bar_vim"), false, "an older module is not asked for the vim parts");
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level }), "bar_vim"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level, off: ["statusbar"] }), "bar_vim"), false, "with the bar off there is no bar to draw them");
+  const replace_level = MODULE_FEATURES.statusbar.bar_vim_replace;
+  assert.equal(has_hello_feature(checked_hello({ level: replace_level - 1 }), "bar_vim_replace"), false, "an older module is sent vim_insert for Replace");
+  assert.equal(has_hello_feature(checked_hello({ level: replace_level }), "bar_vim_replace"), true);
+  const block_level = MODULE_FEATURES.statusbar.bar_vim_block;
+  assert.equal(has_hello_feature(checked_hello({ level: block_level - 1 }), "bar_vim_block"), false, "an older module is sent vim_visual for block visual");
+  assert.equal(has_hello_feature(checked_hello({ level: block_level }), "bar_vim_block"), true);
+  const strip_level = MODULE_FEATURES.statusbar.bar_strip;
+  assert.equal(has_hello_feature(checked_hello({ level: strip_level - 1 }), "bar_strip"), false, "an older module draws the flat bar");
+  assert.equal(has_hello_feature(checked_hello({ level: strip_level }), "bar_strip"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
@@ -1071,6 +1117,9 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   for (const bad of ["j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["j"] }], [{ keys: [], kind: "move" }], [{ keys: ["g", "g", "g"], kind: "move" }], [{ keys: ["two words"], kind: "move" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], Array.from({ length: MAX_TAB_RANGE_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], kind: "move" }))]) {
     assert.equal(tab_range_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 60));
   }
+  const marked = [{ keys: ["g", "a"], kind: "act", line: true }];
+  assert.deepEqual(tab_range_keys_of(marked), marked);
+  for (const line of [false, 1, "true", null]) assert.deepEqual(tab_range_keys_of([{ ...marked[0], line }]), [{ keys: ["g", "a"], kind: "act" }], `a line of ${JSON.stringify(line)} is no mark and costs no row`);
   const kept = validate_module_state(state({ tab_range_keys: rows }));
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
@@ -1125,6 +1174,19 @@ test("the Space toggle needs a hello that says both hint_links and rapid_toggle"
   assert.equal(module_toggles_rapid(undefined), false);
 });
 
+test("mode.start names a tab and one mode the module enters itself, and only the extension may send it", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "s1", kind: "mode.start", args, sent_at: 1 }, EXTENSION_TO_MODULE_KINDS).ok;
+  for (const mode of ["caret", "visual", "visual_line", "insert", "ignore"]) assert.equal(ask({ tab_id: 3, mode }), true, mode);
+  for (const mode of ["item", "item_visual", "normal", "", 3, undefined]) assert.equal(ask({ tab_id: 3, mode }), false, String(mode));
+  assert.equal(ask({ mode: "caret" }), false, "no tab");
+  assert.equal(ask({ tab_id: 3, mode: "caret", extra: 1 }), true, "an unknown field is ignored");
+  assert.equal(validate_message({ v: V, id: "s2", kind: "mode.start", args: { tab_id: 3, mode: "caret" }, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS).ok, false, "a page or the module cannot send it");
+  assert.equal(EXTENSION_TO_MODULE_KINDS["mode.start"]!.reply, true);
+  assert.equal(has_hello_feature(hello_of({ level: 16 }), "mode_start"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 17 }), "mode_start"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 17, off: ["commands"] }), "mode_start"), false);
+});
+
 test("page_hints.start_line names a tab and nothing else, and only the extension may send it", () => {
   const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "l1", kind: "page_hints.start_line", args, sent_at: 1 }, EXTENSION_TO_MODULE_KINDS);
   assert.ok(ask({ tab_id: 3 }).ok);
@@ -1164,6 +1226,16 @@ test("the media refusals are the media notices of the warning kind", () => {
   assert.equal(refusal_text_of(notice_refusal("media_no_video")), "No video on this page");
   assert.equal(refusal_text_of("notice:nothing"), "notice:nothing", "an unknown id stays as it came");
   assert.equal(refusal_text_of("No mark a"), "No mark a");
+});
+
+test("page_history.go takes a signed whole number of steps that is not 0 and at most MAX_HISTORY_STEPS either way, and nothing else crosses", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "h1", kind: "page_history.go", args: { tab_id: 4, steps: 3, ...args } }, EXTENSION_TO_MODULE_KINDS);
+  for (const steps of [1, -1, 3, -3, MAX_HISTORY_STEPS, -MAX_HISTORY_STEPS]) assert.ok(ask({ steps }).ok, String(steps));
+  for (const steps of [0, -0, 1.5, MAX_HISTORY_STEPS + 1, -MAX_HISTORY_STEPS - 1, Infinity, -Infinity, NaN, "3", null, undefined]) assert.equal(ask({ steps }).ok, false, String(steps));
+  for (const tab_id of [1.5, "4", null, undefined]) assert.equal(ask({ tab_id }).ok, false, String(tab_id));
+  const checked = ask({ index: 0, url: "https://example.com/" });
+  assert.ok(checked.ok);
+  assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, steps: 3 });
 });
 
 test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TIMES, and nothing else crosses", () => {
@@ -1210,4 +1282,69 @@ test("ai_chat.ask takes a listed prompt and plain text of at most 8192 character
   // Four-byte characters and a line break on every second character are the largest message the kind allows.
   const widest = validate_message({ v: V, id: "m1", kind: "ai_chat.ask", args: { prompt: "summarize", text: "\u{1f600}".repeat(MAX_CHAT_TEXT_CHARS) } }, EXTENSION_TO_MODULE_KINDS);
   assert.equal(widest.ok, true, "a text of four-byte characters went over the size cap");
+});
+
+test("mode.caret takes an optional keep, and only a module of the caret_keep level says the feature", () => {
+  assert.ok(check_module_args("mode.caret", {}).ok);
+  assert.deepEqual(check_module_args("mode.caret", { keep: 1 }), { ok: true, value: { keep: 1 } });
+  assert.equal(check_module_args("mode.caret", { keep: "selection" }).ok, false);
+  assert.equal(has_hello_feature(hello_of({ level: 15 }), "caret_keep"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 16 }), "caret_keep"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 16, off: ["visual"] }), "caret_keep"), false);
+});
+
+test("an insert row may carry `keys`, 2 to 4 tokens of a sequence, and a one-token `keys` reads as `key`", () => {
+  assert.deepEqual(insert_keys_of([{ keys: ["j", "k"], id: "mode.escape" }, { keys: ["<A-x>"], id: "help.whichkey" }, { key: "<Escape>", id: "mode.escape" }]), [{ keys: ["j", "k"], id: "mode.escape" }, { key: "<A-x>", id: "help.whichkey" }, { key: "<Escape>", id: "mode.escape" }]);
+  assert.equal(insert_keys_of([{ keys: ["a", "b", "c", "d"], id: "mode.escape" }])?.length, 1);
+  assert.deepEqual(insert_keys_of([{ keys: ["j", "k"], id: "register.paste" }]), [], "a paste row has no sequence form, and is skipped");
+});
+
+test("a bad sequence row drops the whole insert table: too long, an empty list, a bad token, both shapes, an equal path or one that begins another", () => {
+  const good = { key: "<Escape>", id: "mode.escape" };
+  for (const bad of [{ keys: ["a", "b", "c", "d", "e"], id: "mode.escape" }, { keys: [], id: "mode.escape" }, { keys: ["j", "a b"], id: "mode.escape" }, { keys: ["j", 5], id: "mode.escape" }, { keys: "jk", id: "mode.escape" }, { key: "j", keys: ["j", "k"], id: "mode.escape" }]) {
+    assert.equal(insert_keys_of([good, bad]), undefined, JSON.stringify(bad));
+  }
+  assert.equal(insert_keys_of([{ keys: ["j", "k"], id: "mode.escape" }, { keys: ["j", "k"], id: "help.whichkey" }]), undefined, "an equal path");
+  assert.equal(insert_keys_of([{ key: "j", id: "mode.escape" }, { keys: ["j", "k"], id: "mode.escape" }]), undefined, "j begins jk");
+  assert.equal(insert_keys_of([{ keys: ["j", "k", "l"], id: "mode.escape" }, { keys: ["j", "k"], id: "mode.escape" }]), undefined, "jk begins jkl");
+});
+
+test("insert_timeout_ms is a whole number of milliseconds up to the timeoutlen cap, and absent when timeout is off or the number is bad", () => {
+  const base = { v: V, enabled: true, keys: [], tabs: {} };
+  const read = (patch: Record<string, unknown>) => {
+    const checked = validate_module_state({ ...base, ...patch });
+    return checked.ok ? checked.value.insert_timeout_ms : "refused";
+  };
+  assert.equal(read({ insert_timeout_ms: 1000 }), 1000);
+  assert.equal(read({ insert_timeout_ms: 0 }), 0);
+  assert.equal(read({}), undefined, "timeout off leaves the field out");
+  for (const bad of [-1, 10001, 1.5, "1000", null]) assert.equal(read({ insert_timeout_ms: bad }), undefined, String(bad));
+});
+
+test("only a module of level 19 with its commands part says insert_seq", () => {
+  assert.equal(has_hello_feature(hello_of({ level: 18 }), "insert_seq"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 19 }), "insert_seq"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 19, off: ["commands"] }), "insert_seq"), false);
+});
+
+test("cmdline_panel.take_keys names its panel by key alone, and its answer is a capped list of key tokens or none at all", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: LINE_KEYS_TAKE_KIND, args }, EXTENSION_TO_MODULE_KINDS).ok;
+  assert.equal(ask({ panel: "0f8fad5b-d9cb-469f-a165-70867728950e" }), true);
+  for (const panel of [undefined, "", 7, "cmdline.html"]) assert.equal(ask({ panel }), false, String(panel));
+  assert.deepEqual(line_keys_of("a <Enter> <C-w> \u00e9"), ["a", "<Enter>", "<C-w>", "\u00e9"]);
+  for (const bad of [undefined, "", "a  b", " a", "a\u0007 b", "a\u202e", `<${"x".repeat(30)}>`, "a\nb"]) assert.deepEqual(line_keys_of(bad), [], JSON.stringify(bad));
+  const full = Array.from({ length: MAX_LINE_KEYS }, () => "<CS-ArrowRight>");
+  assert.equal(line_keys_of(full.join(" ")).length, MAX_LINE_KEYS);
+  assert.deepEqual(line_keys_of([...full, "a"].join(" ")), []);
+  assert.ok(reply_fits({ v: V, reply_to: "m1", ok: true, value: full.join(" ") }, EXTENSION_TO_MODULE_KINDS[LINE_KEYS_TAKE_KIND]!), "a full hold fits its answer");
+});
+
+test("cmdline_panel.open takes an optional place, and the hello feature that gates it starts at level 20", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "cmdline_panel.open", args }, EXTENSION_TO_MODULE_KINDS);
+  assert.deepEqual(ask({ tab_id: 7 }), { ok: true, value: { v: V, id: "m1", kind: "cmdline_panel.open", args: { tab_id: 7 } } });
+  assert.deepEqual(ask({ tab_id: 7, strip: 1, place: "center" }), { ok: true, value: { v: V, id: "m1", kind: "cmdline_panel.open", args: { tab_id: 7, strip: 1, place: "center" } } });
+  assert.equal(ask({ tab_id: 7, place: 3 }).ok, false);
+  assert.equal(has_hello_feature(hello_of({ level: 19 }), "cmdline_place"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 20 }), "cmdline_place"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 20, off: ["devtools"] }), "cmdline_place"), true, "a failed DevTools part leaves the place on");
 });

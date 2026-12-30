@@ -106,9 +106,9 @@ export async function page_keymap_for(storage: KeymapStorage, addresses: readonl
 }
 
 // A string, not the object: the structured clone of the whole tree cost the page about 11 ms, and `JSON.parse` of the string costs a few.
-export const read_keymap_reply = async (storage: KeymapStorage, addresses: readonly (string | undefined)[], recording?: string, join?: () => Promise<JoinMode | undefined>, bar = false): Promise<string | undefined> => {
+export const read_keymap_reply = async (storage: KeymapStorage, addresses: readonly (string | undefined)[], recording?: string, join?: () => Promise<JoinMode | undefined>, bar = false, cut?: (key: string, value: unknown) => unknown): Promise<string | undefined> => {
   const reply = await page_keymap_for(storage, addresses, recording, join, bar);
-  return reply && JSON.stringify(reply);
+  return reply && JSON.stringify(reply, cut);
 };
 
 // The setting values of a site row that the page resolver reads: `frame_site_values_for` is asked for these names only.

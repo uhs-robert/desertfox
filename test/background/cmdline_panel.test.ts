@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line, PANEL_FRAME_ID, SURFACE_LINE_CONNECT_MS } from "../../src/background/cmdline_panel.ts";
+import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line, NO_VIM_IN_FIND_LINE, NO_VIM_NEEDS_MODULE, PANEL_FRAME_ID, SURFACE_LINE_CONNECT_MS } from "../../src/background/cmdline_panel.ts";
 import type { CmdlinePanelDeps, LinePort, PanelTab } from "../../src/background/cmdline_panel.ts";
-import { is_other_addon_page } from "../../src/background/text_origin.ts";
+import { is_other_addon_page, other_addon_origin_of } from "../../src/background/text_origin.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { CmdlineOpened } from "../../src/shared/messages/content.ts";
+import type { Placement } from "../../src/shared/ui_style_placement.ts";
 
 const ID = "desertfox@test";
 const PAGE = "moz-extension://me/cmdline.html";
@@ -15,7 +16,7 @@ const LOCKED_TAB: PanelTab = { tab_id: 7, window_id: 2, incognito: false, url: "
 type Answer = { ok: true; value?: string } | { ok: false; error: string };
 const opened_with = (key: string, typed = ""): Answer => ({ ok: true, value: JSON.stringify({ key, typed }) });
 
-function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean } = {}) {
+function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean; place?: Placement; takes_place?: boolean; read_fails?: boolean; keeps_escape?: boolean | Error; holds_keys?: boolean | Error } = {}) {
   const store = new Map<string, unknown>();
   const calls: unknown[] = [];
   // What reached the frame of a surface, in order.
@@ -34,9 +35,23 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     extension_id: ID,
     page_url: PAGE,
     is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://me/"),
+    addon_origin_of: (address) => other_addon_origin_of(address, "moz-extension://me/"),
+    module_keeps_escape: async () => {
+      if (options.keeps_escape instanceof Error) throw options.keeps_escape;
+      return options.keeps_escape ?? true;
+    },
+    module_holds_keys: async () => {
+      if (options.holds_keys instanceof Error) throw options.holds_keys;
+      return options.holds_keys ?? true;
+    },
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
+    read_place: async () => {
+      if (options.read_fails) throw new Error("storage went away");
+      return options.place ?? "bottom";
+    },
+    module_takes_place: async () => options.takes_place ?? true,
     call: async (kind, args) => (calls.push([kind, args]), answers.shift() ?? opened_with(KEY)),
-    open_line: async (tab, frame_id, mode) => (line_tabs.push(tab), lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
+    open_line: async (tab, frame_id, mode) => (line_tabs.push(tab), lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id, vim_on_escape: true } as unknown as CmdlineOpened),
     push: async (frame_id, id, args) => {
       pushed.push([frame_id, id, args]);
       if (options.push_fails) throw new Error("the page went away");
@@ -49,7 +64,7 @@ test("open asks the module with the tab id only, then records the panel at its p
   const { panel, store, calls } = make({ answers: [opened_with(KEY, "u\u0007x")] });
   assert.equal(await panel.open(7, "open "), true);
   assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
-  assert.deepEqual(store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "normal", text: "open ux", url: PANEL.url, opened: false });
+  assert.deepEqual(store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "normal", text: "open ux", url: PANEL.url, opened: false, place: "bottom" });
   const long = make({ answers: [opened_with(KEY, "y".repeat(500))] });
   await long.panel.open(7, "");
   assert.equal((long.store.get(CMDLINE_PANEL_STORAGE_KEY) as { text: string }).text.length, 64);
@@ -251,7 +266,7 @@ test("a surface's line opens over its tab as a strip line does, from another add
   const { answer, opened, port } = await surface_line(made, { text: "set\u0007 ", search: "backward" });
   assert.deepEqual(answer, { ok: true });
   assert.deepEqual(made.calls, [["cmdline_panel.open", { tab_id: 7, strip: 1 }]], "the focus goes back to the panel, as to a strip item");
-  assert.deepEqual(made.store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "find_backward", text: "set ", url: PANEL.url, opened: true, from_addon: true, surface_line: { frame: SURFACE_FRAME, line: LINE_ID } });
+  assert.deepEqual(made.store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "find_backward", text: "set ", url: PANEL.url, opened: true, place: "bottom", from_addon: true, surface_line: { frame: SURFACE_FRAME, line: LINE_ID } });
   assert.equal(opened?.surface, true);
   assert.equal(port.disconnected, false);
   assert.equal((await made.panel.asker_of(PANEL))?.from_addon, true, "its line keeps no history");
@@ -353,4 +368,140 @@ test("the line of a locked page opens with the store id of its tab, which marks 
   assert.equal(await panel.open(7, ""), true);
   await panel.opened({ id: ID, url: PANEL.url });
   assert.equal(line_tabs[0]?.cookieStoreId, "firefox-container-2");
+});
+
+test("a line asks the module for the place the style gives it, and the page claiming the record hears the same place", async () => {
+  for (const place of ["top", "center"] as const) {
+    const { panel, calls } = make({ place });
+    assert.equal(await panel.open(7, ""), true);
+    assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7, place }]], place);
+    assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, place);
+  }
+  const bottom = make({ place: "bottom" });
+  await bottom.panel.open(7, "");
+  assert.deepEqual(bottom.calls, [["cmdline_panel.open", { tab_id: 7 }]], "the bottom is the module's default, so no arg");
+  const strip = make({ place: "center" });
+  await strip.panel.open(7, "", "normal", false, true);
+  assert.deepEqual(strip.calls, [["cmdline_panel.open", { tab_id: 7, strip: 1, place: "center" }]]);
+});
+
+test("a find line, the strip find line included, stays at the bottom whatever the place", async () => {
+  for (const mode of ["find_forward", "find_backward", "strip_find"]) {
+    const { panel, calls } = make({ place: "center" });
+    await panel.open(7, "", mode);
+    assert.deepEqual(calls.map((call) => (call as [string, { place?: string }])[1].place), [undefined], mode);
+    assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, "bottom", mode);
+  }
+});
+
+test("a module older than level 20 gets no place arg, and its line is recorded at the bottom", async () => {
+  const { panel, calls } = make({ place: "center", takes_place: false });
+  assert.equal(await panel.open(7, ""), true);
+  assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
+  assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, "bottom", "the page draws for the bottom the module used");
+});
+
+test("a failed read of the place opens the line at the bottom", async () => {
+  const { panel, calls } = make({ place: "top", read_fails: true });
+  assert.equal(await panel.open(7, ""), true);
+  assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
+});
+
+test("vim mode in the panel needs a module that keeps Escape from closing it, and a module that cannot say so is an older module", async () => {
+  for (const [why, keeps_escape, no_vim] of [["says it", true, undefined], ["does not say it", false, NO_VIM_NEEDS_MODULE], ["has no hello", new Error("no hello"), NO_VIM_NEEDS_MODULE]] as const) {
+    const { panel } = make({ answers: [opened_with(KEY)], keeps_escape });
+    await panel.open(7, "");
+    const opened = await panel.opened(PANEL);
+    assert.equal(opened?.no_vim, no_vim, why);
+    assert.equal(opened?.vim_on_escape, no_vim === undefined, `${why}: the setting reaches the page only where vim mode can start`);
+  }
+});
+
+test("a find line of the strip, or of another add-on's panel, keeps Escape as its end, and a plain search line or a surface's colon line does not", async () => {
+  const asked = async (mode: string, surface?: boolean) => {
+    const { panel } = make({ answers: [opened_with(KEY)] });
+    if (surface) {
+      const opening = panel.open_for_surface(7, -3, { remote_id: "l1", ...(mode === "normal" ? {} : { search: mode === "find_forward" ? "forward" : "backward" }) });
+      await new Promise((resolve) => setImmediate(resolve));
+      const opened = await panel.opened(PANEL);
+      panel.connect_line({ sender: PANEL, disconnect: () => undefined, onDisconnect: { addListener: () => undefined } });
+      await opening;
+      return opened;
+    }
+    await panel.open(7, "", mode);
+    return panel.opened(PANEL);
+  };
+  assert.equal((await asked("strip_find"))?.no_vim, NO_VIM_IN_FIND_LINE);
+  assert.equal((await asked("find_forward", true))?.no_vim, NO_VIM_IN_FIND_LINE);
+  assert.equal((await asked("find_backward", true))?.vim_on_escape, false);
+  assert.equal((await asked("find_forward"))?.no_vim, undefined);
+  assert.equal((await asked("normal", true))?.no_vim, undefined);
+  assert.equal((await asked("normal"))?.vim_on_escape, true);
+});
+
+test("the panel's record keeps the origin of the add-on whose page it opened over, and its asker names it", async () => {
+  const vault: PanelTab = { tab_id: 8, window_id: 2, incognito: true, url: "moz-extension://vault/list.html#/item", index: 2 };
+  const { panel, store } = make({ answers: [opened_with(KEY), opened_with(KEY)], tabs: [LOCKED_TAB, vault] });
+  await panel.open(8, "");
+  assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { addon?: string }).addon, "moz-extension://vault");
+  await panel.opened(PANEL);
+  assert.deepEqual(await panel.asker_of(PANEL), { tab_id: 8, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: true, from_addon: true, addon: "moz-extension://vault" });
+  await panel.open(7, "");
+  assert.equal("addon" in (store.get(CMDLINE_PANEL_STORAGE_KEY) as object), false, "a locked page of the browser has no add-on");
+  await panel.opened(PANEL);
+  assert.deepEqual(await panel.asker_of(PANEL), { tab_id: 7, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: false });
+});
+
+test("a line over a tab that shows an add-on's page records that add-on, and a surface line records the one its page code named or none, not the context tab's", async () => {
+  const other: PanelTab = { ...LOCKED_TAB, url: "moz-extension://other/page.html" };
+  const none = make({ answers: [opened_with(KEY)], tabs: [other] });
+  await none.panel.open(7, "", "normal", true);
+  assert.equal((none.store.get(CMDLINE_PANEL_STORAGE_KEY) as { addon?: string }).addon, "moz-extension://other", "the router says the text is an add-on's and the tab shows it");
+  const unnamed = make({ answers: [opened_with(KEY)], tabs: [other] });
+  const unnamed_opening = unnamed.panel.open_for_surface(7, -3, { remote_id: "l2" });
+  await new Promise((resolve) => setImmediate(resolve));
+  await unnamed.panel.opened(PANEL);
+  unnamed.panel.connect_line({ sender: PANEL, disconnect: () => undefined, onDisconnect: { addListener: () => undefined } });
+  await unnamed_opening;
+  assert.equal("addon" in (unnamed.store.get(CMDLINE_PANEL_STORAGE_KEY) as object), false, "a surface that names none leaves none, not the context tab's add-on");
+  const { panel, store } = make({ answers: [opened_with(KEY)], tabs: [other] });
+  const opening = panel.open_for_surface(7, -3, { remote_id: "l1" }, "moz-extension://vault");
+  await new Promise((resolve) => setImmediate(resolve));
+  await panel.opened(PANEL);
+  panel.connect_line({ sender: PANEL, disconnect: () => undefined, onDisconnect: { addListener: () => undefined } });
+  await opening;
+  assert.deepEqual(await panel.asker_of(PANEL), { tab_id: 7, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: false, from_addon: true, addon: "moz-extension://vault" });
+  assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { addon?: string }).addon, "moz-extension://vault");
+});
+
+test("the panel's page gets the held keys of its own panel, asked for by that panel's key, and no other page gets any", async () => {
+  const { panel, calls } = make({ answers: [opened_with(KEY), { ok: true, value: "a <Enter> <C-w>" }, { ok: true, value: "" }] });
+  await panel.open(7, "");
+  assert.deepEqual(await panel.take_keys(PANEL), [], "before the page took its line");
+  assert.equal((await panel.opened(PANEL))?.holds_keys, true);
+  for (const other of [{ id: ID, url: `${PAGE}?panel=${OTHER_KEY}` }, { ...PANEL, id: "other@addon" }, { ...PANEL, tab: { id: 7, windowId: 2 } }]) assert.deepEqual(await panel.take_keys(other), []);
+  assert.equal(calls.length, 1, "a page that is not the panel's reached the module");
+  assert.deepEqual(await panel.take_keys(PANEL), ["a", "<Enter>", "<C-w>"]);
+  assert.deepEqual(calls[1], ["cmdline_panel.take_keys", { panel: KEY }]);
+  assert.deepEqual(await panel.take_keys(PANEL), [], "the module gives the keys once");
+});
+
+test("a refusal, a bad token or too many tokens give the line no held keys", async () => {
+  const bad: Answer[] = [{ ok: false, error: "That command line is not open" }, { ok: true }, { ok: true, value: "a  b" }, { ok: true, value: "a \u0007" }, { ok: true, value: Array(65).fill("a").join(" ") }];
+  for (const answer of bad) {
+    const { panel } = make({ answers: [opened_with(KEY), answer] });
+    await panel.open(7, "");
+    await panel.opened(PANEL);
+    assert.deepEqual(await panel.take_keys(PANEL), [], JSON.stringify(answer).slice(0, 60));
+  }
+});
+
+test("the page is told to ask for held keys only with a module that holds them", async () => {
+  for (const holds_keys of [false, new Error("no hello")]) {
+    const { panel } = make({ answers: [opened_with(KEY, "ab")], holds_keys });
+    await panel.open(7, "");
+    const opened = await panel.opened(PANEL);
+    assert.equal(opened?.holds_keys, undefined);
+    assert.equal(opened?.text, "ab", "an older module's text still starts the line");
+  }
 });

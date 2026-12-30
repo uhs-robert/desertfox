@@ -15,6 +15,7 @@ const ENTRIES_WITHOUT_REGISTRY = {
   cmdline_settings: "src/cmdline/setting_completion_chunk.ts",
   cmdline_finder: "src/cmdline/finder_chunk.ts",
   cmdline_list: "src/cmdline/list_ops_chunk.ts",
+  cmdline_vim: "src/cmdline/vim_chunk.ts",
   find_worker: "src/background/find_worker.ts",
   help: "src/help/main.ts",
   newtab: "src/newtab/main.ts",

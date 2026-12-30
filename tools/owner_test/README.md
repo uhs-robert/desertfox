@@ -3,7 +3,7 @@
 Opens a real Firefox window on the maintainer's desktop with one worktree's build, so the maintainer can test by hand. Each worktree has its own window, profile and state, keyed by the worktree path. Two worktrees never touch each other's window.
 
 ```
-just owner-test [worktree] [':set name value']... [--installed-host] [--empty-config]   # build, then open (replaces this worktree's own window)
+just owner-test [worktree] [':set name value']... [--installed-host] [--empty-config] [--module]   # build, then open (replaces this worktree's own window)
 just owner-test-reload [worktree]                   # rebuild and reload in place
 just owner-test-status [worktree]                   # build, host path and config folder the window uses
 just owner-test-close [worktree]                    # stop the window and delete its profile, private HOME and scratch config
@@ -17,6 +17,7 @@ By default a window runs the worktree's own `host/desertfox-host` against a scra
 
 - `--installed-host` runs the installed host and the real config, as the window did before.
 - `--empty-config` starts the scratch config empty, for clean-install tests. It has no meaning with `--installed-host`.
+- `--module` loads the installed browser module in the window. The skill `.claude/skills/owner-test/SKILL.md` says what it needs.
 - Each window gets a private `HOME` with its own native-messaging manifest. The XDG base folders stay the real ones, so GTK theme and fonts carry over. Other native hosts do not run in the window, and neither does the desktop bridge, so the `desertfox` command line does not reach it. Use `--installed-host` to test the bridge.
 
 ## How it works
@@ -28,7 +29,7 @@ By default a window runs the worktree's own `host/desertfox-host` against a scra
 - `process_guard.ts`: a recorded pid counts only while its start ticks (field 22 of `/proc/<pid>/stat`) still match, so a recycled pid is never signalled.
 - `close.ts`: stops the processes, then deletes the profile, private HOME and scratch config only when the state names the exact folders its own worktree maps to under the owner-test cache root.
 - `host_env.ts`: the private HOME manifest (same name, description and extension id as `host/install.sh`), the scratch config copy (links are followed, so a host write never reaches a linked real file), the env the window gets, and the status report of the host in use.
-- `profile.ts`: the profile `user.js`, seeded from `test/key/user.js` with the new tab, start page and notification lines dropped.
+- `profile.ts`: the profile `user.js`, seeded from `test/key/user.js` with the new tab, start page, notification and password lines dropped.
 - `hints.ts`: checks each `:set` hint against the settings table, so a typo fails at open time.
 - `web_ext.ts`: the web-ext arguments and the manifest stamp. `--verbose` makes the web-ext log say why Firefox closed.
 - `probe.ts`: judges the debugger's answer. The system policy pins a signed beta under the same add-on id, so only a temporary install with this build's stamp counts.

@@ -77,7 +77,7 @@ export const BINDINGS = {
   find_back: { mode: "normal", id: "find.open", args: { direction: "backward" } },
   next: { mode: "normal", id: "find.next", args: {}, test: () => true },
   previous: { mode: "normal", id: "find.prev", args: {}, test: () => true },
-  caret: { mode: "normal", id: "mode.set", args: { mode: "caret" } },
+  caret: { mode: "normal", id: "mode.set", args: { mode: "caret" }, test: (args) => args.mode === "caret" },
   caret_at_text: { mode: "normal", id: "hint.run", args: { action: "caret", filter: "prose" } },
   visual_at_text: { mode: "normal", id: "hint.run", args: { action: "visual", filter: "prose" } },
   // Looked up in caret mode, because the sentence follows entering caret mode and `v` there starts visual mode.
@@ -103,6 +103,7 @@ export const BINDINGS = {
   help: { mode: "normal", id: "help.open", args: {} },
   settings_page: { mode: "normal", id: "help.open", args: { name: "settings" } },
   // Host features: the keys follow the keymap like the rest, so a rebind never leaves this section wrong.
+  vim_enter: { mode: "insert", id: "vim.enter", args: {} },
   edit_external: { mode: "insert", id: "text.edit_external", args: {} },
   reload: { mode: "normal", id: "config.reload", args: {} },
   find_anything: { mode: "normal", id: "open.anything", args: {} },

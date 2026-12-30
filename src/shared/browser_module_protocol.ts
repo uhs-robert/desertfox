@@ -2,19 +2,21 @@
 // The extension writes the state and reads the hello, both in its own `storage.session`. The module is a thin executor: it receives only typed rows (a fixed command id with checked args) and never code, selectors or URLs.
 // The module file holds a copy of the names and the version, and a test keeps the copy equal to this file.
 
+import { best_effort } from "./swallow.ts";
 import { copied_chars_text } from "./ui/plain_notice.ts";
-import { MODES } from "./command.ts";
-import type { Mode } from "./command.ts";
+import { MODES, VIM_BADGE_MODES } from "./command.ts";
+import type { BadgeMode, Mode, VimBadgeMode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
 import { BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY } from "./config/storage_keys.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
 import { clock } from "./media.ts";
 import { GRAB_STEPS_PX } from "./grab_steps.ts";
+import { BUNDLE_NAMES } from "./bundles.ts";
 import { UI_STYLE_NAMES } from "./ui_style_names.ts";
 import type { UiStyleName } from "./ui_style_names.ts";
 import { is_window_chord } from "./keys/window_chord.ts";
@@ -27,6 +29,8 @@ export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
 // The three keys sit in `config/storage_keys.ts` with the others: the state (the extension writes it while the setting is on, the module reads it), the hello (the module writes it, the extension reads it) and the status (what became of the last hello, for the settings page). The module also writes the from-module message list, below. These two are all that the module sends.
 export { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY } from "./config/storage_keys.ts";
 
+// The most plain JSON a keymap may inflate to (4 MiB, written as a plain literal: the module bundle step of tools/build_browser_module.ts keeps an unused `4 * 1024 * 1024` in desertfox-commands.js and drops the literal). The cap on the encoded text alone lets a gzip bomb fill a locked page's memory, so the reader stops here and the writer drops a keymap over it.
+export const MAX_KEYMAP_DECODED_BYTES = 4_194_304;
 export const MAX_KEY_ROWS = 32;
 // The rows of the strip's range table (`tab_range_keys`). It holds every action key and a row per container key, so it outgrew MAX_KEY_ROWS. A module reads this many when its hello says `strip_range_rows`.
 export const MAX_TAB_RANGE_ROWS = 64;
@@ -54,7 +58,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "document_uuid" | "bundle" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "start_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times" | "history_steps" | "vim_field_place" | "vim_field_op" | "vim_field_keys" | "vim_field_text";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -75,12 +79,16 @@ export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs
 export const MAX_ADDON_ID_CHARS = 128;
 export const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
 export const is_addon_id = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+// The id Firefox gives a document (`documentId` of a message's sender), a lowercase or uppercase UUID.
+export const DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
 // The prompts of Firefox's own chatbot menu that a request may name. The module looks each up in Firefox's list, so a prompt the user edited is not reachable.
 export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as const;
 // The prompt a key takes when it names none.
 export const DEFAULT_CHAT_PROMPT = "explain";
 // The most selected characters one ask carries. The extension refuses a longer selection, and the module checks again.
 export const MAX_CHAT_TEXT_CHARS = 8192;
+// What `chat_page.find` answers for a document that is not the chatbot's. The module's copy is in browser_module/desertfox-chat-page.js, which test/browser_module/chat_page.test.ts keeps equal.
+export const CHAT_PAGE_NOT_THE_CHAT = "This is not the AI chatbot's page";
 // What the module says when it refuses an ask from its own visual mode, in the order of CHAT_REFUSALS in browser_module/desertfox-panes.js, which test/browser_module/core.test.ts keeps equal. The last one stands for any other refusal.
 export const CHAT_REFUSAL_TEXTS: readonly string[] = [
   "The chatbot is still starting",
@@ -353,7 +361,7 @@ export const MODULE_COMMAND_ARGS = {
   // ROOT_LIST_COMMAND_ID. A computed key here keeps the whole table in every bundle that reads this file, the locked page shim too.
   "help.whichkey": {},
   // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
-  "mode.caret": {},
+  "mode.caret": { keep: "optional_int" },
   "mode.visual": { line: "optional_int" },
   // The one-shot media keys (`ap`, `a>`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
   "media.act": { action: "media_action", value: "media_value", times: "optional_int" },
@@ -373,6 +381,9 @@ export const MAX_ZOOM_TIMES = 10;
 // Its two errors the extension tells apart from a module that does not know the kind. A page that is not the PDF viewer has no zoom for the module.
 export const ZOOM_NOT_PDF = "This page is not the PDF viewer";
 export const ZOOM_NOT_SELECTED = "The tab that asked is no longer selected";
+
+// `page_history.go`: a signed distance through the tab's session history, back when negative. The module clamps it to the first and last entry.
+export const MAX_HISTORY_STEPS = MAX_COUNT;
 
 // The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value and `quality` need DesertFox's page code.
 // `enter` starts the media mode and the actions after it are its keys: they go only to a module whose hello says `hint_media_mode` (MEDIA_MODE_ACTIONS).
@@ -401,11 +412,20 @@ const MAX_MEDIA_NOTICE_CHARS = 128;
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
 // The values `mode.set` takes on a locked page. The other modes need DesertFox's page code.
 export const MODULE_MODES = ["ignore", "insert"] as const;
+// The values `mode.start` takes: a typed `:mode` line on a locked page. Every mode the module enters itself, which is the `mode.set` values of `MODULE_MODES` and the visual ones.
+export const START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"] as const;
+export type StartMode = (typeof START_MODES)[number];
 // The commands the module takes in a text field, from the keymap's `insert` mode (the state's `insert_keys`). `mode.escape` leaves insert mode and drops the focus from the field, and `page.send_key` is the row that sends the page a plain Escape. `help.whichkey` shows the which-key root list. `register.paste` is `<C-r>`: the module takes the next key as the register name and asks the extension for its text (`register.read`).
 export const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"] as const;
 export type InsertKeyCommandId = (typeof INSERT_KEY_COMMAND_IDS)[number];
 export const MAX_INSERT_KEY_ROWS = 8;
-export type InsertKeyRow = { key: string; id: InsertKeyCommandId };
+// A sequence such as `jk` has `keys` of 2 to MAX_INSERT_SEQUENCE_KEYS tokens and ends in a leave, send or which-key command. A one-token row keeps `key`, the shape every module reads. Only a module with the `insert_seq` feature reads `keys`.
+export const MAX_INSERT_SEQUENCE_KEYS = 4;
+export type InsertKeyRow = { key: string; id: InsertKeyCommandId } | { keys: string[]; id: InsertKeyCommandId };
+// A paste row takes the register name as its next key, so it has no sequence form.
+export const INSERT_SEQUENCE_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"] as const;
+// The longest wait the state's `insert_timeout_ms` may name, the cap of the `timeoutlen` setting.
+export const MAX_INSERT_TIMEOUT_MS = 10000;
 
 // The commands of Firefox's own sidebar. The module runs them only with the focus in the vertical tab strip or in the history, bookmarks or open tabs panel. None takes args.
 export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual", "sidebar.find_next", "sidebar.find_prev", "sidebar.select", "sidebar.move_down", "sidebar.move_up", "sidebar.duplicate", "sidebar.inert", "sidebar.drop"] as const;
@@ -423,10 +443,10 @@ export const is_sidebar_command_id = (id: unknown): id is SidebarCommandId => (S
 // `gg` needs two keys. The module holds one pending key, so no row is longer.
 export const MAX_SIDEBAR_KEY_TOKENS = 2;
 export type SidebarKeyRow = { keys: string[]; id: SidebarCommandId };
-// The keys of a tab range started in the vertical strip (`sidebar.visual`), from the keymap's `tab_visual` mode. The module sends each as a `tab_range.key`, and the background matches it again. `move` keeps the range, `act` ends it once the run succeeds, and `end` only ends it. The module sends the first `end` row itself when another key or a focus move ends the range.
+// The keys of a tab range started in the vertical strip (`sidebar.visual`), from the keymap's `tab_visual` mode. The module sends each as a `tab_range.key`, and the background matches it again. `move` keeps the range, `act` ends it once the run succeeds, and `end` only ends it. The module sends the first `end` row itself when another key or a focus move ends the range. `line` marks a key that opens the command line, so the module holds the keys typed behind it.
 export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
-export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
+export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind; line?: true };
 // The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line`, `word`, `big_word` (W B), `word_end` (e ge) and `big_word_end` (E gE) moves go back or forward, `line_start` and `line_end` are 0 and $, `line_first` is ^, `text_start` and `text_end` are gg and G, the `find_char` and `find_till` ops are f F t T, which take the key typed after the row's keys as the character, `find_repeat` and `find_repeat_back` are ; and , (the module keeps the last find), `swap` (o), `yank` (y) and `menu` (m, Firefox's own context menu at the end of the selection) run in a visual mode only, as do the text objects `object_word` (aw), `object_word_inner` (iw), `object_sentence` (as) and `object_sentence_inner` (is), and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
 export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", "menu"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
@@ -460,7 +480,7 @@ export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: s
 export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
 // The hello feature that lets the extension send each mode's rows and panels. A mode with none gets its rows whatever the hello says: a module that does not know the mode ignores them.
 export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap", devtools: undefined } as const satisfies Record<KeymapModeName, HelloFeature | undefined>;
-// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: full key paths of up to MAX_SEQUENCE_KEYS tokens (`f`, `:`, `; y m`), written with a space. A module from before full paths took two tokens, refuses a table with a longer one and starts no media mode. Every other key goes to the page. Digits count, and Escape always ends the mode.
+// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`keymap_modes.media.root`, for a module whose hello says `media_which_key_root`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: full key paths of up to MAX_SEQUENCE_KEYS tokens (`f`, `:`, `; y m`), written with a space. A module from before full paths took two tokens, refuses a table with a longer one and starts no media mode. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
 export type MediaKeyValue = (typeof MODULE_MEDIA_VALUES)[number];
@@ -499,29 +519,31 @@ export type KeyRow = { key: string; id: ModuleCommandId; args: ModuleArgs };
 export type BarFields = { pending?: string[]; count?: number; pass?: true; once?: true; site?: string; recording?: string };
 // A message in the bar's slot for the tab: `until` is epoch milliseconds, and the module stops drawing it then. `id` counts up, so a repeat of the same text draws again. The extension writes it, and a page never reports one.
 export type BarToast = { id: number; text: string; kind: ToastKind; until: number };
-export type TabState = { mode: Mode; live: boolean; toast?: BarToast } & BarFields;
+export type TabState = { mode: BadgeMode; live: boolean; toast?: BarToast } & BarFields;
+// `reported` is the mode and vim part as the page said them, which the extension resolves into `mode` by what the module's hello says. It keeps the entry right when the hello comes after the report. The module reads `mode` only.
 // What the sidebar panel of another add-on reports while DesertFox's page code runs there, keyed in `surfaces` by the `browserId` of the panel's <browser>. The panel draws no badge and no which-key, so the status bar shows this while the panel has the focus and the module's which-key lists its keys. `list` counts the panel's asks for the root list, so a new count shows it. A panel has no site label, and the recording and the message slot stay the tab's.
-export type SurfaceState = { mode: Mode; list?: number } & Pick<BarFields, "pending" | "count" | "pass" | "once">;
+export type SurfaceState = { mode: BadgeMode; list?: number; reported?: { mode: Mode; badge?: VimBadgeMode } } & Pick<BarFields, "pending" | "count" | "pass" | "once">;
 export const MAX_STATE_SURFACES = 32;
 export const MAX_TOAST_CHARS = 200;
 const TOAST_KINDS: readonly string[] = ["error", "warning", "info", "success"] satisfies ToastKind[];
 // The roles the bar's mode badge takes from the theme, for the dark and the light scheme.
 // The which-key panel takes `bg_core`, `fg_core`, `primary` and `secondary`. An older module reads only the roles it knows.
 export const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "fg_core", "primary", "secondary"] as const;
-// Each optional role is dropped unless it is a color, so a state from an older extension still validates. Without `mode_command` the module uses the normal color, and without a toast role it uses the color of the page's toast.
-export const BAR_OPTIONAL_ROLES = ["mode_command", "error", "warn", "info", "ok"] as const;
+// Each optional role is dropped unless it is a color, so a state from an older extension still validates. Without `mode_command` the module uses the normal color, and without a toast role it uses the color of the page's toast. `bg_mantle`, `selection` and `fg_muted` are the strip look's section colors (bar fill, inner sections, fallback text); a module of an older level ignores them, and the strip falls back to its own defaults without them.
+export const BAR_OPTIONAL_ROLES = ["mode_command", "error", "warn", "info", "ok", "bg_mantle", "selection", "fg_muted"] as const;
 export type BarRole = (typeof BAR_ROLES)[number];
 export type BarColors = Record<BarRole, string> & Partial<Record<(typeof BAR_OPTIONAL_ROLES)[number], string>>;
 export type BarTheme = { dark: BarColors; light: BarColors };
 // What the settings say about the bar. The state carries it only while `browser_bar` is on, so its absence tells the module not to draw.
 export type BarWidget = (typeof BROWSER_BAR_WIDGETS)[number];
-export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number]; focus_edge?: boolean };
+export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number]; look?: (typeof BROWSER_BAR_LOOKS)[number]; focus_edge?: boolean };
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_reload` says the extension takes a second read of a hint session's targets. Without it the module never reads a session again.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; ui_style?: UiStyleName; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState> };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; ui_style?: UiStyleName; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; insert_timeout_ms?: number; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState>; vim_field?: VimFieldKeys };
+// `vim_field`: the keys of a vim session in a search box of the history or bookmarks sidebar (VimFieldKeys), for a module whose hello says `vim_field`. Only an extension that answers `vim_field.keys` writes it, so a module never enters a mode where no key acts.
 // `surfaces`: the entries of SurfaceState. An older module ignores the field, so a panel then shows no mode and no list of keys.
 // `window_keys`: the chords the module takes in the whole browser window, ahead of every other key, from the keymap's `window` table. An older module ignores the field, so its chords keep what they ran before, and the hello's `p` says which module takes them.
 // `replay`: the tabs a running macro replay reached, for a module with the `macro_replay_stop` feature. There the module holds the keys the tree binds and sends Escape as `macro.replay_stop`, as a page holds them (`replay_hold`). `finished` says the replay ran every step, so the held keys run. The field gone, or there without the tab, drops them. An older module ignores the field.
@@ -578,18 +600,18 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface"
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
-// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
-export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "surface", "addon_popup"] as const;
+// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there. All but `media` have no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "surface", "addon_popup", "media"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
 // Every name in the order it was added, which the table keeps. A module takes the first names up to its limit, so a later name goes last and an older module keeps every list it draws. A module whose hello does not say `which_key_root` counts as one that refuses a whole table of more than LEGACY_MAX_WHICH_KEY_KEYMAP_MODES names.
 export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows", "media", "surface", "addon_popup"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media")[];
 // The list of the state's `devtools` rows. A module that runs the rows reads it as the source `keymap:devtools`, in place of the pushed table's `devtools` list, which stays for a module that does not run them. A module whose hello does not say `which_key_root` never draws it.
 export const DEVTOOLS_ROWS_LIST = "devtools_rows";
-// The `media` entry holds only prefix panels, for the source `keymap:media`: the groups of the media mode's `pass` paths on a locked page (`media_keys`). Its root list is the table's `media` panel. A module that does not run `pass` groups never asks for a panel of it.
+// The `media` entry holds only prefix panels, for the source `keymap:media`: the groups of the media mode's `pass` paths on a locked page (`media_keys`). Its root list sits beside them, for a module whose hello says `media_which_key_root`. A module that does not run `pass` groups never asks for a panel of it.
 export const MAX_WHICH_KEY_KEYMAP_MODES = 16;
 export const LEGACY_MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media", WhichKeyModePanels>> };
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media", WhichKeyModePanels>> };
 // The default table is about 38 KB of the 64 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel. A module from before the cap went up from 48 KB leaves out a whole table over that.
 export const MAX_WHICH_KEY_BYTES = 65_536;
 export const MAX_WHICH_KEY_PANELS = 256;
@@ -650,6 +672,73 @@ const is_message_id = (id: unknown): id is string => typeof id === "string" && i
 // One normalized key token: a character, or a name in angle brackets. No spaces or control characters.
 export const is_key_token = (key: unknown): key is string => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
 
+// Vim mode in a search box of Firefox's history or bookmarks sidebar (`vim_field.keys`, `vim_field.end`). The background runs the session on a mirror of the box (`background/vim_field.ts`), and the module only lands the edit an answer names. The module's copies are in browser_module/desertfox-vim-field.js, which test/browser_module/vim_field.test.ts keeps equal.
+export const VIM_FIELD_PLACES = ["history", "bookmarks"] as const;
+export type VimFieldPlace = (typeof VIM_FIELD_PLACES)[number];
+// `back` is Escape in an insert of the session, which brings no keys.
+export const VIM_FIELD_OPS = ["keys", "back"] as const;
+export const VIM_FIELD_MODES = ["vim", "vim_insert", "vim_visual", "vim_visual_line", "vim_replace", "end"] as const;
+export type VimFieldMode = (typeof VIM_FIELD_MODES)[number];
+// A box with a longer text types normally: the module starts no session there.
+export const MAX_VIM_FIELD_TEXT = 1000;
+export const MAX_VIM_FIELD_KEYS = 16;
+export const MAX_VIM_FIELD_NOTE_CHARS = 120;
+// The module waits this long for an answer, and a request read later is too old to run.
+export const VIM_FIELD_ANSWER_MS = 1000;
+const MAX_VIM_FIELD_STATE_KEYS = 16;
+const is_vim_field_keys = (value: unknown): value is string => typeof value === "string" && (value === "" || (value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every(is_key_token)));
+const is_vim_field_text = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
+// What the answer may type: no line break and no control character but a tab. Format characters pass, because joined emoji and some scripts need them.
+const is_vim_field_insert = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[^\P{Cc}\t]/u.test(value);
+
+export type VimFieldRequest = { tab_id: number; place: VimFieldPlace; session: number; seq: number; op: (typeof VIM_FIELD_OPS)[number]; keys: string; text: string; start: number; end: number; backward: number; max_length: number };
+
+// The checks between the args of `vim_field.keys`, which each arg's own kind cannot make. Undefined for a request that fails one.
+export function vim_field_request_of(args: ModuleArgs): VimFieldRequest | undefined {
+  const { tab_id, place, session, seq, op, keys, text, start, end, backward, max_length } = args as Record<string, unknown>;
+  const whole = (value: unknown, least: number): value is number => Number.isSafeInteger(value) && (value as number) >= least;
+  if (!whole(tab_id, 0) || !whole(session, 1) || !whole(seq, 1) || !whole(start, 0) || !whole(end, 0) || !whole(max_length, -1) || (backward !== 0 && backward !== 1)) return undefined;
+  if (!(VIM_FIELD_PLACES as readonly unknown[]).includes(place) || !(VIM_FIELD_OPS as readonly unknown[]).includes(op) || !is_vim_field_keys(keys) || !is_vim_field_text(text)) return undefined;
+  if (start > end || end > text.length || (op === "keys") !== (keys !== "")) return undefined;
+  return { tab_id, place: place as VimFieldPlace, session, seq, op: op as VimFieldRequest["op"], keys, text, start, end, backward, max_length };
+}
+
+// `used` keys of the request ran, and the module types the rest into the box, because the key after them entered an insert. `edit` is the net edit of them all over the text the request sent, and `start`, `end` and `backward` the selection after it. `note` is a refusal to show, such as "Nothing to undo".
+export type VimFieldAnswer = { seq: number; used: number; edit?: [start: number, end: number, insert: string]; start: number; end: number; backward: number; mode: VimFieldMode; pending: string[]; note?: string };
+
+// The module's check of an answer, as foreign input: undefined when any field fails, and the module then lands nothing and ends the session.
+export function vim_field_answer_of(text: unknown, sent: { seq: number; keys: number; text: string }): VimFieldAnswer | undefined {
+  let value: unknown;
+  try {
+    value = typeof text === "string" ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+  if (!is_record(value)) return undefined;
+  const { seq, used, edit, start, end, backward, mode, pending, note } = value;
+  const whole = (each: unknown): each is number => Number.isSafeInteger(each) && (each as number) >= 0;
+  if (seq !== sent.seq || !whole(used) || used > sent.keys || !whole(start) || !whole(end) || (backward !== 0 && backward !== 1)) return undefined;
+  if (!(VIM_FIELD_MODES as readonly unknown[]).includes(mode)) return undefined;
+  if (!Array.isArray(pending) || pending.length > MAX_PENDING_KEYS || !pending.every((key) => is_key_token(key) && key.length <= MAX_PENDING_TOKEN_CHARS)) return undefined;
+  if (note !== undefined && (typeof note !== "string" || note === "" || note.length > MAX_VIM_FIELD_NOTE_CHARS || /[\p{Cc}\p{Cf}]/u.test(note))) return undefined;
+  let length = sent.text.length;
+  if (edit !== undefined) {
+    if (!Array.isArray(edit) || edit.length !== 3 || !whole(edit[0]) || !whole(edit[1]) || edit[0] > edit[1] || edit[1] > sent.text.length || !is_vim_field_insert(edit[2])) return undefined;
+    length += edit[2].length - (edit[1] - edit[0]);
+    if (length > MAX_VIM_FIELD_TEXT) return undefined;
+  }
+  if (start > end || end > length) return undefined;
+  return { seq, used, ...(edit !== undefined && { edit: [edit[0], edit[1], edit[2]] as [number, number, string] }), start, end, backward, mode: mode as VimFieldMode, pending: [...(pending as string[])], ...(note !== undefined && { note }) };
+}
+
+// The state's keys of a vim session in a search box, from the keymap. `enter` starts one (`vim.enter` of insert mode), and with `escape` the insert mode's `mode.escape` keys start one too (`vim_on_escape`). `leave` ends an insert or the session (`mode.escape` of vim mode). `chords` are the chords the vim mode binds to a `vim.*` command, which the module takes besides every plain key.
+export type VimFieldKeys = { escape: boolean; enter: string[]; leave: string[]; chords: string[] };
+const is_key_list = (value: unknown): value is string[] => Array.isArray(value) && value.length <= MAX_VIM_FIELD_STATE_KEYS && value.every(is_key_token);
+export function vim_field_keys_of(value: unknown): VimFieldKeys | undefined {
+  if (!is_record(value) || typeof value.escape !== "boolean" || !is_key_list(value.enter) || !is_key_list(value.leave) || !is_key_list(value.chords)) return undefined;
+  return { escape: value.escape, enter: [...value.enter], leave: [...value.leave], chords: [...value.chords] };
+}
+
 // A plain loop, because `every` skips the holes of a sparse array and `undefined` is a scalar the count check accepts.
 function is_every_count(list: unknown[]): boolean {
   for (let index = 0; index < list.length; index++) if (typeof list[index] !== "number" || arg_problem("notice_count", list[index]) !== undefined) return false;
@@ -664,6 +753,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "addon_id") return is_addon_id(value) ? undefined : "must be an add-on id";
   if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? undefined : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+  if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value) ? undefined : "must be a document id";
+  if (kind === "bundle") return BUNDLE_NAMES.some((name) => name === value) ? undefined : "must be a bundle of DesertFox";
   if (kind === "chat_text") return is_chat_text(value) ? undefined : "must be plain text of at most 8192 characters";
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
@@ -678,6 +769,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? undefined : "must be one letter or a previous-position key";
   if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
   if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? undefined : `must be one of ${POSITION_OPS.join(", ")}`;
+  if (kind === "start_mode") return START_MODES.some((mode) => mode === value) ? undefined : `must be one of ${START_MODES.join(", ")}`;
   if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MODULE_MODES.join(", ")}`;
   if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? undefined : "must be a page from the list";
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -687,7 +779,12 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
   if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.some((each) => each === value) ? undefined : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
   if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? undefined : `must be one of ${ZOOM_STEPS.join(", ")}`;
+  if (kind === "vim_field_place") return VIM_FIELD_PLACES.some((place) => place === value) ? undefined : `must be one of ${VIM_FIELD_PLACES.join(", ")}`;
+  if (kind === "vim_field_op") return VIM_FIELD_OPS.some((op) => op === value) ? undefined : `must be one of ${VIM_FIELD_OPS.join(", ")}`;
+  if (kind === "vim_field_keys") return is_vim_field_keys(value) ? undefined : `must be at most ${MAX_VIM_FIELD_KEYS} key tokens`;
+  if (kind === "vim_field_text") return is_vim_field_text(value) ? undefined : `must be one line of at most ${MAX_VIM_FIELD_TEXT} characters`;
   if (kind === "zoom_times") return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_ZOOM_TIMES ? undefined : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
+  if (kind === "history_steps") return Number.isInteger(value) && value !== 0 && Math.abs(value as number) <= MAX_HISTORY_STEPS ? undefined : `must be a whole number that is not 0, at most ${MAX_HISTORY_STEPS} either way`;
   if (kind === "module_notice") return is_notice_id(value) ? undefined : "must be a notice from the list";
   if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value)) ? undefined : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
@@ -827,13 +924,14 @@ export function bar_theme_of(value: unknown): BarTheme | undefined {
 const widgets_of = (value: unknown): BarWidget[] | undefined =>
   Array.isArray(value) && value.length <= BROWSER_BAR_WIDGETS.length && new Set(value).size === value.length && value.every((item) => (BROWSER_BAR_WIDGETS as readonly unknown[]).includes(item)) ? (value as BarWidget[]) : undefined;
 
-// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` and `focus_edge` are optional: a bad value is dropped and the module uses its own default.
+// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style`, `look` and `focus_edge` are optional: a bad value is dropped and the module uses its own default.
 export function bar_config_of(value: unknown): BarConfig | undefined {
   if (!is_record(value)) return undefined;
   const [left, right] = [widgets_of(value.left), widgets_of(value.right)];
   if (!left || !right || !(BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border)) return undefined;
   const mode_style = (BROWSER_BAR_MODE_STYLES as readonly unknown[]).includes(value.mode_style) ? (value.mode_style as BarConfig["mode_style"]) : undefined;
-  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }), ...(typeof value.focus_edge === "boolean" && { focus_edge: value.focus_edge }) };
+  const look = (BROWSER_BAR_LOOKS as readonly unknown[]).includes(value.look) ? (value.look as BarConfig["look"]) : undefined;
+  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }), ...(look && { look }), ...(typeof value.focus_edge === "boolean" && { focus_edge: value.focus_edge }) };
 }
 
 // The sidebar table, or undefined when any part of it is bad: then the sidebar has no keys, and the tab and scroll keys stay. A row may not begin another row, because the module would never see the longer one.
@@ -882,7 +980,7 @@ export function tab_range_keys_of(value: unknown): TabRangeKeyRow[] | undefined 
   const rows: TabRangeKeyRow[] = [];
   for (const row of value) {
     if (!is_record(row) || !(TAB_RANGE_KEY_KINDS as readonly unknown[]).includes(row.kind) || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;
-    rows.push({ keys: [...(row.keys as string[])], kind: row.kind as TabRangeKeyKind });
+    rows.push({ keys: [...(row.keys as string[])], kind: row.kind as TabRangeKeyKind, ...(row.line === true && { line: true as const }) });
   }
   const joined = rows.map((row) => row.keys.join(" "));
   if (one_begins_another(joined)) return undefined;
@@ -988,18 +1086,28 @@ export function grab_keys_of(value: unknown): GrabKeyRow[] | undefined {
 
 const is_insert_key_command_id = (id: unknown): id is InsertKeyCommandId => (INSERT_KEY_COMMAND_IDS as readonly unknown[]).includes(id);
 
-// The insert table, or undefined when any part of it is bad: then the module takes the plain Escape it always took. A row with a command this version does not know is skipped, so a newer extension can add rows. A key may appear once.
+// The insert table, or undefined when any part of it is bad: then the module takes the plain Escape it always took. A row with a command this version does not know is skipped, so a newer extension can add rows. A key may appear once, and no sequence may begin another, so a held key never has two meanings.
 export function insert_keys_of(value: unknown): InsertKeyRow[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_INSERT_KEY_ROWS) return undefined;
   const rows: InsertKeyRow[] = [];
-  const seen = new Set<string>();
+  const paths: string[] = [];
   for (const row of value) {
-    if (!is_record(row) || !is_key_token(row.key) || typeof row.id !== "string" || seen.has(row.key)) return undefined;
-    seen.add(row.key);
-    if (is_insert_key_command_id(row.id)) rows.push({ key: row.key, id: row.id });
+    if (!is_record(row) || typeof row.id !== "string") return undefined;
+    const tokens = row.keys === undefined ? [row.key] : row.keys;
+    if (row.keys !== undefined && row.key !== undefined) return undefined;
+    if (!Array.isArray(tokens) || tokens.length < 1 || tokens.length > MAX_INSERT_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
+    const path = tokens.join(" ");
+    if (paths.some((other) => other === path || other.startsWith(`${path} `) || path.startsWith(`${other} `))) return undefined;
+    paths.push(path);
+    if (!is_insert_key_command_id(row.id)) continue;
+    if (tokens.length === 1) rows.push({ key: tokens[0] as string, id: row.id });
+    else if ((INSERT_SEQUENCE_COMMAND_IDS as readonly string[]).includes(row.id)) rows.push({ keys: [...(tokens as string[])], id: row.id });
   }
   return rows;
 }
+
+// The wait of `timeout`, in ms. Undefined when it is off or bad, and the held keys then wait for the next key.
+export const insert_timeout_ms_of = (value: unknown): number | undefined => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_INSERT_TIMEOUT_MS ? (value as number) : undefined);
 
 // The key token lists of the `hint.browser` bindings, or undefined when any is bad: then no chrome focus starts hints, and the rest of the state stays. No list may begin another, as in the sidebar table.
 export function chrome_hint_keys_of(value: unknown): string[][] | undefined {
@@ -1096,9 +1204,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
       keymap_modes[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
     }
   }
-  const media = value.media === undefined ? undefined : which_key_panel_of(value.media);
-  if (value.media !== undefined && !media) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }), ...(modes && Object.keys(modes).length > 0 && { modes }), ...(keymap_modes && Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(modes && Object.keys(modes).length > 0 && { modes }), ...(keymap_modes && Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
 }
 
 // Panels keyed by path, or undefined when any is bad. A path is a key path with no capture key, which the module could never match.
@@ -1154,9 +1260,9 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   for (const id of tab_ids) {
     const tab = given_tabs[id];
     if (!/^\d{1,10}$/.test(id)) return bad("a tab id must be a number");
-    if (!is_record(tab) || typeof tab.live !== "boolean" || !(MODES as readonly unknown[]).includes(tab.mode)) return bad("a tab needs a mode and a live mark");
+    if (!is_record(tab) || typeof tab.live !== "boolean" || !(MODES as readonly unknown[]).includes(tab.mode) && !(VIM_BADGE_MODES as readonly unknown[]).includes(tab.mode)) return bad("a tab needs a mode and a live mark");
     const toast = bar_toast_of(tab.toast);
-    tabs[id] = { mode: tab.mode as Mode, live: tab.live, ...bar_fields_of(tab), ...(toast && { toast }) };
+    tabs[id] = { mode: tab.mode as BadgeMode, live: tab.live, ...bar_fields_of(tab), ...(toast && { toast }) };
   }
   // The theme is optional and a bad one is left out, as the bar fields are.
   const bar_theme = bar_theme_of(value.bar_theme);
@@ -1174,6 +1280,8 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const pane_groups = pane_groups_of(value.pane_groups);
   const sidebar_groups = sidebar_groups_of(value.sidebar_groups);
   const insert_keys = insert_keys_of(value.insert_keys);
+  const insert_timeout_ms = insert_timeout_ms_of(value.insert_timeout_ms);
+  const vim_field = vim_field_keys_of(value.vim_field);
   const hint_mode_keys = hint_mode_keys_of(value.hint_mode_keys);
   const tab_range_keys = tab_range_keys_of(value.tab_range_keys);
   const caret_keys = caret_keys_of(value.caret_keys);
@@ -1185,7 +1293,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const replay = replay_of(value.replay);
   const window_keys = window_keys_of(value.window_keys);
   const surfaces = surfaces_of(value.surfaces);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(ui_style && { ui_style }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(ui_style && { ui_style }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }), ...(vim_field && { vim_field }) } };
 }
 
 // The panels' entries, or undefined for a field of the wrong shape or past the cap. A bad entry is left out, as a bad bar field is.
@@ -1193,10 +1301,12 @@ export function surfaces_of(value: unknown): Record<string, SurfaceState> | unde
   if (!is_record(value) || Object.keys(value).length > MAX_STATE_SURFACES) return undefined;
   const surfaces: Record<string, SurfaceState> = {};
   for (const [id, entry] of Object.entries(value)) {
-    if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || !is_record(entry) || !(MODES as readonly unknown[]).includes(entry.mode)) continue;
+    if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || !is_record(entry) || !(MODES as readonly unknown[]).includes(entry.mode) && !(VIM_BADGE_MODES as readonly unknown[]).includes(entry.mode)) continue;
     const { pending, count, pass, once } = bar_fields_of(entry);
     const list = Number.isSafeInteger(entry.list) && (entry.list as number) > 0 ? (entry.list as number) : undefined;
-    surfaces[id] = { mode: entry.mode as Mode, ...(pending && { pending }), ...(count && { count }), ...(pass && { pass }), ...(once && { once }), ...(list && { list }) };
+    const raw = entry.reported;
+    const reported = is_record(raw) && (MODES as readonly unknown[]).includes(raw.mode) ? { mode: raw.mode as Mode, ...((VIM_BADGE_MODES as readonly unknown[]).includes(raw.badge) && { badge: raw.badge as VimBadgeMode }) } : undefined;
+    surfaces[id] = { mode: entry.mode as BadgeMode, ...(pending && { pending }), ...(count && { count }), ...(pass && { pass }), ...(once && { once }), ...(list && { list }), ...(reported && { reported }) };
   }
   return Object.keys(surfaces).length > 0 ? surfaces : undefined;
 }
@@ -1252,7 +1362,8 @@ export function status_of_hello(hello: unknown): ModuleStatus {
 // A kind row gives the shape of its args and whether the sender expects a reply. A push has `reply: false`: the receiver runs it and says nothing.
 // `max_bytes` is the size limit of one message of the kind, as JSON. A kind without it keeps the size of a whole default list. No kind goes past MAX_KIND_BYTES: bulk data goes in a snapshot (below), and a chunked message is refused.
 // `max_age_ms` bounds how old a request of the kind may be when it is read (DEFAULT_MAX_AGE_MS when absent), so a key the user pressed long ago never runs late.
-export type KindRow = { args: Record<string, ArgKind>; reply: boolean; max_bytes?: number; max_age_ms?: number };
+// `scrub` marks a kind whose request and answer carry the text of a field. The module drops such a request from its list once it has the answer, in its next write. The extension takes the `value` out of such an answer in its next write and keeps the bare `reply_to`, so the request still counts as answered. A push of the kind ends the field's session: the extension then takes the value out of every such answer at once. On a request of the extension it marks an answer that holds typed keys: the extension takes the request back once it read the answer, and the module then drops the answer from its list. A background that starts also takes every such request that an earlier background left, except those it wrote itself, so the module drops those answers too.
+export type KindRow = { args: Record<string, ArgKind>; reply: boolean; max_bytes?: number; max_age_ms?: number; scrub?: true };
 export type KindTable = Record<string, KindRow>;
 export const MAX_KIND_BYTES = 64 * 1024;
 // Room for the envelopes of the other messages beside the largest one.
@@ -1282,6 +1393,8 @@ const FIND_BYTES = 2048;
 // The text of a register that `register.read` carries: 2000 characters at up to 4 bytes each, with the escapes and the envelope of the reply.
 export const REGISTER_TEXT_CHARS = 2000;
 const REGISTER_REPLY_BYTES = 10240;
+// A request or answer of a search box session: its MAX_VIM_FIELD_TEXT characters at up to 4 bytes each with their escapes, with the keys, the note and the envelope.
+const VIM_FIELD_BYTES = 6144;
 // One row per workspace slot up to MAX_WORKSPACE_SLOT, each a label of MAX_WHICH_KEY_LABEL_CHARS at up to 4 bytes per character once the value text is escaped twice, with its fields and the envelope.
 const WORKSPACE_ROWS_BYTES = 12288;
 // A position request carries a mark key, a count and two offsets. Its reply is the offset to scroll to.
@@ -1347,11 +1460,26 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The first key of a sequence on a locked page, while the which-key table has `slot` rows. `tab_id` is the selected tab of the window, read by chrome. The reply value is JSON text of `WorkspaceSlotRow`s, the workspaces of that window as the page's `w` panel shows them, and `[]` for a private tab. The module checks each field again and keeps the table's own rows on a refusal, a bad reply or none, as an older extension gives.
   "workspaces.read": { args: { tab_id: "int" }, reply: true, max_bytes: WORKSPACE_ROWS_BYTES },
+  // A batch of keys of a vim session in a search box of the history or bookmarks sidebar (`place`), typed in its normal, visual or Replace mode, or Escape from its insert (`op` `back`). `tab_id` is the selected tab of the window, read by chrome, and only its window and privacy count. `session` is the module's number for the session, which only rises, and `seq` counts its requests from 1. `text`, `start`, `end` and `backward` are the box's text and selection, and `max_length` its limit or -1. The module sends one request at a time. The reply value is the JSON text of a `VimFieldAnswer`.
+  "vim_field.keys": { args: { tab_id: "int", place: "vim_field_place", session: "int", seq: "int", op: "vim_field_op", keys: "vim_field_keys", text: "vim_field_text", start: "int", end: "int", backward: "int", max_length: "int" }, reply: true, max_bytes: VIM_FIELD_BYTES, max_age_ms: VIM_FIELD_ANSWER_MS, scrub: true },
+  // The session ended in the module: Escape to the list, the focus left the box, no answer came, or the module turned off. The extension drops the session's stored text. A late one never ends a newer session, so it keeps a long age.
+  "vim_field.end": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS, scrub: true },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const HELD_KEYS_TAKE_KIND = "held_keys.take";
-// MAX_HELD_CHARS of browser_module/sources/commands.js: the text a line key's hold keeps.
+// The text a line key's hold gives a line that opens without the module's panel.
 export const MAX_HELD_KEY_CHARS = 32;
+
+// The keys typed while the command line panel opens, as key tokens joined by one space. Sent only to a module whose hello says `cmdline_keys`, and only for the page of the open panel that `panel` names by its key. The module gives them once.
+export const LINE_KEYS_TAKE_KIND = "cmdline_panel.take_keys";
+// More than a fast typist reaches in the 1.5 s the module holds the keys. A longer hold drops its later keys.
+export const MAX_LINE_KEYS = 64;
+const LINE_KEYS_BYTES = 2048;
+// The module's answer, foreign input. One bad token drops them all, because a line that runs the rest would run something the user did not type.
+export function line_keys_of(value: string | undefined): string[] {
+  const tokens = value ? value.split(" ") : [];
+  return tokens.length <= MAX_LINE_KEYS && tokens.every(is_key_token) ? tokens : [];
+}
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
   // With `surface`, `tab_id` is -1 and `document_id` is set, so a module that does not know the arg finds no tab.
@@ -1381,11 +1509,21 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // Sent only to a module whose hello says `chat_ask`. The module hands `text` to Firefox's chatbot as the selection of the prompt `prompt` names, in the focused window, and answers once the call has started. Firefox sends the text to the provider the user chose. The text is data: the module never reads it as code or an address.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, as for `address_bar.open`.
   "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: CHAT_ASK_BYTES },
+  // The three requests about the page of Firefox's AI chatbot sidebar, sent only to a module whose hello says `chat_page`. Firefox runs `content.js` there itself, but the page is in no tab, so the extension cannot load a bundle into it.
+  // `document` is the `documentId` of the page's own message. The module finds the chatbot's <browser> itself and only compares the id with the document shown there, so no request can name another page. Nothing here is an address, code or a selector.
+  // The reply value of `find` is JSON text: `surface` (the <browser>'s `browserId`), `window_id` (the extension's id of its window) and `private`.
+  "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The module builds the file's address from the extension's own base address. A second load of a bundle into the same document answers as the first did and runs nothing.
+  "chat_page.load": { args: { document: "document_uuid", bundle: "bundle", retry: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // `hidden` is 1 to hide the browser's caret in a focused email or number field, where vim mode draws its own, and 0 to show it again. The style sheet is the module's own.
+  "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },
   // The command line on a locked page: the module opens DesertFox's own `cmdline.html` in a panel over the tab, at a fixed address with the extension's principal. It refuses when `tab_id` is no longer the selected tab of its window, so a late request never opens over another page.
-  "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  // `place` is `bottom`, `top` or `center` (PLACEMENTS), sent only to a module whose hello says `cmdline_place`: an older module refuses an arg it does not know. The module reads it as foreign input, and anything else means the bottom.
+  "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  "cmdline_panel.take_keys": { args: { panel: "document_uuid" }, reply: true, max_bytes: LINE_KEYS_BYTES, scrub: true },
   // Starts a session in the window, which must be in front. `colors` is JSON text of the theme's dark and light hex colors, or "". The reply refuses when there is nothing to hint.
   "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // Starts a session where the user typed the binding, for a `chrome_hints.want`. The module takes its own `start` token once, while fresh, and only in the window that made it, so this names no window.
@@ -1403,6 +1541,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
   // Asks for the start token of a typed `hint` line (only to a module with `cmdline_hints`). The module mints it, once and while fresh, only when the tab is the selected one of the window in front and its page is one the hints label. The reply value is the token as a number in text, which `page_hints.collect` takes as its `start`.
   "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Starts a mode on the tab where the user typed a `:mode` line (only to a module with `mode_start`). The module waits for the line's panel to close, focuses the page, then runs the command a key of that mode runs, only while the tab is the selected one of the window in front. The reply says whether the mode started.
+  "mode.start": { args: { tab_id: "int", mode: "start_mode" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The DevTools key table, pushed after each matched hello, since the module keeps it in memory only. A module without DevTools code refuses the kind, and one that never got it claims no key in DevTools.
   // A day to be read, not the default 2 s: the push sets a table rather than pressing a key, so a late one does no harm, and a dropped one leaves DevTools keys off until the next hello.
   "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },
@@ -1424,7 +1564,7 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // `<A-o>` (`mode.normal_once`) with the focus in Firefox's own sidebar, sent whenever the module is on, with no hello feature. The module checks that the focus of the window in front is in the sidebar, then holds that window's next key sequence and runs it from the tree. It refuses anywhere else, and an older module refuses the unknown kind: either way the page's own arm acts. No arg: the module reads the focus itself.
   "sidebar.normal_once": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // After a one-shot key in the sidebar that opens the command line in a page with DesertFox's page code: the reply value is the text typed while the line opened, kept by the module's line hold (at most 32 characters, control and format characters dropped), once. The extension appends it to the line's text. An older module refuses the kind, which reads as no text.
-  "held_keys.take": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
+  "held_keys.take": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES, scrub: true },
   // The web links of a page where DesertFox's page code does not run, for `copy.page_links`. `scope` is "page" or "viewport", which the module checks. The reply value is JSON text of [address, text] pairs, capped by the module and checked again by the extension (browser_module_page_links.ts). The one kind whose reply carries addresses: they are only copied, and the request names no address.
   "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: MAX_KIND_BYTES },
   // The rect of the whole page where DesertFox's page code does not run, for `pC`. The reply value is JSON text of four numbers (browser_module_page_box.ts), and no text, address or selector crosses. `session` and `id` name the box of one hint target. A module that reads no such box must know both and refuse them: one that drops them as unknown answers with the whole page.
@@ -1445,6 +1585,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // Zooms the PDF viewer of the selected tab, which `tabs.setZoom` does not reach. An older module refuses the kind.
   "zoom.apply": { args: { tab_id: "int", step: "zoom_step", times: "zoom_times" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Jumps the tab's session history by `steps` entries (negative is back), clamped to its first and last entry, for a module whose hello says `history_jump`. The reply refuses a tab that is gone, a window the module may not act in and a tab with no session history to read.
+  "page_history.go": { args: { tab_id: "int", steps: "history_steps" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // One step of a macro replay on the selected tab `tab_id` with no page code, for a module whose hello says `macro_replay`. `keys` are the tokens of a key path the extension found for the step in its own keymap for the page, a captured key last, and `count` the step's count or 0. The module matches them against its own tree for the tab and runs only a native leaf, with no `macro.step` report. The reply refuses a tab that is gone or not selected and keys that reach no native leaf there.
   "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // One step of a macro replay on the selected tab `tab_id` that no normal key runs there, for a module whose hello says `macro_mode_keys`. `rows` holds one `mode:keys` line per mode whose key row runs the step (`mode_replay_rows_text`), because a mode the module entered may not have reached the extension yet. The module runs the row of the mode it holds the tab in, with the count, and refuses when it holds the tab in none of them. It sends no `macro.mode_step`.
@@ -1551,6 +1693,7 @@ export const LOCKED_PAGE_ROUTES = {
   frame_cue: "background",
   open_cmdline: "background",
   open_panel_cmdline: "refused",
+  take_panel_keys: "refused",
   close_panel_cmdline: "refused",
   record_cmdline: "refused",
   complete_items: "refused",
@@ -1584,6 +1727,7 @@ export const LOCKED_PAGE_ROUTES = {
   hint_frames_end: "background",
   hint_frames_unhover: "background",
   media_pin: "refused",
+  field_caret: "refused",
   quality_report: "refused",
   quality_probe: "refused",
   record_timing: "background",
@@ -1626,6 +1770,42 @@ export function validate_snapshot(part: SnapshotPart, value: unknown): Checked<S
   if (size > snapshot_cap(part)) return bad(`the ${part} snapshot is too large`);
   if (value.v !== BROWSER_MODULE_PROTOCOL_VERSION) return bad("a snapshot has another protocol version");
   if (value.value === undefined) return { ok: true, value: { v: value.v } };
+  // The encoded keymap text. Its row's `value_ok` checks the object once `decode_keymap_value` unpacks it. A plain object is the form an extension before the encoding wrote.
+  if (part === "keymap" && typeof value.value === "string") return { ok: true, value: { v: value.v, value: value.value } };
   if (!row.value_ok(value.value)) return bad(`the ${part} snapshot holds the wrong shape`);
   return { ok: true, value: { v: value.v, value: value.value } };
+}
+
+// The keymap part holds base64 text of its gzipped JSON, so the cap measures that text. As plain JSON the shipped site rows alone come near the cap, and a user's own rules pass it. Gzip cuts the keymap to about a twentieth.
+// The rule is kept apart from the keymap row on purpose: the browser module bundles `SNAPSHOT_PARTS`, and a change to the row changes the module file. The module reads only `v` and forwards the value.
+export async function encode_keymap_value(keymap: unknown): Promise<string> {
+  const gzipped = new Uint8Array(await new Response(new Blob([JSON.stringify(keymap)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  let binary = "";
+  // In slices: one spread of a long array into a call can overflow the stack.
+  for (let start = 0; start < gzipped.length; start += 0x8000) binary += String.fromCharCode(...gzipped.subarray(start, start + 0x8000));
+  return btoa(binary);
+}
+
+// Rejects on text that is not base64 of gzipped JSON, or that inflates past MAX_KEYMAP_DECODED_BYTES. An object that fails the keymap row's check gives undefined.
+// The stream is the page window's own from end to end: a chunk made in the shim's sandbox cannot be written into it, so no hand-fed slices as in `inflate` of zip.ts. Blob and Response join the chunks, so the sandbox needs no new global.
+export async function decode_keymap_value(text: string): Promise<unknown> {
+  const gzipped = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  // The trailer's ISIZE (the length mod 2^32, little-endian) stops honest oversized output before any inflating. A trailer that lies meets the count below.
+  if (gzipped.length >= 4 && new DataView(gzipped.buffer).getUint32(gzipped.length - 4, true) > MAX_KEYMAP_DECODED_BYTES) throw new RangeError("past its limit");
+  const reader = new Blob([gzipped]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  try {
+    for (let total = 0; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_KEYMAP_DECODED_BYTES) throw new RangeError("past its limit");
+      chunks.push(value as Uint8Array<ArrayBuffer>);
+    }
+  } catch (error) {
+    void best_effort(reader.cancel());
+    throw error;
+  }
+  const keymap: unknown = JSON.parse(await new Response(new Blob(chunks)).text());
+  return SNAPSHOT_PARTS.keymap.value_ok(keymap) ? keymap : undefined;
 }

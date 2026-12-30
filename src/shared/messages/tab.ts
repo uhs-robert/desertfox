@@ -1,6 +1,6 @@
 // Messages the background sends to the frames of a tab with `tabs.sendMessage`, and to extension pages that load the bundles.
 
-import type { Mode } from "../command.ts";
+import type { Mode, VimBadgeMode } from "../command.ts";
 import type { Invocation } from "../invocation.ts";
 import type { Refusal } from "./content.ts";
 
@@ -56,6 +56,7 @@ export type MediaStep = {
 export type FocusedFrameMode = {
   type: "frame_mode";
   mode?: Mode;
+  badge?: VimBadgeMode;
   frame_id?: number | undefined;
   parked?: true;
 };
@@ -63,6 +64,8 @@ export type FocusedFrameMode = {
 // The compiled keymap in `storage.local` changed: read it again.
 export type TreeUpdated = {
   type: "tree_updated";
+  // Asks for nothing and answers once the frame has installed what the `tree_updated` before it asked for.
+  await_install?: true;
 };
 
 // Asks for the page selection. The `page` bundle answers with a string, and content.js does not answer.

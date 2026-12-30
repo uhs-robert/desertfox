@@ -2,8 +2,10 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { DRAG_PAGES } from "./drag_pages.mjs";
+import { editor_page } from "./editor_pages.mjs";
 import { hybrid_frame_page, hybrid_frames_page } from "./hybrid_pages.mjs";
 import { popup_frame_page, popup_frames_page } from "./popup_pages.mjs";
+import { rich_page } from "./rich_pages.mjs";
 
 const REPORTER = `
 const page_id = new URLSearchParams(location.search).get("id") ?? "none";
@@ -280,6 +282,10 @@ export function start_server() {
     if (url.pathname === "/field") {
       return response.end(page(`field ${id}`, '<input id="field" autofocus>', "<script>addEventListener('load', () => document.getElementById('field').focus())</script>"));
     }
+    // A page with no doctype, which Firefox lays out in quirks mode.
+    if (url.pathname === "/quirks") return response.end(page(`quirks ${id}`).replace("<!doctype html>", ""));
+    if (url.pathname === "/rich") return response.end(page(`rich ${id}`, rich_page(id).body));
+    if (url.pathname === "/editor") return response.end(page(`editor ${id}`, editor_page(id).body));
     if (url.pathname === "/switch_field") {
       // A field the page focuses as it loads and each time its tab is shown, as a chat page focuses its prompt. F2 focuses it too, as a page shortcut would.
       // The show listener sits on the document after DesertFox's, so it runs second. With `_early` in the id it is a window capture listener, which runs first. `_delay` focuses 300 ms after the show and `_late` 1500 ms after.
@@ -347,9 +353,21 @@ export function start_server() {
       // Ten cards with a title link each, which the item finder takes for a list. The list is in the markup, so a page that starts in item mode finds it when it loads. A `_frame` id adds a same-origin frame with a list of its own, and a `_field` id a text field.
       const prefix = url.pathname === "/item_list" ? "c" : "f";
       // A `_boxes` id gives the first four cards a native checkbox, a role=checkbox div, a plain span that a site row would name (`.star`) and nothing. Each click on one is recorded in the `toggled` data attribute of the root element.
-      const boxes = ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
+      // A `_switch` id swaps them for a role=switch that carries aria-pressed (a like button, never pressed) and a plain role=switch.
+      const switches = ['<button role="switch" aria-pressed="false" aria-checked="false" id="box0">like</button>', '<button role="switch" aria-checked="false" id="box1">notify</button>'];
+      // A `_mixed` id gives the first three cards an unchecked native checkbox, an unchecked role=switch and a checked role=switch. A switch flips its own aria-checked when clicked.
+      const flip = `onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))"`;
+      const mixed = ['<input type="checkbox" id="box0">', `<button role="switch" aria-checked="false" id="box1" ${flip}>a</button>`, `<button role="switch" aria-checked="true" id="box2" ${flip}>b</button>`];
+      // A `_hidden` id gives the first three cards an opacity:0 checkbox inside a label, a checked one with a `label[for]` and one with no label.
+      const hidden = ['<label><input type="checkbox" id="box0" style="opacity:0;position:absolute">first</label>', '<input type="checkbox" id="box1" checked style="opacity:0;position:absolute"><label for="box1">second</label>', '<input type="checkbox" id="box2" style="opacity:0;position:absolute">'];
+      const boxes = id.includes("_hidden") ? hidden : id.includes("_mixed") ? mixed : id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
       // A `_tfield` id puts a text field in the sixth card.
-      const extra = (index) => (id.includes("_boxes") ? (boxes[index] ?? "") : id.includes("_tfield") && index === 5 ? '<input id="in5">' : "");
+      // A `_fold` id gives card 0 a details with a summary and card 1 an aria-expanded button that flips its own state when clicked.
+      const folds = ['<details id="fold0"><summary>more</summary>hidden text</details>', `<button id="exp1" aria-expanded="false" onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))">more</button>`];
+      // A `_media` id gives card 0 a source-less video, whose play() flips `paused` at once, and card 1 the same video behind a details, which Space folds first.
+      const video = (name) => `<video id="${name}" muted style="width:40px;height:20px"></video>`;
+      const medias = [video("vid0"), `<details id="mfold1"><summary>more</summary>text</details>${video("vid1")}`];
+      const extra = (index) => (id.includes("_media") ? (medias[index] ?? "") : id.includes("_boxes") ? (boxes[index] ?? "") : id.includes("_fold") ? (folds[index] ?? "") : id.includes("_tfield") && index === 5 ? '<input id="in5">' : "");
       const record = id.includes("_boxes") ? "<script>document.documentElement.dataset.toggled = ''; document.addEventListener('click', (event) => { if (event.target.id?.startsWith('box')) document.documentElement.dataset.toggled += (document.documentElement.dataset.toggled ? ',' : '') + event.target.id; });</script>" : "";
       const cards_html = Array.from({ length: id.includes("_sections") ? 6 : 10 }, (_, index) => `<div class="card" style="height:100px;margin:0 0 20px 20px;width:500px"><h3 style="margin:0"><a id="${prefix}${index}" href="#${prefix}${index}">Result number ${index} title</a></h3><span>snippet ${index}</span>${extra(index)}</div>`);
       // A `_dyn` id draws the cards from a script, each with a native checkbox `x<n>`, counts its draws in the `drawn` data attribute, and, with `_nobox`, leaves the box out of card 2, with `_vanish` removes a card when its box is clicked, with `_even` the even cards carry the class `even` for a site row, with `_redraw` draws the list again on each click on a box, and draws them again when a test sets the `draw` data attribute of the root element to the card numbers: every node is new, the checked boxes stay checked, and a number left out is a removed card. A `_dynbare` id gives every card the same link address and a `_noid` id leaves `data-id` out, so the rows are told apart by their place only.
@@ -426,6 +444,26 @@ export function start_server() {
         });
       </script>`;
       return response.end(page(`reddit_thread ${id}`, `<shreddit-comment-tree><section>${tree}</section></shreddit-comment-tree>${tall_filler}`, script));
+    }
+    if (url.pathname === "/old_reddit") {
+      // A stand-in for an old.reddit.com thread (markup and the collapse CSS after reddit-archive/reddit): `div.thing.comment` holds `div.entry` with a tagline `a.expand`, and the replies sit in a sibling `div.child`. A collapsed comment hides its text, buttons (the permalink sits there) and child, as the site's CSS does. o0 holds the reply o1, o2 stands alone and o3 starts collapsed. Each vote arrow counts its clicks, and a click on `a.expand` flips `collapsed` as the site's togglecomment does.
+      const comment = (index, children = "", collapsed = false) => `<div class="thing comment ${collapsed ? "collapsed" : "noncollapsed"}" id="o${index}" style="display:block"><div class="midcol"><div class="arrow up" id="up${index}" style="width:10px;height:10px"></div></div><div class="entry" id="e${index}"><p class="tagline"><a href="javascript:void(0)" class="expand" id="exp${index}">[${collapsed ? "+" : "-"}]</a> user${index}</p><div class="usertext" style="height:30px">body o${index}</div><ul class="buttons"><li><a class="bylink" id="link${index}" href="#o${index}">permalink</a></li></ul></div><div class="child"><div class="sitetable">${children}</div></div></div>`;
+      const style = "<style>.collapsed .usertext, .collapsed .buttons, .collapsed .child { display: none }</style>";
+      const script = `<script>
+        document.documentElement.dataset.clicks = "";
+        document.addEventListener("click", (event) => {
+          const arrow = event.target.closest?.(".arrow");
+          if (arrow) document.documentElement.dataset.clicks += arrow.id + ",";
+          const head = event.target.closest?.("a.expand");
+          if (!head) return;
+          const thing = head.closest(".thing");
+          const folded = thing.classList.toggle("collapsed");
+          thing.classList.toggle("noncollapsed", !folded);
+          head.textContent = folded ? "[+]" : "[-]";
+          document.documentElement.dataset.clicks += head.id + ",";
+        });
+      </script>`;
+      return response.end(page(`old_reddit ${id}`, `${style}<div class="thing link"><a class="title" id="post" href="#post">post</a></div>${comment(0, comment(1))}${comment(2)}${comment(3, comment(4), true)}${tall_filler}`, script));
     }
     if (url.pathname === "/aria_tree") {
       // A stand-in for an ARIA tree widget, as GitHub's file tree and Microsoft Learn's contents build one: nested `role=treeitem` with `aria-level` and `aria-expanded`, the children in a `role=group`, and a `role=none` wrapper between a group and its treeitem. The treeitems are t0 to t6: t0 holds t1 (which holds t2) and t3, t4 holds t5 and starts folded, t6 stands alone. The tree folds on ArrowLeft and ArrowRight and reads `keyCode` alone, as Learn does. Each key is recorded in the `keys` data attribute of the root element as its key code and the treeitem it reached. An id with `_ad` makes the tree itself focusable and moves its focus by `aria-activedescendant`, an id with `_lazy` shows a branch's children only 600 ms after it opens, and an id with `_nolevel` leaves out the `aria-level` attributes.

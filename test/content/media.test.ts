@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply_in_frame, media_in, next_level, scan_frame, visible_area, type FrameView, type Player } from "../../src/content/media/frame_media.ts";
+import { media_in } from "../../src/content/lib/media_in.ts";
+import { apply_in_frame, next_level, scan_frame, visible_area, type FrameView, type Player } from "../../src/content/media/frame_media.ts";
 import { choose_frames } from "../../src/background/media_actions.ts";
 import { SEEK_RULE, SPEED_RULE, VOLUME_RULE, type MediaRequest } from "../../src/shared/media.ts";
 

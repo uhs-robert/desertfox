@@ -6,6 +6,7 @@
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
 // A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's. In the AI chat's start page the keys only fall through.
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
+// In the search box of the history and bookmarks panels the vim field feature (`desertfox-vim-field.js`) gets each key first, through the core's `vim_field`.
 // `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // Space in the strip selects the focused tab in Firefox's own tab selection, so the tab keys of the range (d, yy, p and the rest) act on the selected tabs with no range, and J and K move the focused tab or the selected tabs. The first Escape clears the selection.
@@ -32,7 +33,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by", "walking_panel"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by", "walking_panel", "open_focus_turn", "end_focus_turn"].find((name) => typeof core[name] !== "function");
     if (missing) {
       core.log_once(`the core has no ${missing}, so the sidebar keys stay off`);
       return;
@@ -41,7 +42,7 @@
     // An older core lacks the calls of the one-shot prefix: the sidebar keys stay, and the prefix stays off.
     const once_missing = ["register_kind", "on_hello", "hold_keys", "release_keys", "key_walk", "normal_once_keys", "focus_keys", "send", "ime_in_field"].find((name) => typeof core[name] !== "function");
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
-    const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
+    const range_missing = ["tab_range_row", "tab_range_end", "send_key"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
     // The tab keys act on the selected tabs through a range the module starts itself, which needs the keys of the `v` row.
     const selection_route_missing = range_missing || typeof core.sidebar_keys_for !== "function";
@@ -68,7 +69,7 @@
     // The most a count repeats a move. The commands feature caps its native repeats at the same number.
     const MAX_REPEAT = 100;
     const MAX_COUNT_DIGITS = 6;
-    const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse"]);
+    const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse", "sidebar.move_down", "sidebar.move_up"]);
     const LEAVE = "sidebar.leave";
     const CLOSE_ITEM = "sidebar.close_item";
     const VISUAL = "sidebar.visual";
@@ -230,6 +231,8 @@
     function strip_open(win) {
       const where = strip_items(win);
       if (!where) return false;
+      // Before the selection: the turn's own key listener runs after this one, and the turn could take the focus back in between.
+      core.end_focus_turn(win);
       if (is_tab(where.current)) win.gBrowser.selectedTab = where.current;
       else if (has_function(where.current, "click")) where.current.click();
       else return false;
@@ -568,14 +571,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const KIND_UNKNOWN = new Set(["the kind is not on the allow list", "no handler for this kind"]);
 
     // `/`: the extension opens the line. Only an extension that does not know the kind gets the all tabs panel, since a panel would show beside a command line the extension may have opened. Any other failed reply opens nothing here and the console log holds its error. A send that reached nothing opens the panel too.
-    function strip_filter(win) {
+    function strip_filter(win, _place, _keys, event) {
       if (find_missing) return all_tabs_panel(win);
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
-      const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
+      const on_reply = (reply) => {
         if (reply.ok) return;
         if (KIND_UNKNOWN.has(reply.error)) all_tabs_panel(win);
         else core.log_once(`the strip find was refused: ${reply.error}`);
-      });
+      };
+      const sent = core.send_key(win, "strip_find.ask", { tab_id }, { opens_line: true, event, on_reply });
       return sent.ok || all_tabs_panel(win);
     }
 
@@ -768,6 +772,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const remembered = last_page_focus.get(win)?.deref();
       const target = still_shown(win, remembered) ? remembered : win.gBrowser.selectedBrowser;
       if (!has_function(target, "focus")) return false;
+      core.end_focus_turn(win);
       target.focus();
       return true;
     }
@@ -813,6 +818,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const ONCE_CONFIRM_MS = 1000;
 
     // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line.
+    // `open_turns` holds the close of the focus turn of each leaf the extension still runs, in the order sent.
     // The walk brings the focus back to that element after the leaf (`return_focus_to`).
     const onces = new Map();
     // Per window, when a chord was last typed here.
@@ -878,6 +884,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     function after_reply(win, once) {
+      once.open_turns.shift()?.();
       if (onces.get(win) === once && once.waiting) end_once(win);
     }
 
@@ -919,8 +926,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // A second ask starts the sequence again.
       end_once(win);
       const chords = chords_in(win);
-      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined, open_turns: [] };
+      once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_end: (why) => (why === "taken" ? line_taken(win, once) : onces.get(win) === once && end_once(win)) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
       forget_held_keys(win);
@@ -1046,17 +1053,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
-    // Firefox's tab switch is async: it blurs the sidebar and focuses the new tab's page when the new page can show, which can come after the walk gave the focus back. It fires TabSwitchDone after that focus.
-    // So a leaf's own switch takes the focus back at that event, only from the page of the tab it switched to. A key, a click or a blur in between is the user's move and drops it, and so does this much time, a bound for a switch that never finishes.
-    const SWITCH_DONE_MS = 5000;
-    const focus_after_switch = new Map();
-    function switch_done(win) {
-      const back = focus_after_switch.get(win);
-      if (!back) return;
-      focus_after_switch.delete(win);
-      const browser = win.gBrowser.selectedBrowser;
-      if (Date.now() > back.until || win.gBrowser.selectedTab !== back.tab || core.focused_element(win) !== browser) return;
-      if (back.element.isConnected && Services.focus?.activeWindow === win && core.may_act(win)) back.element.focus();
+    // A leaf that switches the tab keeps the focus in the place it was typed in, through the core's focus turn.
+    function open_turn(win, once, event) {
+      const place = place_key(win, once.element);
+      return core.open_focus_turn(win, { place, owns: (element) => place !== null && place_key(win, element) === place, event });
     }
 
     // Every key goes nowhere but the sequence. A key that binds nothing ends it, as in a page, so it never types into a search box.
@@ -1076,14 +1076,20 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
-      // A leaf that switches the tab (`J`, `gt`) fires TabSelect inside the feed, and that switch must not cancel the walk, which then gives the focus back.
+      // A leaf that switches the tab (`J`) fires TabSelect inside the feed and can move the focus there too, and that must not cancel the walk.
+      const close_turn = open_turn(win, once, event);
       once.feeding = true;
       let step;
+      let waits_for_reply = false;
       try {
         step = once.walk.feed(event);
+        waits_for_reply = step.kind === "line" || (step.kind === "ran" && step.forward);
       } finally {
         once.feeding = false;
+        if (waits_for_reply) once.open_turns.push(close_turn);
+        else close_turn();
       }
+      if (step.kind === "line" || (step.kind === "ran" && core.focus_keys(win).includes(step.keys))) core.end_focus_turn(win);
       if (step.kind === "pending") {
         once.fell?.typed.push(token);
         return once_timer(win, once);
@@ -1111,7 +1117,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
-    // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip, so it holds no key of the window.
+    // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip. After a row marked `line` it also holds the window's keys for the line, 1.5 s at most.
 
     // Per window while a range runs: { pending }, the first key of a two-key row of the range table, and { sidebar_held }, the first key of a two-key sidebar row that keeps the range.
     const ranges = new Map();
@@ -1125,14 +1131,16 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const DROPPED = "dropped";
 
     // An `implicit` range is one the module starts for a tab key typed with a selection and no range. It ends with the reply to that key, whether the action ran or not.
-    function send_range_key(win, range, request, keys) {
-      const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
+    // `line_event` is the keydown of a key whose row opens the command line, and undefined for every other key.
+    function send_range_key(win, range, request, keys, line_event) {
+      const on_reply = (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
         if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START) || (range.implicit && request === RANGE_KEY)) {
           ranges.delete(win);
           retell_pending(win);
         }
-      });
+      };
+      const sent = core.send_key(win, request, { keys: keys.join(" ") }, { opens_line: line_event !== undefined, event: line_event, on_reply });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
       if (range !== undefined && ranges.get(win) === range) ranges.delete(win);
@@ -1194,7 +1202,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         const range = { pending: undefined, implicit: true };
         ranges.set(win, range);
         send_range_key(win, range, RANGE_START, start_keys);
-        send_range_key(win, range, RANGE_KEY, keys);
+        send_range_key(win, range, RANGE_KEY, keys, row.line === true ? event : undefined);
         return true;
       }
       if (row?.prefix && !core.sidebar_row(win, [token])) {
@@ -1277,7 +1285,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (row.kind === "end") ranges.delete(win);
       // The range is over once the action runs, and a repeat must not run the key's normal meaning then (u reopens a closed tab).
       if (row.kind === "act") records.get(win).spent_key = token;
-      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys);
+      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys, row.line === true ? event : undefined);
       return true;
     }
 
@@ -1360,11 +1368,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     // A count repeats the moves of a row. The others drop it: `5G` has no page meaning, and `x` must never close many tabs on one key.
     // The first run decides whether the key is taken. A later one that refuses (the focus left) stops the repeat.
-    function run_counted(win, place, choice, count) {
+    function run_counted(win, place, choice, count, event) {
       const repeats = count.length === 0 || !REPEATED.has(choice.id) ? 1 : Math.min(Number(count.map((digit) => digit.key).join("")), MAX_REPEAT);
       const act = ACTIONS[choice.id][place.kind];
       for (let done = 0; done < repeats; done++) {
-        if (act(win, place, choice.keys) === false) return done > 0;
+        if (act(win, place, choice.keys, event) === false) return done > 0;
       }
       return true;
     }
@@ -1380,7 +1388,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     function on_key(win, record, event) {
-      if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
+      if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (!event.repeat) {
         record.held_close = undefined;
         record.spent_key = undefined;
@@ -1389,8 +1397,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
-      // A key after the switch is the user's next move, such as an Escape to the page, which no pull back must undo.
-      focus_after_switch.delete(win);
       const once = onces.get(win);
       // The hold owns every key, so a key the sidebar held before it no longer begins a row.
       if (once) {
@@ -1414,6 +1420,12 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       }
       // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
       if (lists_up.delete(win)) core.hide_root_list(win);
+      // A vim session in the search box of the history or bookmarks panel takes its keys first, the field's Escape and <A-n> among them.
+      if (place.kind === "panel" && place.field && core.vim_field?.()?.key(win, event, token) === true) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (place.kind === "panel" && place.field && field_key(win, place, token)) {
         event.preventDefault();
         event.stopPropagation();
@@ -1504,7 +1516,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
-      if (choice.id && !run_counted(win, place, choice, count)) return;
+      if (choice.id && !run_counted(win, place, choice, count, event)) return;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -1545,7 +1557,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         // The focus left the place the prefix was typed in: the sequence ends there.
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
-        if (once && (here === null || here !== place_key(win, once.element))) {
+        if (once && !once.feeding && (here === null || here !== place_key(win, once.element))) {
           // The user moved the focus on purpose, so the tab choice stays.
           once.restore = undefined;
           end_once(win);
@@ -1565,12 +1577,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         const content = win.SidebarController?.browser?.contentWindow;
         if (has_function(content, "addEventListener")) content.addEventListener("SidebarFocused", sidebar_focused);
       });
-      const pointer_down = (event) => event.isTrusted && focus_after_switch.delete(win);
-      const tab_switch_done = guarded(() => switch_done(win));
-      const blur = guarded(() => {
+      // Not the window's "blur", which it also gets while the focus moves between it and the sidebar's document.
+      const deactivate = guarded(() => {
         drop_held(record);
         alt_up_owed.delete(win);
-        focus_after_switch.delete(win);
         end_once(win);
       });
       const unload = () => detach(win);
@@ -1580,9 +1590,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         ranges.delete(win);
         drop_held(record);
         const once = onces.get(win);
-        // Firefox can finish the switch inside the leaf, so the pull back is armed here, before TabSwitchDone.
-        if (once?.feeding) focus_after_switch.set(win, { element: once.element, tab: win.gBrowser.selectedTab, until: Date.now() + SWITCH_DONE_MS });
-        else if (once && !once.waiting) {
+        if (once && !once.feeding && !once.waiting) {
           // The user's own switch stays.
           once.restore = undefined;
           end_once(win);
@@ -1598,11 +1606,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
       root.addEventListener("keyup", keyup, true);
-      for (const type of ["mousedown", "pointerdown"]) root.addEventListener(type, pointer_down, true);
-      win.addEventListener("TabSwitchDone", tab_switch_done);
       win.addEventListener("SidebarShown", sidebar_shown);
       win.addEventListener("focus", focus, true);
-      win.addEventListener("blur", blur);
+      win.addEventListener("deactivate", deactivate);
       win.addEventListener("unload", unload, { once: true });
       if (has_function(strip, "addEventListener")) {
         strip.addEventListener("TabSelect", tab_select);
@@ -1613,13 +1619,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         tell_pending(win, record);
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
-        for (const type of ["mousedown", "pointerdown"]) root.removeEventListener(type, pointer_down, true);
-        win.removeEventListener("TabSwitchDone", tab_switch_done);
         win.removeEventListener("SidebarShown", sidebar_shown);
         const content = win.SidebarController?.browser?.contentWindow;
         if (has_function(content, "removeEventListener")) content.removeEventListener("SidebarFocused", sidebar_focused);
         win.removeEventListener("focus", focus, true);
-        win.removeEventListener("blur", blur);
+        win.removeEventListener("deactivate", deactivate);
         win.removeEventListener("unload", unload);
         if (has_function(strip, "removeEventListener")) {
           strip.removeEventListener("TabSelect", tab_select);
@@ -1633,7 +1637,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       finds.delete(win);
       end_once(win);
       drop_list_wait(win);
-      focus_after_switch.delete(win);
       ranges.delete(win);
       attached.get(win)?.();
       attached.delete(win);

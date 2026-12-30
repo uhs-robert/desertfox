@@ -15,6 +15,7 @@ define("mode.set", {
       values: SETTABLE_MODES,
       value_labels: Object.fromEntries(SETTABLE_MODES.map((mode) => [mode, `to ${mode_in_words(mode)}`])),
     },
+    { name: "keep", type: "enum", values: ["selection"], optional: true, description: { selection: "Over a page selection, start visual mode on it." } },
   ],
   bridge: true,
   runs_in: "content",
@@ -43,6 +44,8 @@ define("mode.insert", {
   intent: "Give every key to the page in all frames. No field is needed. Escape leaves it. A frame under an all-off site rule stays in ignore mode.",
   bridge: true,
   runs_in: "background",
+  // A tab with no content script has no hold to read. The router's stand-in starts the module's insert mode for a panel run and refuses the rest.
+  needs: ["content"],
   repeatable: false,
   modes: ["normal", "caret", "visual", "visual_line", "item"],
   run: (ctx) => enter_tab_insert?.(require_tab_id(ctx)),
@@ -51,11 +54,11 @@ define("mode.insert", {
 define("mode.escape", {
   completion: "hidden",
   label: "Escape",
-  intent: "Return to normal mode. It works from insert, hint, command line, caret, both visual modes, media mode and item mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
+  intent: "Return to normal mode. It works from insert, Vim editing, hint, command line, caret, both visual modes, media mode and item mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
   bridge: true,
   runs_in: "content",
   repeatable: false,
-  modes: ["normal", "insert", "hint", "cmdline", "list", ...LIST_KIND_MODES, "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
+  modes: ["normal", "insert", "vim", "hint", "cmdline", "list", ...LIST_KIND_MODES, "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
 });
 
 define("mode.pass_next", {

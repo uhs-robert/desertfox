@@ -21,8 +21,8 @@ It also owns a Unix socket, $XDG_RUNTIME_DIR/desertfox/bridge.sock, mode 0600. W
 owns the socket and the state file: the first host wins, and a second one waits LOCK_WAIT_S for the lock, then exits
 without saying ready. The socket speaks one JSON object per line, one reply line per request. It answers `ping`,
 `state`, `run`, `list`, `theme`, the Firefox tab verbs `tabs`, `activate`, `clear_preface`, `close` and `capture`, the
-Thunderbird mail reads `folders`, `messages`, `message`, `attachments` and `contacts`, and the Thunderbird mail writes `draft` and
-`act` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
+Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `attachment`, `linked_document`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
+`compose_set`, `act`, `draft_show` and `send` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
 extension as {"verb", "request_id", ...fields}, and the extension decides what runs: it holds the bridge field, the
 never-list, the argument validator, the bridge_share_tabs opt-in and the private-window filter. The host only
 forwards, limits the rate and routes each reply back to the connection that asked. A run reply is cut to `ok` and a
@@ -66,8 +66,15 @@ HOST_VERSION = 1
 # file. The bridge never replaces its own file.
 RELEASE_VERSION = "dev"
 STATE_VERSION = 2
-# A message above this size is skipped, not parsed.
+# A message above this size is skipped, not parsed, unless it can be the reply to a waiting `attachment` request (see read_message).
 MAX_MESSAGE_BYTES = 1024 * 1024
+# The largest mail attachment, decoded. The same limit as in desertfox, which checks the decoded bytes. The add-on refuses a larger one before it reads it.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+# The attachment as base64, plus room for the sender's file name, the content type and the JSON around them.
+MAX_ATTACHMENT_FRAME_BYTES = (MAX_ATTACHMENT_BYTES + 2) // 3 * 4 + 64 * 1024
+# Attachment requests served at once, each until its reply is written to the client, so at most this many large replies
+# are held at a time, plus the one frame the port thread is reading.
+MAX_ATTACHMENT_REQUESTS = 2
 # A frame that claims more than this cannot be skipped in reasonable time, so the host ends instead.
 MAX_SKIPPED_BYTES = 256 * 1024 * 1024
 MAX_TEXT_CHARS = 64
@@ -525,7 +532,8 @@ class RateLimiter:
 
 
 class Waiting:
-    def __init__(self):
+    def __init__(self, verb=None):
+        self.verb = verb
         self.done = threading.Event()
         self.reply = None
         # None for a request that never went out.
@@ -566,8 +574,11 @@ class ExtensionLink:
         # Requests being answered, from the start of the answer to the end of the write to the client. Shutdown waits for these, not for `pending`, which empties before the write.
         self.busy = 0
         self.next_id = 1
-        # A human answers an act, so only one waits at a time. A second one is refused as busy and never reaches the extension.
+        # A human may have to answer an act, so only one waits at a time. A second one is refused as busy and never reaches the extension.
         self.act_slot = threading.Lock()
+        # The same for a send, which a person always answers.
+        self.send_slot = threading.Lock()
+        self.attachment_slots = threading.BoundedSemaphore(MAX_ATTACHMENT_REQUESTS)
         # False until say_ready, so a request before it is refused and never reaches the extension.
         self.open = False
 
@@ -580,7 +591,7 @@ class ExtensionLink:
 
     def start(self, verb, fields):
         """Sends one request and returns its Waiting, which `wait` turns into the reply. A request that cannot go out comes back already failed."""
-        waiting = Waiting()
+        waiting = Waiting(verb)
         with self.pending_guard:
             if not self.open:
                 return Waiting.failed("the extension is not connected")
@@ -633,6 +644,10 @@ class ExtensionLink:
         if waiting is not None and waiting.reply is None:
             waiting.reply = message
             waiting.done.set()
+
+    def unanswered_attachment_ids(self):
+        with self.pending_guard:
+            return [request_id for request_id, waiting in self.pending.items() if waiting.verb == "attachment" and waiting.reply is None]
 
     def working(self):
         return Working(self)
@@ -949,8 +964,15 @@ def answer_tab_verb(verb, request, link):
 TAB_VERBS = ("tabs", "activate", "clear_preface", "close", "capture")
 # The mail reads. The add-on checks its share settings and builds each reply. The host checks the request fields, sends
 # only those, and passes the reply on as it came. A reply frame over MAX_MESSAGE_BYTES is skipped unread, so a read
-# whose answer passes 1 MiB fails as unanswered.
-MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "contacts")
+# whose answer passes 1 MiB fails as unanswered. Only `attachment`, which carries a whole file, may answer with more.
+# `linked_document` answers with the address of one linked document. The caller fetches it: this host makes no request.
+MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "attachment", "linked_document", "contacts", "compose")
+# Thunderbird may first fetch the whole message from the mail server, so an attachment or a draft_show waits longer than
+# the other reads.
+ATTACHMENT_TIMEOUT_S = 40
+MAX_PART_CHARS = 64
+PART_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+ATTACHMENT_REF_PATTERN = re.compile(r"[0-9a-f]{32}")
 MAX_FOLDER_ID_CHARS = 1024
 MAX_MESSAGES_LIMIT = 200
 # The add-on counts a query in UTF-16 units and owns the per word rules (2 characters each, 5 words at most), so the
@@ -961,7 +983,7 @@ MAX_CONTACTS_LIMIT = 20
 
 def mail_read_fields(verb, request):
     """The fields that go to the add-on for a mail read, or a refusal text for a request of the wrong shape."""
-    if verb == "folders":
+    if verb in ("folders", "compose"):
         return {}
     if verb == "contacts":
         query = request.get("query")
@@ -975,6 +997,10 @@ def mail_read_fields(verb, request):
         return fields
     if verb in ("message", "attachments"):
         return {"id": request["id"]} if is_int(request.get("id")) else "%s needs a whole message id" % verb
+    if verb == "attachment":
+        return attachment_fields(request)
+    if verb == "linked_document":
+        return linked_document_fields(request)
     folder = request.get("folder")
     if not (isinstance(folder, str) and 0 < len(folder) <= MAX_FOLDER_ID_CHARS):
         return "messages needs a folder id of 1 to %d characters" % MAX_FOLDER_ID_CHARS
@@ -990,15 +1016,35 @@ def mail_read_fields(verb, request):
     return fields
 
 
+def attachment_fields(request):
+    if not is_int(request.get("id")):
+        return "attachment needs a whole message id"
+    part, ref = request.get("part"), request.get("ref")
+    if not (is_text(part, MAX_PART_CHARS) and PART_PATTERN.fullmatch(part)):
+        return "part is numbers joined by dots, as mail attachments printed it"
+    if not (isinstance(ref, str) and ATTACHMENT_REF_PATTERN.fullmatch(ref)):
+        return "ref is 32 lowercase hex digits, as mail attachments printed it"
+    return {"id": request["id"], "part": part, "ref": ref}
+
+
+def linked_document_fields(request):
+    if not is_int(request.get("id")):
+        return "linked_document needs a whole message id"
+    ref = request.get("ref")
+    if not (isinstance(ref, str) and ATTACHMENT_REF_PATTERN.fullmatch(ref)):
+        return "ref is 32 lowercase hex digits, as mail read printed it"
+    return {"id": request["id"], "ref": ref}
+
+
 def mail_read_result(reply):
     """The add-on's reply without the link's own fields."""
     return {name: value for name, value in reply.items() if name not in ("verb", "request_id")}
 
 
-# The mail writes. The add-on checks the settings, the address shapes and the identity, and asks a human before an act.
-# The host checks the field types and sizes, sends only the known fields, and cuts the reply to `ok`, a short `message`
-# and an act's `count`, so no draft id or mail data leaves through it.
-MAIL_WRITE_VERBS = ("draft", "act")
+# The mail writes, and the draft read that a send starts from. The add-on checks the settings, the address shapes and the
+# identity, asks a human before a send and may ask before an act. The host checks the field types and sizes, sends only
+# the known fields, and cuts each reply to the fields its verb names, so nothing else the add-on holds leaves through it.
+MAIL_WRITE_VERBS = ("draft", "compose_set", "act", "draft_show", "send")
 MAX_RECIPIENTS = 10
 # Room for a display name beside the address. The add-on checks the address shape.
 MAX_ADDRESS_CHARS = 320
@@ -1010,10 +1056,21 @@ MAX_BODY_BYTES = 64 * 1024
 BODY_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 MAX_ACT_IDS = 50
 ACT_ACTIONS = ("archive", "trash", "move")
-# The add-on gives up saving a draft after 30 s and answers "timed out", which comes back inside this wait.
+# A late reply is dropped with the only copy of the replaced text, so a compose_set waits longer than a read.
+COMPOSE_SET_TIMEOUT_S = 20
+COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+COMPOSE_SET_FIELDS = ("verb", "revision", "body", "to", "cc", "subject", "format")
+# The add-on gives up saving a draft after 30 s and answers "timed out". After a save it takes up to 5 s more to find the
+# saved draft's id. Both come back inside this wait.
 DRAFT_TIMEOUT_S = 40
 # The add-on's confirm prompt gives up after 30 s, so its "timed out" comes back well inside this wait.
 ACT_TIMEOUT_S = 70
+# A send is a prompt of up to 30 s, up to 10 s to open the draft and up to 60 s to send, after which the add-on answers
+# that the outcome is unknown.
+SEND_TIMEOUT_S = 110
+DRAFT_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+DRAFT_TEXT_FIELDS = ("from", "subject", "body")
+DRAFT_ADDRESS_FIELDS = ("to", "cc", "bcc", "reply_to")
 
 
 def is_header_text(value, limit):
@@ -1057,6 +1114,12 @@ def draft_fields(request):
     if not is_header_text(request.get("subject"), MAX_SUBJECT_CHARS):
         return "subject is a text of at most %d characters, with no control characters" % MAX_SUBJECT_CHARS
     fields["subject"] = request["subject"]
+    problem = body_and_format_problem(request, fields)
+    return problem or fields
+
+
+def body_and_format_problem(request, fields):
+    """Copies the body and the optional format of a draft or a compose_set into `fields`. Returns a refusal text, or None."""
     body = request.get("body")
     size = utf8_size(body) if isinstance(body, str) else None
     if size is None or size > MAX_BODY_BYTES:
@@ -1064,7 +1127,50 @@ def draft_fields(request):
     if BODY_CONTROL_PATTERN.search(body):
         return "body holds a control character other than tab, newline and carriage return"
     fields["body"] = body
-    return fields
+    if "format" in request:
+        if request["format"] != "markdown":
+            return 'format is "markdown" or left out'
+        fields["format"] = "markdown"
+    return None
+
+
+def compose_set_fields(request):
+    """The fields that go to the add-on for a compose_set, or a refusal text. A field the request leaves out stays out of
+    the frame, because a field that is present replaces the one in the compose window. Any field not listed is refused."""
+    unknown = sorted(str(name) for name in request if name not in COMPOSE_SET_FIELDS)
+    if unknown:
+        return "compose_set takes no field '%s'" % unknown[0][:64]
+    revision = request.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is 32 lowercase hex digits, as mail compose printed it"
+    fields = {"revision": revision}
+    for name in ("to", "cc"):
+        if name in request:
+            addresses = request[name]
+            if not (isinstance(addresses, list) and len(addresses) <= MAX_RECIPIENTS and all(is_address(address) for address in addresses)):
+                return "%s is a list of at most %d addresses of at most %d characters, with no control characters" % (name, MAX_RECIPIENTS, MAX_ADDRESS_CHARS)
+            fields[name] = addresses
+    if "subject" in request:
+        if not is_header_text(request["subject"], MAX_SUBJECT_CHARS):
+            return "subject is a text of at most %d characters, with no control characters" % MAX_SUBJECT_CHARS
+        fields["subject"] = request["subject"]
+    return body_and_format_problem(request, fields) or fields
+
+
+def compose_set_result(reply):
+    """`ok`, a short `message`, and on success the new revision and the replaced text, each only in its agreed shape. The
+    host checks the shape so a reader of the reply never sees an arbitrary field, and the command line still checks it."""
+    if not isinstance(reply.get("ok"), bool):
+        # run_result would read it as a refusal, but the window may already hold the new text.
+        return {"ok": False, "message": "the extension sent a reply that is not valid"}
+    result = run_result(reply)
+    if result["ok"]:
+        revision = reply.get("revision")
+        if isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision):
+            result["revision"] = revision
+        if isinstance(reply.get("previous_own_text"), str):
+            result["previous_own_text"] = reply["previous_own_text"]
+    return result
 
 
 def act_fields(request):
@@ -1084,6 +1190,83 @@ def act_fields(request):
     return dict(fields, folder=folder)
 
 
+def draft_result(reply):
+    """`ok`, a short `message`, and the saved draft's id and revision, which go together or not at all."""
+    result = run_result(reply)
+    draft_id, revision = reply.get("id"), reply.get("revision")
+    if result["ok"] and is_int(draft_id) and isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision):
+        result.update(id=draft_id, revision=revision)
+    return result
+
+
+def draft_show_fields(request):
+    if sorted(request) != ["id", "verb"] or not is_int(request["id"]):
+        return "draft_show takes a whole message id and no other field"
+    return {"id": request["id"]}
+
+
+def send_fields(request):
+    if sorted(request) != ["id", "revision", "verb"] or not is_int(request["id"]):
+        return "send takes a whole message id, a revision and no other field"
+    revision = request["revision"]
+    if not (isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is 32 lowercase hex digits, as mail draft-show printed it"
+    return {"id": request["id"], "revision": revision}
+
+
+def reviewed_draft(draft):
+    """The draft with the agreed fields only, or None when one is missing or of the wrong type. It is refused whole,
+    because a draft shown with a recipient or an attachment left out would be approved unseen."""
+    if not isinstance(draft, dict):
+        return None
+    revision = draft.get("revision")
+    if not (is_int(draft.get("id")) and isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision)):
+        return None
+    if not all(isinstance(draft.get(name), str) for name in DRAFT_TEXT_FIELDS):
+        return None
+    if not all(isinstance(draft.get(name), list) and all(isinstance(item, str) for item in draft[name]) for name in DRAFT_ADDRESS_FIELDS):
+        return None
+    attachments = draft.get("attachments")
+    if not (isinstance(attachments, list) and all(isinstance(part, dict) and isinstance(part.get("name"), str) and is_int(part.get("size")) and part["size"] >= 0 for part in attachments)):
+        return None
+    if not (isinstance(draft.get("truncated"), bool) and draft.get("untrusted") is True):
+        return None
+    result = {name: draft[name] for name in ("id", "revision", *DRAFT_TEXT_FIELDS, *DRAFT_ADDRESS_FIELDS, "truncated", "untrusted")}
+    result["attachments"] = [{"name": part["name"], "size": part["size"]} for part in attachments]
+    if "blocker" in draft:
+        if not isinstance(draft["blocker"], str):
+            return None
+        result["blocker"] = draft["blocker"][:MAX_REPLY_MESSAGE_CHARS]
+    return result
+
+
+def draft_show_result(reply):
+    result = run_result(reply)
+    if not result["ok"]:
+        return result
+    draft = reviewed_draft(reply.get("draft"))
+    if draft is None:
+        return {"ok": False, "message": "the extension sent a draft that is not valid"}
+    return {"ok": True, "draft": draft}
+
+
+def not_sent(message):
+    """The reply to a send that never reached the extension."""
+    return {"ok": False, "outcome": "not_sent", "message": message}
+
+
+def send_result(reply):
+    """`ok`, `outcome` and, for a failure, a short `message`. Whatever is not clearly sent or not sent, a lost
+    extension and a late answer included, is `unknown`, because the request already left."""
+    ok, outcome = reply.get("ok"), reply.get("outcome")
+    if ok is True and outcome in ("sent", "sent_no_copy"):
+        return {"ok": True, "outcome": outcome}
+    message = run_result(reply).get("message")
+    if ok is False and outcome == "not_sent":
+        return not_sent(message or "")
+    return {"ok": False, "outcome": "unknown", "message": message or "the extension sent a reply that is not valid"}
+
+
 def act_result(reply):
     result = run_result(reply)
     if result["ok"] and is_int(reply.get("count")):
@@ -1092,7 +1275,7 @@ def act_result(reply):
 
 
 def answer_act(fields, link, client_left):
-    """Waits up to ACT_TIMEOUT_S for the human's answer. The slot frees on the reply, the timeout, the client leaving
+    """Waits up to ACT_TIMEOUT_S for the act's reply, which a human's answer may hold back. The slot frees on the reply, the timeout, the client leaving
     and the port closing (which fails every waiting request), so no act can hold it for good."""
     if not link.act_slot.acquire(blocking=False):
         return {"ok": False, "message": "busy"}
@@ -1100,6 +1283,39 @@ def answer_act(fields, link, client_left):
         return act_result(link.wait(link.start("act", fields), ACT_TIMEOUT_S, client_left))
     finally:
         link.act_slot.release()
+
+
+def answer_send(fields, link, client_left):
+    """Waits up to SEND_TIMEOUT_S, with one send waiting at a time, as an act does."""
+    if not link.send_slot.acquire(blocking=False):
+        return not_sent("busy")
+    try:
+        waiting = link.start("send", fields)
+        if waiting.request_id is None:
+            return not_sent(waiting.reply["message"])
+        return send_result(link.wait(waiting, SEND_TIMEOUT_S, client_left))
+    finally:
+        link.send_slot.release()
+
+
+def answer_mail_write(verb, request, state, link, limiter, client_left):
+    refused = not_sent if verb == "send" else lambda message: {"ok": False, "message": message}
+    if not APPS[state.app]["serves_mail"]:
+        return refused("mail writes need --app thunderbird")
+    fields = {"draft": draft_fields, "compose_set": compose_set_fields, "act": act_fields, "draft_show": draft_show_fields, "send": send_fields}[verb](request)
+    if isinstance(fields, str):
+        return refused(fields)
+    if not limiter.admit():
+        return refused(RATE_LIMITED["message"])
+    if verb == "draft":
+        return draft_result(link.ask("draft", fields, DRAFT_TIMEOUT_S))
+    if verb == "compose_set":
+        return compose_set_result(link.ask("compose_set", fields, COMPOSE_SET_TIMEOUT_S))
+    if verb == "draft_show":
+        return draft_show_result(link.wait(link.start("draft_show", fields), ATTACHMENT_TIMEOUT_S, client_left))
+    if verb == "send":
+        return answer_send(fields, link, client_left)
+    return answer_act(fields, link, client_left)
 
 
 def answer(request, state, link, limiter, client_left=None):
@@ -1142,18 +1358,11 @@ def answer(request, state, link, limiter, client_left=None):
             return {"ok": False, "message": fields}
         if not limiter.admit():
             return RATE_LIMITED
+        if verb == "attachment":
+            return mail_read_result(link.wait(link.start(verb, fields), ATTACHMENT_TIMEOUT_S, client_left))
         return mail_read_result(link.ask(verb, fields, REQUEST_TIMEOUT_S))
     if verb in MAIL_WRITE_VERBS:
-        if not APPS[state.app]["serves_mail"]:
-            return {"ok": False, "message": "mail writes need --app thunderbird"}
-        fields = draft_fields(request) if verb == "draft" else act_fields(request)
-        if isinstance(fields, str):
-            return {"ok": False, "message": fields}
-        if not limiter.admit():
-            return RATE_LIMITED
-        if verb == "draft":
-            return run_result(link.ask("draft", fields, DRAFT_TIMEOUT_S))
-        return answer_act(fields, link, client_left)
+        return answer_mail_write(verb, request, state, link, limiter, client_left)
     if verb in TAB_VERBS:
         if not APPS[state.app]["serves_tabs"]:
             return {"ok": False, "message": "tab verbs need --app firefox"}
@@ -1189,6 +1398,22 @@ def client_has_left(connection):
     return any(events & (select.POLLHUP | select.POLLERR) for _, events in poller.poll(0))
 
 
+def answer_and_send(connection, request, state, link, limiter):
+    reply(connection, answer(request, state, link, limiter, lambda: client_has_left(connection)))
+
+
+def answer_attachment_and_send(connection, request, state, link, limiter):
+    """The slot stays taken until the reply is written, not only until it came, because a client that reads slowly keeps
+    the whole file in this host's memory."""
+    if not link.attachment_slots.acquire(blocking=False):
+        reply(connection, {"ok": False, "message": "busy with other attachments, try again in a moment"})
+        return
+    try:
+        answer_and_send(connection, request, state, link, limiter)
+    finally:
+        link.attachment_slots.release()
+
+
 def serve_connection(connection, state, link, hub, limiter, release_slot):
     try:
         if not peer_is_me(connection):
@@ -1213,8 +1438,9 @@ def serve_connection(connection, state, link, hub, limiter, release_slot):
             if isinstance(request, dict) and request.get("verb") == "subscribe":
                 subscribe(connection, hub, limiter)
                 return
+            asks_for_attachment = isinstance(request, dict) and request.get("verb") == "attachment"
             with link.working():
-                reply(connection, answer(request, state, link, limiter, lambda: client_has_left(connection)))
+                (answer_attachment_and_send if asks_for_attachment else answer_and_send)(connection, request, state, link, limiter)
     except OSError:
         pass
     finally:
@@ -1267,20 +1493,35 @@ def skip(stream, count):
         count -= len(chunk)
 
 
-def read_message(stream):
-    """The next decoded message, None for a frame that is too large or not JSON. Raises StopHost at end of input."""
+def read_message(stream, link):
+    """The next decoded message, None for a frame that is too large or not JSON. Raises StopHost at end of input.
+
+    The length comes before the content, so it cannot say which request a large frame answers. A frame over
+    MAX_MESSAGE_BYTES is therefore read only while an `attachment` request waits, up to MAX_ATTACHMENT_FRAME_BYTES, and
+    then dropped unless it carries the id of such a request. The id is not sought in the first bytes, because the
+    add-on may write its fields in any order. With no attachment waiting, every large frame is skipped unread."""
     (length,) = struct.unpack("=I", read_exactly(stream, 4))
-    if length > MAX_MESSAGE_BYTES:
+    is_large = length > MAX_MESSAGE_BYTES
+    attachment_ids = link.unanswered_attachment_ids() if is_large else []
+    if length > (MAX_ATTACHMENT_FRAME_BYTES if attachment_ids else MAX_MESSAGE_BYTES):
         if length > MAX_SKIPPED_BYTES:
             raise StopHost()
         skip(stream, length)
         log("skipped a message of %d bytes" % length)
+        if len(attachment_ids) == 1:
+            # Only an attachment reply gets this large, so the one request it can belong to fails now and not after its
+            # whole wait. With two waiting the host cannot tell whose it was, and both keep waiting.
+            link.answered({"request_id": attachment_ids[0], "ok": False, "message": "the attachment is too large for the bridge"})
         return None
     try:
-        return json.loads(read_exactly(stream, length).decode("utf-8"))
+        message = json.loads(read_exactly(stream, length).decode("utf-8"))
     except (ValueError, RecursionError):
         log("skipped a message that is not JSON")
         return None
+    if is_large and not (isinstance(message, dict) and message.get("request_id") in attachment_ids):
+        log("dropped a message of %d bytes that answers no attachment request" % length)
+        return None
+    return message
 
 
 def send_message(stream, message):
@@ -1315,7 +1556,9 @@ def serve(stdin, link, state, hub):
     else:
         link.say_ready()
     while True:
-        message = read_message(stdin)
+        # Unset first: the wait for the next frame can be long, and the last one may hold a whole attachment.
+        message = None
+        message = read_message(stdin, link)
         verb = message.get("verb") if isinstance(message, dict) else None
         if verb == "reply":
             link.answered(message)

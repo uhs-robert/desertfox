@@ -59,6 +59,8 @@ export function create_module_call(deps: ModuleCallDeps) {
           const cancel = deps.later(() => settle(made, { ok: false, error: NEEDS_MODULE, unanswered: true }, true), answer_ms);
           waiting.set(made, (result) => {
             cancel();
+            // The module keeps an answer with typed keys in its list until the request is gone.
+            if (EXTENSION_TO_MODULE_KINDS[kind]?.scrub) void refused_as(deps.withdraw(made), undefined);
             resolve(result);
           });
         };

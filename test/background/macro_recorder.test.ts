@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { create_macro_recorder, MAX_RECORDED_STEPS } from "../../src/background/macro_recorder.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
+import { CLICK_KEY } from "../../src/shared/vim_session/vim_insert_record.ts";
 
 function make() {
   const values = new Map<string, unknown>();
@@ -169,4 +170,61 @@ test("a request that fills the cap exactly is kept", async () => {
   for (let index = 0; index < MAX_RECORDED_STEPS - 2; index++) await recorder.record([step("scroll.lines")], { ok: true }, NORMAL);
   await recorder.record([step("tab.new"), step("open.url")], { ok: true }, NORMAL);
   assert.equal((await recorder.stop(false)).steps.length, MAX_RECORDED_STEPS);
+});
+
+test("keys of a vim session join into one step, and the commands of those keys are dropped", async () => {
+  const { recorder } = make();
+  const keys = (text: string) => step("vim.keys", { args: { mode: "vim", keys: text } });
+  await recorder.start("a", false);
+  await recorder.record([step("vim.enter")], { ok: true }, NORMAL);
+  await recorder.record([step("vim.operator", { args: { operator: "delete" } })], { ok: true }, NORMAL);
+  await recorder.record([keys("d w")], { ok: true }, NORMAL);
+  await recorder.record([step("vim.find", { args: { char: "s" } }), step("vim.replace", { args: { char: "s" } })], { ok: true }, NORMAL);
+  await recorder.record([keys("x")], { ok: true }, NORMAL);
+  await recorder.record([step("mode.escape")], { ok: true }, NORMAL);
+  await recorder.record([keys("x")], { ok: true }, NORMAL);
+  assert.deepEqual((await recorder.stop(false)).steps, [step("vim.enter"), keys("d w x"), step("mode.escape"), keys("x")]);
+});
+
+test("a step still being checked when the stop arrives is stored, in the order the keys came", async () => {
+  const { recorder } = make();
+  const keys = (text: string) => step("vim.keys", { args: { mode: "vim", keys: text } });
+  await recorder.start("a", false);
+  let checked: (steps: BoundInvocation[]) => void = () => {};
+  const slow = recorder.record_page(new Promise((resolve) => void (checked = resolve)), { ok: true }, NORMAL);
+  const fast = recorder.record_page(Promise.resolve([keys("x")]), { ok: true }, NORMAL);
+  const stopped = recorder.stop(false);
+  checked([keys("d w")]);
+  await Promise.all([slow, fast]);
+  assert.deepEqual((await stopped).steps, [keys("d w x")]);
+});
+
+test("an insert of a vim session is recorded once: its keys, and neither its text nor the command of a register paste", async () => {
+  const { recorder } = make();
+  const keys = (text: string) => step("vim.keys", { args: { mode: "insert", keys: text } });
+  const typed = step("text.insert", { args: { text: "ab" } });
+  await recorder.start("a", false);
+  await recorder.record([keys("a")], { ok: true }, NORMAL);
+  await recorder.record([step("register.paste", { args: { name: "a" } })], { ok: true }, NORMAL);
+  await recorder.record([keys("b")], { ok: true }, NORMAL);
+  await recorder.record([typed], { ok: true }, { ...NORMAL, vim_insert: true });
+  await recorder.record([typed], { ok: true }, NORMAL);
+  assert.deepEqual((await recorder.stop(false)).steps, [keys("a b"), typed], "text typed outside a vim session stays");
+});
+
+test("a click in an insert is told while a macro records, and is no step", async () => {
+  const told: boolean[] = [];
+  const values = new Map<string, unknown>();
+  const session = {
+    get: async (key: string) => (values.has(key) ? { [key]: values.get(key) } : {}),
+    set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => values.set(key, value)),
+    remove: async (key: string) => void values.delete(key),
+  } as never;
+  const recorder = create_macro_recorder({ session: () => session, tell_tabs: async () => {}, tell_click: async (is_private) => void told.push(is_private) });
+  const click = step("vim.keys", { args: { mode: "insert", keys: CLICK_KEY } });
+  await recorder.record([click], { ok: true }, NORMAL);
+  assert.deepEqual(told, []);
+  await recorder.start("a", false);
+  await recorder.record([click], { ok: true }, NORMAL);
+  assert.deepEqual([told, (await recorder.stop(false)).steps], [[false], []]);
 });

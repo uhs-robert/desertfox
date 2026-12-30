@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hidden_input_box_of } from "../../src/content/editor_roots.ts";
 import type { Found } from "../../src/content/lib/candidates.ts";
-import { text_of, keep_text_matches, collect, drop_off_screen, drop_redundant_weak, keep_visible_deduplicated, has_click_sign, is_rect_off_screen, has_own_text, is_draggable, is_swipeable, is_every_target, KEEPS_ONE_CHILD, NO_OWN_TEXT, has_text, is_image, is_pickable_frame, make_weak_test, query_for, list_targets, with_site_selectors } from "../../src/content/lib/candidates.ts";
+import { text_of, keep_text_matches, collect, drop_off_screen, drop_redundant_weak, keep_visible_deduplicated, has_click_sign, is_rect_off_screen, has_own_text, is_draggable, is_swipeable, is_every_target, box_of, pick_target_of, KEEPS_ONE_CHILD, NO_OWN_TEXT, has_text, is_image, is_pickable_frame, make_weak_test, query_for, list_targets, with_site_selectors } from "../../src/content/lib/candidates.ts";
 
-type Fake = { name: string; local: string; shadow?: Fake[]; frame?: Fake[] | "cross_origin"; href?: boolean; side?: number };
+type Fake = { name: string; local: string; shadow?: Fake[]; frame?: Fake[] | "cross_origin"; href?: boolean; side?: number; editor_root?: string };
 
 // A page of fake elements. `matches` answers for the selector the test passes in: "links" means a[href], and the frames filter's selector means iframe and frame.
 function root_of(elements: Fake[]): ParentNode {
@@ -16,7 +17,9 @@ function root_of(elements: Fake[]): ParentNode {
       if (fake.frame === "cross_origin") throw new Error("blocked");
       return fake.frame ? root_of(fake.frame) : null;
     },
-    matches: (selector: string) => (selector === "links" && fake.local === "a" && fake.href === true) || (selector === query_for("frames", undefined).selector && (fake.local === "iframe" || fake.local === "frame")),
+    // The hidden input of an editor answers the hidden-input selector and finds its root through `closest`.
+    closest: () => (fake.editor_root === undefined ? null : { name: fake.editor_root }),
+    matches: (selector: string) => (fake.editor_root !== undefined && (selector === "links" || selector.includes(".inputarea"))) || (selector === "links" && fake.local === "a" && fake.href === true) || (selector === query_for("frames", undefined).selector && (fake.local === "iframe" || fake.local === "frame")),
     getBoundingClientRect: () => ({ width: fake.side ?? 300, height: fake.side ?? 300 }),
     getRootNode: () => ({}),
   });
@@ -662,4 +665,44 @@ test("the lists filter keeps the elements the item bundle handed over, and none 
   assert.equal(query_for("lists", undefined).test?.(first), true);
   assert.equal(query_for("lists", undefined).test?.(other), false);
   list_targets.clear();
+});
+
+test("collect gives the hidden input of a code editor the box of its editor, and any other element none", () => {
+  const page = root_of([
+    { name: "monaco input", local: "textarea", editor_root: "monaco root" },
+    { name: "plain link", local: "a", href: true },
+  ]);
+  const [editor, plain] = collect(page, { selector: "links", box_of_: hidden_input_box_of });
+  assert.equal((editor!.box_ as unknown as { name: string }).name, "monaco root");
+  assert.equal(plain!.box_, undefined);
+});
+
+test("box_of is the editor box when there is one, else the element", () => {
+  const element = { name: "input" } as unknown as Element;
+  const root = { name: "root" } as unknown as Element;
+  assert.equal(box_of({ element, box_: root }), root);
+  assert.equal(box_of({ element }), element);
+});
+
+// An editor root holds one hidden input, which the every filter labels in its place.
+const editor_every_fake = (kind: "root" | "input", options: { width?: number } = {}) =>
+  ({
+    ...every_fake(2, options),
+    localName: kind === "input" ? "textarea" : "div",
+    matches: (selector: string) => (kind === "input" ? selector.includes(".inputarea") : selector.includes(".monaco-editor") && !selector.includes(".inputarea")),
+    closest: () => ({}),
+    querySelector: () => ({}),
+  }) as unknown as Element;
+
+test("every labels the hidden input of an editor even at no size, and gives the editor box no second label", () => {
+  assert.equal(is_every_target(editor_every_fake("input", { width: 0 })), true);
+  assert.equal(is_every_target(editor_every_fake("root")), false);
+});
+
+test("pick_target_of keeps the hidden input for the actions that focus a field, and gives every other action the editor box", () => {
+  const found = { element: { name: "input" } as unknown as Element, box_: { name: "root" } as unknown as Element };
+  for (const action of ["here", "focus"]) assert.equal(pick_target_of(found, action), found.element, action);
+  for (const action of ["delete", "hover", "double_click", "context_menu", "screenshot", "screenshot_file", "copy", "copy_text", "copy_selector", "copy_html", "inspect", "caret", "visual", "grab", "tab"]) assert.equal(pick_target_of(found, action), found.box_, action);
+  const plain = { element: found.element };
+  assert.equal(pick_target_of(plain, "delete"), plain.element);
 });

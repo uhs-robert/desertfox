@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_browser_module } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import vm from "node:vm";
+import "../../src/background/command_modules.ts";
+import { create_browser_module, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { create_strip_find_handlers, FIND_PRIVATE_REFUSAL } from "../../src/commands/find.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_COMMAND_IDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -100,7 +109,8 @@ function make_target() {
   };
 }
 
-function setup({ written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source, sidebar_patch = (source: string) => source } = {}) {
+// `one_window_object`: the window list gives the window as its own files see it, as in Firefox, so what two features keep per window meets.
+function setup({ one_window_object = false, written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source, sidebar_patch = (source: string) => source } = {}) {
   const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: sidebar_patch(source_of(SIDEBAR_FILE)), [COMMANDS_FILE]: source_of(COMMANDS_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   const typed: string[] = [];
@@ -187,7 +197,8 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
     },
     getBrowserContainer: (each: unknown) => containers.get(each),
   });
-  firefox.Services.wm = { getEnumerator: () => [win] };
+  const own_window = (): typeof win => vm.runInContext("globalThis", fake.win.context!);
+  firefox.Services.wm = { getEnumerator: () => [one_window_object && fake.win.context ? own_window() : win] };
   fake.load();
 
   // The focus in the main document's view: the deepest element, with `commandDispatcher` naming the element the window holds.
@@ -214,7 +225,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   const run_timers = () => {
     while (timers.length > 0) timers.splice(0).forEach((run) => run());
   };
-  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, group_saving, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
+  return { own_window, firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, group_saving, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
 }
 
 // A tab that the window's tabbrowser knows, so a panel row's close finds its window.
@@ -271,6 +282,18 @@ test("in the search box only Escape is taken, and it moves the focus to the list
   assert.deepEqual(typed, []);
   assert.ok(press("Escape").prevented);
   assert.equal(row.focused, 1);
+});
+
+test("an Escape that an input method holds (keyCode 229) reaches neither a vim session nor the list", () => {
+  const { firefox, panel_doc, focus, press } = setup();
+  const row = panel_row(panel_doc);
+  const heard: string[] = [];
+  (firefox.Services.desertfox_browser_module as { share_vim_field(field: object): void }).share_vim_field({ key: (_win: unknown, _event: unknown, token: string) => heard.push(token) > 0 });
+  focus(make_node(panel_doc, "input", { type: "search" }));
+  assert.equal(press("Escape", { keyCode: 229 }).prevented, false);
+  assert.deepEqual([heard, row.focused], [[], 0]);
+  assert.ok(press("Escape").prevented);
+  assert.deepEqual(heard, ["<Escape>"]);
 });
 
 test("Escape in the search box goes to the page when the list has no row that takes the focus", () => {
@@ -424,7 +447,7 @@ test("the sidebar takes no key while another feature holds the window's keys, an
   assert.ok(press("j").prevented, "j was not taken after the release");
 });
 
-test("gg needs both keys: a g then another key runs that key alone, and Escape, a focus move or a window blur drop the g", () => {
+test("gg needs both keys: a g then another key runs that key alone, and Escape, a focus move or the window going to the back drop the g", () => {
   const { panel_doc, focus, press, typed, run_timers, own } = setup();
   const row = panel_row(panel_doc);
   focus(row);
@@ -439,10 +462,10 @@ test("gg needs both keys: a g then another key runs that key alone, and Escape, 
   press("g");
   run_timers();
   assert.deepEqual(typed, ["ArrowDown"], "a g after a focus move ran gg");
-  own.fire("blur", key_event("blur"));
+  own.fire("deactivate", key_event("deactivate"));
   press("g");
   run_timers();
-  assert.deepEqual(typed, ["ArrowDown"], "a g after a window blur ran gg");
+  assert.deepEqual(typed, ["ArrowDown"], "a g after the window going to the back ran gg");
   press("g");
   run_timers();
   assert.deepEqual(typed, ["ArrowDown", "Home"]);
@@ -708,7 +731,8 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function once_setup(options: Parameters<typeof setup>[0] = {}) {
-  const env = setup({ written: state({ tree: ONCE_TREE }), ...options });
+  const made = setup({ written: state({ tree: ONCE_TREE }), ...options });
+  const env = options.one_window_object ? { ...made, win: made.own_window() } : made;
   (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
   const core = env.firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown; hold_keys(win: unknown, owner: string): boolean; shut_down(): void };
   let sent = 0;
@@ -963,7 +987,7 @@ test("the e hold ends when the focus leaves the sidebar place or the window lose
   const blurred = once_setup({ written: state({ tree: E_TREE }) });
   blurred.focus(panel_row(blurred.panel_doc));
   blurred.press("e");
-  blurred.own.fire("blur", key_event("blur"));
+  blurred.own.fire("deactivate", key_event("deactivate"));
   assert.equal(blurred.held(), undefined);
 });
 
@@ -987,7 +1011,7 @@ test("the idle time waits while the which-key panel is on screen, and starts ove
   assert.equal(held(), undefined, "no panel, so the idle time ended it");
 });
 
-test("the hold ends after the idle time, on a focus move out of the place, a window blur, the window closing and the module shutting down", async () => {
+test("the hold ends after the idle time, on a focus move out of the place, the window going to the back, the window closing and the module shutting down", async () => {
   const idle = once_setup();
   idle.focus(panel_row(idle.panel_doc));
   await idle.arm();
@@ -1009,8 +1033,8 @@ test("the hold ends after the idle time, on a focus move out of the place, a win
   const blurred = once_setup();
   blurred.focus(panel_row(blurred.panel_doc));
   await blurred.arm();
-  blurred.own.fire("blur", key_event("blur"));
-  assert.equal(blurred.held(), undefined, "a window blur did not end it");
+  blurred.own.fire("deactivate", key_event("deactivate"));
+  assert.equal(blurred.held(), undefined, "the window going to the back did not end it");
 
   const closed = once_setup();
   closed.focus(panel_row(closed.panel_doc));
@@ -1111,7 +1135,7 @@ test("in the vertical strip the chord holds, j scrolls the page and leaves the s
 });
 
 test("after a key that opens the line the hold eats the keys typed fast until the extension answers or the focus leaves", async () => {
-  const { strip_tabs, removed, focus, press, runs, held, answer_runs, page } = once_setup({ written: chord_state(), vertical: true });
+  const { strip_tabs, removed, focus, press, runs, held, answer_runs, page } = once_setup({ one_window_object: true, written: chord_state(), vertical: true });
   focus(strip_tabs[0]!);
   press("o", alt_o);
   press(":");
@@ -1205,10 +1229,10 @@ test("the Alt keyup after a chord the module took stops too, so Firefox opens no
   alt_up();
   assert.ok(press("p", alt_o).prevented);
   assert.equal(alt_up(), true, "the Alt keyup after <A-p> in the hold went on");
-  // A blur drops what the window owed.
+  // The window going to the back drops what it owed.
   press("o", alt_o);
-  own.fire("blur", key_event("blur"));
-  assert.equal(alt_up(), false, "the Alt keyup after a blur stopped");
+  own.fire("deactivate", key_event("deactivate"));
+  assert.equal(alt_up(), false, "the Alt keyup after the window went to the back stopped");
   const plain = once_setup();
   plain.focus(panel_row(plain.panel_doc));
   plain.press("o", alt_o);
@@ -1583,15 +1607,15 @@ test("in the sidebar's search box a key that binds nothing after the chord is ea
   assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
 });
 
-test("keys typed after a line key go to the line's text once: the panel's take_held_keys, or the extension's held_keys.take", async () => {
-  const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ written: chord_state() });
-  const core = firefox.Services.desertfox_browser_module as { take_held_keys(win: unknown, end?: boolean): string };
+test("keys typed after a line key go to the line's text once: the opener of the panel, or the extension's held_keys.take", async () => {
+  const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ one_window_object: true, written: chord_state() });
+  const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   press("o", alt_o);
   press(":");
   for (const key of ["b", "d", "Backspace", "e"]) assert.ok(press(key).prevented, key);
-  assert.equal(core.take_held_keys(win, false), "be");
-  assert.equal(core.take_held_keys(win, false), "", "the text was given twice");
+  assert.deepEqual(plain(core.claim_line_keys(win).take()), ["b", "d", "<Backspace>", "e"]);
+  assert.deepEqual(plain(core.claim_line_keys(win).take()), [], "the keys were given twice");
   answer_runs();
   await settle();
   press("o", alt_o);
@@ -1601,6 +1625,24 @@ test("keys typed after a line key go to the line's text once: the panel's take_h
   await settle();
   const from_module = plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)) as { reply_to?: string; ok?: boolean; value?: string }[];
   assert.deepEqual(from_module.find((message) => message.reply_to === "h0"), { v: 1, reply_to: "h0", ok: true, value: "x" });
+});
+
+test("the answer of held_keys.take leaves the module's list once the extension took its request back", async () => {
+  const { firefox, panel_doc, focus, press, write, answer_runs } = once_setup({ one_window_object: true, written: chord_state() });
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  press(":");
+  answer_runs();
+  await settle();
+  press("o", alt_o);
+  press(":");
+  press("x");
+  write({ id: "h0", kind: "held_keys.take", args: {} });
+  await settle();
+  const stored = () => JSON.stringify(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
+  assert.ok(stored().includes('"value":"x"'), "the answer is in the list while its request is");
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, []);
+  assert.equal(stored().includes('"value":"x"'), false);
 });
 
 test("on an about: page with site rules the walk reads the tree of its address, and an off page arms nothing", () => {
@@ -1696,14 +1738,14 @@ test("held_keys.take moves no focus when the focus already left the sidebar plac
 });
 
 test("after a line key a reset ends the wait at the next key, and the extension's held_keys.take ends the hold and moves the window's focus to the page line", async () => {
-  const reset = once_setup({ written: chord_state() });
+  const reset = once_setup({ one_window_object: true, written: chord_state() });
   reset.focus(panel_row(reset.panel_doc));
   reset.press("o", alt_o);
   reset.press(":");
   reset.firefox.write_state(chord_state({ tree: { ...ONCE_TREE, children: { ...ONCE_TREE.children, q: "forward" } } }));
   reset.press("x");
   assert.equal(reset.held(), undefined, "the sidebar kept eating keys after the reset");
-  const { page, panel_doc, focus, press, write, held } = once_setup({ written: chord_state() });
+  const { page, panel_doc, focus, press, write, held } = once_setup({ one_window_object: true, written: chord_state() });
   focus(panel_row(panel_doc));
   press("o", alt_o);
   press(":");
@@ -1862,6 +1904,63 @@ test("v takes nothing in a panel, on a group label or without a range table, and
   assert.deepEqual([panel.runs(), on_label.runs(), no_table.runs()], [[], [], []]);
 });
 
+// `g a` opens the command line.
+const LINE_RANGE_KEYS = RANGE_KEYS.map((row) => (row.keys.join(" ") === "g a" ? { ...row, line: true } : row));
+const held_for_line = (env: { firefox: ReturnType<typeof setup>["firefox"]; own_window: () => unknown }) => plain((env.firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } }).claim_line_keys(env.own_window()).take());
+
+test("the keys typed behind a range key that opens the line go to the line and run nothing in the strip, on a range and on a selection, and its repeats are dropped", async () => {
+  const range = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await range.start();
+  const selection = selection_setup({ one_window_object: true, written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: LINE_RANGE_KEYS }) });
+  selection.at("t1", "t3");
+  selection.press("Space");
+  for (const [what, env] of Object.entries({ range, selection })) {
+    const focused = env.tab_container.ariaFocusedItem;
+    env.press("g");
+    env.press("a");
+    assert.ok(env.press("a", { repeat: true }).prevented, what);
+    for (const key of ["a", "d", "j", "x", ":", "Space", "J", "v"]) assert.ok(env.press(key).prevented, `${what}: ${key}`);
+    await settle();
+    assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], what);
+    assert.deepEqual([env.removed, env.tab_container.ariaFocusedItem === focused], [[], true], what);
+    assert.deepEqual(held_for_line(env), ["a", "d", "j", "x", ":", "<Space>", "J", "v"], what);
+  }
+});
+
+test("a range key that opens no line holds nothing, and any reply to one that does gives the strip its keys back", async () => {
+  const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await env.start();
+  env.press("p");
+  await settle();
+  env.press("j");
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "p" }, { keys: "j" }]);
+  for (const [ok, next] of [[false, "the refused line key kept the range"], [true, "the range went on"]] as const) {
+    env.press("g");
+    env.press("a");
+    env.press("d");
+    await settle();
+    await env.answer(ok, ok ? "on" : undefined);
+    const before = env.runs().length;
+    env.press("k");
+    await settle();
+    assert.deepEqual(env.runs().slice(before - 1), [{ keys: "g a" }, { keys: "k" }], next);
+  }
+});
+
+test("Escape behind a range key that opens the line cancels the line and leaves the range to the reply", async () => {
+  const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await env.start();
+  env.press("g");
+  env.press("a");
+  assert.ok(env.press("Escape").prevented);
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], "Escape went out as the range's end");
+  assert.equal((env.firefox.Services.desertfox_browser_module as { take_cancelled_line(win: unknown): boolean }).take_cancelled_line(env.own_window()), true);
+  await env.answer(true, "off");
+  assert.equal(env.page.focused, 0);
+});
+
 test("the core's range table takes what tab_range_keys_of takes, and names its first end row", () => {
   for (const table of [RANGE_KEYS, "j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], [{ keys: ["j"], kind: "move" }, { keys: ["j"], kind: "end" }]]) {
     const { firefox, win } = setup({ written: range_state({ tab_range_keys: table }) });
@@ -1872,6 +1971,9 @@ test("the core's range table takes what tab_range_keys_of takes, and names its f
   const { firefox, win } = setup({ written: range_state() });
   const core = firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): unknown; tab_range_end(win: unknown): unknown };
   assert.deepEqual(plain(core.tab_range_row(win, ["g"])), { prefix: true });
+  const marked = setup({ written: range_state({ tab_range_keys: [{ keys: ["a"], kind: "act", line: true }, { keys: ["b"], kind: "act", line: 1 }] }) });
+  const marked_core = marked.firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): unknown };
+  assert.deepEqual(["a", "b"].map((key) => plain(marked_core.tab_range_row(marked.win, [key]))), [{ kind: "act", line: true }, { kind: "act" }]);
   assert.deepEqual(plain(core.tab_range_end(win)), ["<Escape>"]);
   const off = setup({ written: range_state({ enabled: false }) });
   assert.equal((off.firefox.Services.desertfox_browser_module as { tab_range_end(win: unknown): unknown }).tab_range_end(off.win), undefined);
@@ -1882,14 +1984,14 @@ test("the core's range table takes what tab_range_keys_of takes, and names its f
 type PendingCore = { module_pending(win: unknown): unknown };
 const pending_of = (env: { firefox: ReturnType<typeof setup>["firefox"]; win: unknown }) => plain((env.firefox.Services.desertfox_browser_module as PendingCore).module_pending(env.win) ?? null);
 
-test("a held g goes to the core as the sidebar's keys, and Escape, a completed or failed key, a focus move, a blur, a tab switch and the window closing clear it", () => {
+test("a held g goes to the core as the sidebar's keys, and Escape, a completed or failed key, a focus move, the window going to the back, a tab switch and the window closing clear it", () => {
   const ends: [string, (env: ReturnType<typeof setup>) => void][] = [
     ["Escape", (env) => env.press("Escape")],
     ["gg", (env) => env.press("g")],
     ["a key that binds nothing", (env) => env.press("x")],
     ["a row of one key", (env) => env.press("j")],
     ["a focus move", (env) => env.focus(env.page)],
-    ["a window blur", (env) => env.own.fire("blur", key_event("blur"))],
+    ["the window going to the back", (env) => env.own.fire("deactivate", key_event("deactivate"))],
     ["a tab switch", (env) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
     ["the window closing", (env) => env.own.fire("unload", key_event("unload"))],
   ];
@@ -2105,8 +2207,8 @@ const FALL_TREE = {
 function fall_setup(options: Parameters<typeof setup>[0] = {}) {
   const env = once_setup({ written: state({ tree: FALL_TREE }), ...options });
   const advanced: number[] = [];
-  // As in Firefox, the switch fires TabSelect inside the leaf.
-  Object.assign(env.tab_container, { advanceSelectedTab: (step: number) => (advanced.push(step), env.strip_events.fire("TabSelect", key_event("TabSelect"))) });
+  // As in Firefox, the switch fires TabSelect inside the leaf, and the event bubbles from the strip to the window.
+  Object.assign(env.tab_container, { advanceSelectedTab: (step: number) => (advanced.push(step), env.strip_events.fire("TabSelect", key_event("TabSelect")), env.own.fire("TabSelect", key_event("TabSelect"))) });
   const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void };
   const told: boolean[] = [];
   core.watch_root_list((at, shown) => at === env.win && told.push(shown));
@@ -2236,14 +2338,14 @@ test("a forwarded key goes out as a run, a prefix holds for its next key, and no
 });
 
 test(": falls through to the line, and the keys typed fast go to its text until the extension answers", async () => {
-  const { firefox, win, panel_doc, focus, press, runs, held, answer_runs } = fall_setup();
-  const core = firefox.Services.desertfox_browser_module as { take_held_keys(win: unknown, end?: boolean): string };
+  const { firefox, win, panel_doc, focus, press, runs, held, answer_runs } = fall_setup({ one_window_object: true });
+  const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   assert.ok(press(":").prevented);
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
   for (const key of ["b", "d"]) assert.ok(press(key).prevented, key);
   assert.equal(held(), "sidebar_once");
-  assert.equal(core.take_held_keys(win, false), "bd");
+  assert.equal(core.claim_line_keys(win).take().join(""), "bd");
   answer_runs();
   await settle();
   assert.equal(held(), undefined);
@@ -2399,18 +2501,39 @@ test("a tab switch leaf takes the focus back at TabSwitchDone from the page Fire
   assert.equal(row.focused, 2);
 });
 
-test("a key, a click, a blur, the time bound, a focus off the page or another tab keep the focus where it went after a tab switch leaf", () => {
+test("a tab switch leaf keeps the row's focus when the page takes it inside the key, before TabSelect, as a tab that is still rendered does", async () => {
+  const env = late_switch_setup();
+  const advance = env.tab_container as unknown as { advanceSelectedTab(step: number): void };
+  const select = advance.advanceSelectedTab;
+  advance.advanceSelectedTab = (step) => (env.focus(env.page), select(step));
+  env.press("J");
+  await Promise.resolve();
+  assert.equal(env.row.focused, 1);
+});
+
+test("a list move while the switch is under way moves the place the focus goes back to", () => {
+  const env = late_switch_setup();
+  const next_row = panel_row(env.panel_doc);
+  env.leaf();
+  env.press("j");
+  env.run_timers();
+  env.focus(next_row);
+  env.focus(env.page);
+  env.switch_done();
+  assert.deepEqual([env.row.focused, next_row.focused], [0, 1]);
+});
+
+test("a key, a click, the window going to the back, the time bound, a focus off the page or another tab keep the focus where it went after a tab switch leaf", () => {
   const cases: [string, (env: ReturnType<typeof late_switch_setup>) => void][] = [
     ["an Escape to the page", (env) => (env.press("Escape"), env.focus(env.page))],
     ["a click", (env) => (env.root.fire("mousedown", key_event("mousedown")), env.focus(env.page))],
-    ["a window blur", (env) => (env.own.fire("blur", key_event("blur")), env.focus(env.page))],
+    ["the window going to the back", (env) => (env.own.fire("deactivate", key_event("deactivate")), env.focus(env.page))],
     ["a focus on the toolbar", (env) => env.focus(make_node(env.main_doc, "toolbarbutton"))],
     ["another tab selected", (env) => (env.focus(env.page), ((env.win.gBrowser as Record<string, unknown>).selectedTab = {}))],
-    ["the time bound", (env) => env.focus(env.page)],
+    ["the time bound", (env) => (env.firefox.run_timers(), env.focus(env.page))],
   ];
   for (const [name, between] of cases) {
-    // A bound below zero has passed before any TabSwitchDone.
-    const env = late_switch_setup(name === "the time bound" ? { sidebar_patch: (source) => source.replace("SWITCH_DONE_MS = 5000", "SWITCH_DONE_MS = -1") } : {});
+    const env = late_switch_setup();
     env.leaf();
     between(env);
     env.switch_done();
@@ -2425,6 +2548,178 @@ test("a key, a click, a blur, the time bound, a focus off the page or another ta
   env.focus(env.page);
   env.switch_done();
   assert.equal(env.row.focused, 0);
+});
+
+// `gt` goes to the extension, which switches the tab before or after Firefox focuses the new page, and answers on its own time.
+function forwarded_switch_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = late_switch_setup(options);
+  // As in Firefox, the row's own focus call moves the window's focus.
+  env.row.focus = () => ((env.row.focused += 1), env.focus(env.row));
+  const select_event = () => {
+    env.strip_events.fire("TabSelect", key_event("TabSelect"));
+    env.own.fire("TabSelect", key_event("TabSelect"));
+  };
+  const answer = async () => {
+    env.answer_runs();
+    await settle();
+    env.run_timers();
+  };
+  // The page gets the focus, and the keeper's turn comes after Firefox's own call.
+  const page_focus = async () => {
+    env.focus(env.page);
+    await settle();
+  };
+  const focused = () => (env.main_doc.commandDispatcher as { focusedElement: unknown }).focusedElement;
+  return { ...env, select_event, answer, page_focus, focused };
+}
+
+test("a key the extension runs keeps the row's focus when its answer comes before or after the page gets the focus", async () => {
+  for (const order of ["answer first", "page focus first"]) {
+    const env = forwarded_switch_setup();
+    const idle = env.own.count() + env.root.count();
+    env.press("g");
+    env.press("t");
+    assert.equal(env.runs().length, 1);
+    env.select_event();
+    if (order === "answer first") await env.answer();
+    await env.page_focus();
+    assert.equal(env.focused(), env.row, order);
+    if (order === "page focus first") await env.answer();
+    assert.equal(env.focused(), env.row, order);
+    assert.equal(env.own.count() + env.root.count(), idle, `${order}: a listener stayed`);
+  }
+});
+
+test("an answer that comes after a click ended the wait moves no focus", async () => {
+  const env = forwarded_switch_setup();
+  env.press("g");
+  env.press("t");
+  env.select_event();
+  env.root.fire("mousedown", key_event("mousedown"));
+  env.own.fire("mousedown", key_event("mousedown"));
+  await env.page_focus();
+  await env.answer();
+  env.switch_done();
+  assert.equal(env.focused(), env.page);
+});
+
+test("a chord bound to a tab switch and typed twice keeps the row's focus, and a chord that runs nothing here ends the wait", async () => {
+  const tree = { children: { "<C-n>": { native: "tab.next", args: {} } } };
+  const env = forwarded_switch_setup({ written: state({ tree }) });
+  env.press("n", { ctrlKey: true });
+  env.press("n", { ctrlKey: true });
+  assert.deepEqual(env.advanced, [1, 1]);
+  await env.page_focus();
+  assert.equal(env.focused(), env.row);
+  const other = forwarded_switch_setup({ written: state({ tree }) });
+  other.press("n", { ctrlKey: true });
+  other.press("l", { ctrlKey: true });
+  await other.page_focus();
+  other.switch_done();
+  assert.equal(other.focused(), other.page);
+});
+
+test("Enter during a switch ends the wait, since the row it opens can move the focus, and a typed arrow does not", async () => {
+  for (const [key, kept] of [["Enter", false], ["j", true]] as const) {
+    const env = forwarded_switch_setup();
+    env.press("J");
+    env.press(key);
+    env.run_timers();
+    assert.deepEqual(env.typed, [key === "j" ? "ArrowDown" : "Enter"]);
+    await env.page_focus();
+    env.switch_done();
+    assert.equal(env.focused(), kept ? env.row : env.page, key);
+  }
+});
+
+test("a key on the state's focus_keys and one that opens the command line leave the focus where they put it, also during a switch", async () => {
+  for (const [name, keys] of [["a focus key", ["g", "t"]], ["the command line", [":"]]] as const) {
+    const env = forwarded_switch_setup({ written: state({ tree: FALL_TREE, focus_keys: ["g t"] }) });
+    env.press("J");
+    for (const key of keys) env.press(key);
+    env.select_event();
+    await env.page_focus();
+    env.switch_done();
+    assert.equal(env.focused(), env.page, name);
+  }
+});
+
+test("a panel that shows another page during the switch takes no focus back", async () => {
+  const env = forwarded_switch_setup();
+  env.press("J");
+  (env.win.SidebarController as { browser: { contentDocument: unknown } }).browser.contentDocument = make_document(BOOKMARKS_URL);
+  await env.page_focus();
+  env.switch_done();
+  assert.equal(env.focused(), env.page);
+});
+
+test("a leaf that throws leaves no wait behind, and the next switch is the user's own", async () => {
+  const env = forwarded_switch_setup();
+  const idle = env.own.count() + env.root.count();
+  const core = env.firefox.Services.desertfox_browser_module as unknown as { key_walk(...args: unknown[]): object };
+  const key_walk = core.key_walk;
+  core.key_walk = (...args) => ({ ...key_walk(...args), feed: () => { throw new Error("the walk changed"); } });
+  env.press("J");
+  assert.equal(env.own.count() + env.root.count(), idle);
+  env.select_event();
+  await env.page_focus();
+  assert.equal(env.focused(), env.page);
+});
+
+// On a text key, which ends no wait by itself. In Firefox a wait can also end too late on Enter or Escape, because microtasks run between two listeners of one key.
+const TEXT_KEY_ROWS = [...SIDEBAR_KEYS, { keys: ["o"], id: "sidebar.open" }, { keys: ["q"], id: "sidebar.leave" }];
+
+test("a tab opened from the strip during a switch keeps the focus on its page", async () => {
+  const env = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: TEXT_KEY_ROWS }), vertical: true });
+  const [first, second] = env.strip_tabs as [FakeNode, FakeNode];
+  for (const tab of [first, second]) tab.focus = () => env.focus(tab);
+  env.focus(first);
+  env.press("J");
+  env.tab_container.ariaFocusedItem = second;
+  let selected: unknown = env.tab;
+  // As for a tab that is still rendered: its page has the focus before TabSelect.
+  Object.defineProperty(env.win.gBrowser, "selectedTab", { get: () => selected, set: (tab) => ((selected = tab), env.focus(env.page), env.own.fire("TabSelect", key_event("TabSelect"))) });
+  assert.ok(env.press("o").prevented);
+  await settle();
+  env.own.fire("TabSwitchDone", key_event("TabSwitchDone"));
+  assert.equal(selected, second);
+  assert.equal((env.main_doc.commandDispatcher as { focusedElement: unknown }).focusedElement, env.page);
+});
+
+test("leaving to the page during a switch keeps the focus there", async () => {
+  const env = forwarded_switch_setup({ written: state({ tree: FALL_TREE, sidebar_keys: TEXT_KEY_ROWS }) });
+  env.page.focus = () => env.focus(env.page);
+  env.press("J");
+  assert.ok(env.press("q").prevented);
+  await settle();
+  env.switch_done();
+  assert.equal(env.focused(), env.page);
+});
+
+test("a tab that a command from Firefox's sidebar opens leaves the focus on the row", async () => {
+  const env = forwarded_switch_setup();
+  env.press("g");
+  env.press("t");
+  env.own.fire("TabOpen", key_event("TabOpen", { target: env.win.gBrowser.selectedTab }));
+  env.select_event();
+  await env.page_focus();
+  assert.equal(env.focused(), env.row);
+});
+
+test("a Space hold goes on after a leaf that moved the focus to the page inside the key", async () => {
+  const tree = { children: { z: { children: { J: { native: "tab.next", args: {} } } } } };
+  const env = forwarded_switch_setup({ written: state({ tree }) });
+  const advance = env.tab_container as unknown as { advanceSelectedTab(step: number): void };
+  const select = advance.advanceSelectedTab;
+  advance.advanceSelectedTab = (step) => (env.focus(env.page), select(step));
+  env.press("z");
+  env.press(" ");
+  env.press("J");
+  await settle();
+  assert.equal(env.focused(), env.row);
+  assert.equal(env.held(), "sidebar_once");
+  env.press("J");
+  assert.deepEqual(env.advanced, [1, 1]);
 });
 
 test("a held g and a key that begins no path with it drop the g, and the key falls through alone", () => {
@@ -2745,12 +3040,12 @@ test("C walks its group the same way", async () => {
   assert.deepEqual(runs(), [{ keys: "C a", count: 0 }]);
 });
 
-test("the active tab comes back on Escape, on a key the group lacks, on the idle time and on a window blur", async () => {
+test("the active tab comes back on Escape, on a key the group lacks, on the idle time and on the window going to the back", async () => {
   for (const [name, end] of [
     ["Escape", (env: ReturnType<typeof container_setup>) => env.press("Escape")],
     ["a key the group lacks", (env: ReturnType<typeof container_setup>) => env.press("x")],
     ["the idle time", (env: ReturnType<typeof container_setup>) => env.run_timers()],
-    ["a window blur", (env: ReturnType<typeof container_setup>) => env.own.fire("blur", key_event("blur"))],
+    ["the window going to the back", (env: ReturnType<typeof container_setup>) => env.own.fire("deactivate", key_event("deactivate"))],
   ] as const) {
     const env = container_setup();
     env.press("c");
@@ -3052,11 +3347,11 @@ async function unknown_kind_texts(asked = "strip_find.ask"): Promise<[string, st
 }
 
 // The module's reply to the ask, written as the extension would.
-async function answer_ask(setup_result: ReturnType<typeof find_setup>, error: string) {
+async function answer_ask(setup_result: ReturnType<typeof find_setup>, error?: string) {
   const { sent, firefox } = setup_result;
   const ask = sent("strip_find.ask").at(-1)!;
   const list = (plain(firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
-  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ok: false, error }]);
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ...(error === undefined ? { ok: true } : { ok: false, error }) }]);
   await settle();
   await settle();
 }
@@ -3067,6 +3362,44 @@ test("/ in the strip asks the extension for the find line over the selected tab 
   await settle();
   assert.deepEqual(sent("strip_find.ask").map((message) => message.args), [{ tab_id }]);
   assert.deepEqual(all_tabs_panel, []);
+});
+
+test("keys typed behind / in the strip are held for the line, and an ask the extension refuses gives them back to the strip", async () => {
+  const env = find_setup({ one_window_object: true });
+  const core = env.firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
+  env.press("/");
+  for (const key of ["j", "x"]) assert.ok(env.press(key).prevented, key);
+  assert.deepEqual(plain(core.claim_line_keys(env.own_window()).take()), ["j", "x"]);
+  env.press("/");
+  env.press("j");
+  await settle();
+  await answer_ask(env, "The tab that asked is gone");
+  assert.deepEqual(plain(core.claim_line_keys(env.own_window()).take()), []);
+});
+
+test("/ in the strip of a private window opens no line, and the strip has its keys back once the extension answered", async () => {
+  const env = find_setup({ one_window_object: true });
+  const notices: string[] = [];
+  const extension = create_strip_find_handlers({ is_private: async () => true, open_line: async () => assert.fail("a line opened"), refuse: async (_tab, message) => notices.push(message), toast: async () => undefined });
+  env.press("/");
+  assert.ok(env.press("x").prevented);
+  await settle();
+  // The handler settles after its notice, so the reply is ok.
+  await extension["strip_find.ask"](env.sent("strip_find.ask")[0]!.args as never);
+  assert.deepEqual(notices, [FIND_PRIVATE_REFUSAL]);
+  await answer_ask(env);
+  assert.equal(env.press("x").prevented, false);
+});
+
+test("/ Escape in the strip, and : Escape that falls through from it, cancel the line on its way", async () => {
+  const env = find_setup({ one_window_object: true, written: state({ sidebar_keys: FIND_ROWS, tree: FALL_TREE }) });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.own_window();
+  const core = env.firefox.Services.desertfox_browser_module as { take_cancelled_line(win: unknown): boolean };
+  for (const key of ["/", ":"]) {
+    assert.ok(env.press(key).prevented, key);
+    assert.ok(env.press("Escape").prevented, key);
+    assert.deepEqual([core.take_cancelled_line(env.own_window()), core.take_cancelled_line(env.own_window())], [true, false], key);
+  }
 });
 
 test("an extension that does not know the strip find, by either real text, gets the all tabs panel", async () => {
@@ -3574,6 +3907,56 @@ test("J and K move every selected tab one place and keep the gaps, and stop as a
   assert.deepEqual(names(), ["t1", "t2", "t3", "t4"]);
   press("K");
   assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no tab moved");
+});
+
+test("3J and 3K move the focused tab three places, over groups as three presses do, and the focus stays on its row", () => {
+  const { at, press, names, moves, tab_container, by_name } = selection_setup();
+  at("t1");
+  press("3");
+  assert.ok(press("J").prevented);
+  assert.deepEqual(moves.map(([, side]) => side), ["after", "after", "after"]);
+  assert.deepEqual(names(), ["t0", "open-label", "t2", "t3", "t4", "closed-label", "t1"]);
+  assert.equal(tab_container.ariaFocusedItem, by_name("t1"));
+  press("3");
+  press("K");
+  assert.equal(moves.length, 6, "three more moves up");
+  assert.equal(names()[1], "t1");
+});
+
+test("a huge count on J stays bounded and stops at the end of the strip, and a count at the pinned edge or a group edge moves nothing", () => {
+  const { at, press, names, moves } = selection_setup();
+  at("t1");
+  for (const digit of ["9", "9", "9", "9", "9", "9"]) press(digit);
+  assert.ok(press("J").prevented);
+  assert.equal(names().at(-1), "t1", "the tab ended at the last place");
+  assert.ok(moves.length <= 100, `${moves.length} moves`);
+  const before = names();
+  const count = moves.length;
+  press("5");
+  press("J");
+  assert.deepEqual([names(), moves.length], [before, count], "at the end, nothing moves");
+  at("t0");
+  press("4");
+  assert.ok(press("J").prevented);
+  at("t1", "t2");
+  press("4");
+  assert.ok(press("K").prevented);
+  assert.deepEqual(names(), before, "the pinned edge and the group edge hold under a count");
+});
+
+test("a count moves every selected tab that many places", () => {
+  const env = selection_setup();
+  const { at, press, names, items, tabs, by_name, tab_container } = env;
+  tabs[2]!.group = undefined;
+  tabs[3]!.group = undefined;
+  items.splice(0, items.length, tabs[1]!, tabs[2]!, tabs[3]!, tabs[4]!);
+  at("t1", "t1");
+  tab_container.ariaFocusedItem = by_name("t2");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t1");
+  press("2");
+  press("J");
+  assert.deepEqual(names(), ["t3", "t4", "t1", "t2"]);
 });
 
 test("a selection that includes a tab at a group edge moves nothing", () => {
@@ -4355,4 +4738,44 @@ test("the Alt chord that starts a fall-through group owes its Alt keyup", () => 
   const run = alt_panel_run({ tree });
   assert.ok(run.press("e", { altKey: true }).prevented, "the Alt+e group start was left to Firefox");
   assert_alt_up_owed(run, "a fall-through group start");
+});
+
+// ---- The line mark of the strip's two tables, with the default keymap. line_hold.test.ts checks the key tree.
+
+type SendKey = (win: unknown, kind: string, args: { keys?: string }, options?: { opens_line?: boolean }) => { ok: boolean };
+// Records what each key goes out with, and whether it carries the line mark.
+function line_marks(env: { firefox: ReturnType<typeof setup>["firefox"] }) {
+  const core = env.firefox.Services.desertfox_browser_module as { send_key: SendKey };
+  const { send_key } = core;
+  const marks: [sent: string, opens_line: boolean][] = [];
+  core.send_key = (win, kind, args, options) => (marks.push([args.keys ?? kind, options?.opens_line === true]), send_key(win, kind, args, options));
+  return marks;
+}
+const pressed_as = (token: string): [string, Partial<FakeEvent>] => (token === "<Escape>" ? ["Escape", {}] : token === "<C-[>" ? ["[", { ctrlKey: true }] : token === "<Space>" ? [" ", {}] : [token, {}]);
+
+test("of the default range keys, those whose command asks for a value go out with the line mark, and no other does", async () => {
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  const rows = tab_range_rows_of(compiled, (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  });
+  const asks = (keys: string[]) => JSON.stringify(keys.reduce<unknown>((node, token) => (node as { children: Record<string, unknown> }).children[token], (compiled.modes as Record<string, unknown>)["tab_visual"])).includes('"prompt"');
+  assert.ok(rows.length > 20);
+  for (const { keys } of rows) {
+    const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: rows }) });
+    await env.start();
+    const marks = line_marks(env);
+    for (const token of keys) env.press(...pressed_as(token));
+    assert.deepEqual(marks, [[keys.join(" "), asks(keys)]]);
+  }
+});
+
+test("of the strip's commands only / goes out with the line mark", () => {
+  for (const id of SIDEBAR_COMMAND_IDS) {
+    const env = find_setup({ one_window_object: true, written: state({ sidebar_keys: [{ keys: ["q"], id }] }) });
+    const marks = line_marks(env);
+    env.press("q");
+    assert.deepEqual(marks.filter(([, opens_line]) => opens_line), id === "sidebar.filter" ? [["strip_find.ask", true]] : [], id);
+  }
 });

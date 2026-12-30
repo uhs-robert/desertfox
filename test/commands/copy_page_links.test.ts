@@ -6,6 +6,7 @@ import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { MAX_YANKED_LINKS } from "../../src/shared/copy/link_list.ts";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 const PAIRS = [["https://a.com/p?utm_source=z&k=1", "A [draft]"], ["https://b.com/", ""], ["https://a.com/p?k=1&utm_medium=m", "Again"]];
@@ -36,7 +37,7 @@ test("each format strips tracking, keeps the first of duplicates, labels a bare 
     const { run, log } = make();
     await run(CTX, { scope: "page", format: format as keyof typeof expected });
     assert.deepEqual(log.clipboard, [text], format);
-    assert.deepEqual(log.yanks, [["", text, NORMAL]], format);
+    assert.deepEqual(log.yanks, [["", charwise(text), NORMAL]], format);
     assert.deepEqual(log.toasts, ["Copied 2 links"], format);
   }
 });
@@ -86,7 +87,7 @@ test("the module's own refusal text passes through, and an older module gives th
 test("a named register gets the text, a private tab keeps its registers apart, and the black hole copies nothing and asks nothing", async () => {
   const named = make(JSON.stringify(PAIRS), { is_private: async () => true });
   await named.run(CTX, { scope: "page", format: "plain", register: "a" });
-  assert.deepEqual(named.log.yanks, [["a", "https://a.com/p?k=1\nhttps://b.com/", PRIVATE]]);
+  assert.deepEqual(named.log.yanks, [["a", charwise("https://a.com/p?k=1\nhttps://b.com/"), PRIVATE]]);
   const dropped = make();
   await dropped.run(CTX, { scope: "page", format: "plain", register: "_" });
   assert.deepEqual([dropped.log.clipboard, dropped.log.yanks, dropped.log.toasts, dropped.log.asked], [[], [], [], []]);
@@ -110,6 +111,6 @@ test("links count as another add-on's when the tab showed its page before the re
     const pages = [before, after];
     const { run, log } = make(undefined, { page: async () => pages.shift() });
     await run(CTX, { scope: "page", format: "plain" });
-    assert.deepEqual(log.yanks, [["", "https://a.com/p?k=1\nhttps://b.com/", ADDON]]);
+    assert.deepEqual(log.yanks, [["", charwise("https://a.com/p?k=1\nhttps://b.com/"), ADDON]]);
   }
 });

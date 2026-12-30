@@ -27,7 +27,7 @@ const is_popup_shaped = (row: SiteRuleRow): boolean =>
 
 const is_popup_row = (pattern: string) => (row: SiteRuleRow): boolean => row.site === pattern && is_popup_shaped(row);
 
-const columns_at = (rows: readonly SiteRuleRow[], url: string): ResolvedSiteColumns<SiteRowKeys> =>
+export const columns_at = (rows: readonly SiteRuleRow[], url: string): ResolvedSiteColumns<SiteRowKeys> =>
   resolve_site_columns(rows.filter((row) => matches_pattern(row.site, url)).map(site_row_columns));
 
 const key_count = (keys: string): number => keys.split(/\s+/).filter((word) => word !== "").length;

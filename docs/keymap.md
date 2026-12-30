@@ -8,9 +8,9 @@ Which-key shows a group as `+Name`, for example `g` as `+Go`. A `group_names` se
 
 A key shows the command label plus a phrase for each arg its binding sets, for example `gO` as "Open URL in new tab". Keys that set numbers carry a `label` in the default keymap, such as `h` as "Scroll left". The Label column shows that `label` or the command label. The rule is in [design/interfaces_pages.md](design/interfaces_pages.md#which-key).
 
-The hint keys `;r ;B ;n ;d ;o ;h ;x ;2 ;c ;g ;G` are modifiers, so no row lists their variants. A `[modifiers]` section in `keymap.toml` holds them. Each adds its args to a variant of every key in the `;` group: `;Bl` opens a link in a background tab, `;oa` selects any visible element in the DevTools Inspector, `;ha` hovers any element, `;2a` double-clicks any element but a link, `;cl` opens the context menu of a link (Firefox's own menu needs the browser module, and without it only menus a page draws itself open), `;xa` deletes any element, `;rl` opens links in background tabs and keeps picking. A variant exists only when the `hint` param schema accepts the combination. Keys that set their own `action` (`;s`, `;v`, `;V` and the `;y` yank keys) get none, and modifiers do not stack.
+The hint keys `;r ;B ;n ;d ;o ;h ;f ;x ;2 ;c ;g ;G ;:` are modifiers, so no row lists their variants. A `[modifiers]` section in `keymap.toml` holds them. Each adds its args to a variant of every key in the `;` group: `;Bl` opens a link in a background tab, `;oa` selects any visible element in the DevTools Inspector, `;ha` hovers any element, `;2a` double-clicks any element but a link, `;cl` opens the context menu of a link (Firefox's own menu needs the browser module, and without it only menus a page draws itself open), `;xa` deletes any element, `;rl` opens links in background tabs and keeps picking. A variant exists only when the `hint` param schema accepts the combination. Keys that set their own `action` (`;s`, `;v`, `;V` and the `;y` yank keys) get none, and modifiers do not stack.
 
-A register prefix `"<reg>` and a count go before any command in normal, caret, visual and visual line mode, so `"ay` yanks into register `a` and `"app` opens it. The prefix is no row below, because it is no key of the tree. In insert mode `<C-r><reg>` pastes a register.
+A register prefix `"<reg>` and a count go before any command in normal, caret, visual and visual line mode, so `"ayy` copies the page address into register `a`, `"ay` in visual mode copies the selection into it and `"app` opens it. The prefix is no row below, because it is no key of the tree. In insert mode `<C-r><reg>` pastes a register.
 
 The `caret`, `visual` and `cmdline` rows bind placeholder commands that refuse until their piece builds them.
 
@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 709 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 796 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 13, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 74, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -314,7 +314,7 @@ bound: 709 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `gn` | `quickmark.open --tab` | Open quickmark | yes |
 | `f` | `hint` | Click element |  |
 | `F` | `hint --background` | Click element in background tab |  |
-| `v` | `mode caret` | Start caret mode | yes |
+| `v` | `mode --selection caret` | Start caret mode | yes |
 | `V` | `mode visual` | Start visual mode | yes |
 | `;v` | `hint --caret --prose` | Start caret mode at text |  |
 | `;V` | `hint --visual --prose` | Start visual mode at text |  |
@@ -358,7 +358,7 @@ bound: 709 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `n` | `find.next` | Next match | yes |
 | `N` | `find.prev` | Previous match | yes |
 | `g?` | `help` | Help | yes |
-| `gV` | `mode caret` | Set mode | yes |
+| `gV` | `mode --selection caret` | Start caret mode | yes |
 
 Which-key group names:
 
@@ -448,7 +448,7 @@ Of normal mode, only `f`, `:`, `A`, `;M`, `;m` and `;ym` also work here: each ru
 | `za` | `tree --toggle --aria` | Fold or unfold the tree item |
 | `zc` | `tree --fold --aria` | Fold the tree item, or the parent of a leaf |
 | `zo` | `tree --unfold --aria` | Unfold the tree item |
-| `<Space>` | `item_action --toggle` | Toggle the item's checkbox |
+| `<Space>` | `item_action --toggle` | Toggle the item's checkbox, fold or media |
 | `<Enter>` | `item_action --open` | Open the item's link, or click the focused element in it |
 | `<C-Enter>` | `item_action --open-background` | Open the item's link in a background tab |
 | `<Tab>` | `item_focus next` | Focus the next element in the item |
@@ -638,6 +638,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<ArrowDown>` | `cmdline.history next` | History |
 | `<C-u>` | `cmdline.clear` | Clear line |
 | `<C-h>` | `cmdline.help` | Command help |
+| `<A-n>` | `vim.enter` | Start Vim editing |
 
 ### list
 
@@ -666,7 +667,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `q` | `list.leave close` | Close the line |
 | `?` | `list.keys` | Show the keys |
 
-List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks and sessions, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions, workspaces, bookmarks, history, tab groups and windows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 
 ### list_tab
 
@@ -732,6 +733,62 @@ The key acts on the selected quickmarks, or on the highlighted quickmark when no
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_session mode.
 
 `x` acts on the selected sessions, or on the highlighted session when none is selected. `r` asks for a new name and renames the highlighted session only: selected rows do not apply.
+
+### list_workspace
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `workspace.close` (prompts) | Close the workspaces |
+| `r` | `workspace.rename` (prompts) | Rename the highlighted workspace |
+| `n` | `workspace.number` (prompts) | Number the highlighted workspace |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_workspace mode.
+
+`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. `n` also clears the selection, because a number can swap the numeric names of two workspaces. A workspace that another window shows stays out of the selection.
+
+### list_bookmark
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `bookmark.remove` (prompts) | Remove the bookmarks |
+| `r` | `bookmark.rename` (prompts) | Rename the highlighted bookmark |
+| `e` | `bookmark.edit_url` (prompts) | Change the address of the highlighted bookmark |
+| `M` | `bookmark.move` (prompts) | Move the bookmarks to a folder |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_bookmark mode.
+
+`x` and `M` act on the selected bookmarks, or on the highlighted bookmark when none is selected. `M` asks for a folder. `r` and `e` ask for a new title or address and act on the highlighted bookmark only: selected rows do not apply, and `e` starts with the current address. Each key acts on every copy of the row's address, as a picked bookmark does, except that `x` on a `bookmark` or `bookmark.remove` line with `--folder=` removes only the copies inside that folder. On `bookmark.move` the folder is the destination, so `x` there removes every copy. With nothing typed, the list shows the 20 newest bookmarks, so type a word before selecting all.
+
+### list_history
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `history.delete` (prompts) | Delete the pages from history |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_history mode.
+
+`x` deletes every visit of the selected addresses, or of the highlighted one when none is selected. A bookmark, quickmark or mark at the address stays. The `open` list and the finder mix history rows with other rows: `x` acts on the selected history rows only, and the note counts the selected rows of another kind it skipped. A deleted page also leaves a list open in another window.
+
+### list_group
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `tabgroup.close` (prompts) | Close the groups and their tabs |
+| `r` | `tabgroup.name` (prompts) | Rename the highlighted group |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_group mode.
+
+`x` closes the selected groups and every shown tab in them, or the highlighted group when none is selected. `r` asks for a new title and renames the highlighted group only: selected rows do not apply. The list shows the groups of this window that hold a tab this workspace shows. It starts on `tabgroup.close`, and on `tabgroup.name` after `--group=`. The `ga` picker, `tga` and `tabgroup.close_others` stay plain lists.
+
+### list_window
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `window.close` (prompts) | Close the windows |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_window mode.
+
+`x` closes the selected windows with their tabs, or the highlighted window when none is selected by the window's id, so a number that shifts after a close never changes which window a mark names. The list shows the windows of this privacy except the current one, and starts on `window.close`. `Wa` and `tab.attach` stay plain lists.
 
 ### caret
 
@@ -892,6 +949,88 @@ Every key of list mode that this table does not bind also works here: it runs as
 | `<C-r>` | `register.paste` | Paste register |
 | `<C-o>` | `text.edit_external` | Edit the field in the external editor |
 | `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
+| `<A-n>` | `vim.enter` | Start Vim editing |
+
+### vim
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `0` | `vim.move --line-start` | Move the cursor |
+| `h` | `vim.move --char --back` | Move the cursor |
+| `l` | `vim.move --char` | Move the cursor |
+| `j` | `vim.move --line` | Move the cursor |
+| `k` | `vim.move --line --back` | Move the cursor |
+| `<ArrowLeft>` | `vim.move --char --back` | Move the cursor |
+| `<ArrowRight>` | `vim.move --char` | Move the cursor |
+| `<ArrowDown>` | `vim.move --line` | Move the cursor |
+| `<ArrowUp>` | `vim.move --line --back` | Move the cursor |
+| `w` | `vim.move --word` | Move the cursor |
+| `b` | `vim.move --word --back` | Move the cursor |
+| `e` | `vim.move --word-end` | Move the cursor |
+| `W` | `vim.move --word --big` | Move by WORD |
+| `B` | `vim.move --word --back --big` | Move by WORD backward |
+| `E` | `vim.move --word-end --big` | Move to WORD end |
+| `ge` | `vim.move --word-end --back` | Move to previous word end |
+| `gE` | `vim.move --word-end --back --big` | Move to previous WORD end |
+| `gj` | `vim.move --row` | Move down a wrapped row |
+| `gk` | `vim.move --row --back` | Move up a wrapped row |
+| `g0` | `vim.move --row-start` | Move to the row start |
+| `g^` | `vim.move --row-first` | Move to the first non-blank of the row |
+| `g$` | `vim.move --row-end` | Move to the row end |
+| `^` | `vim.move --line-first` | Move the cursor |
+| `$` | `vim.move --line-end` | Move the cursor |
+| `gg` | `vim.move --start` | Move the cursor |
+| `G` | `vim.move --end` | Move the cursor |
+| `f` | `vim.find` | Move to a character |
+| `t` | `vim.find --till` | Move before a character |
+| `F` | `vim.find --back` | Move back to a character |
+| `T` | `vim.find --back --till` | Move back after a character |
+| `;` | `vim.move --find-repeat` | Repeat the character find |
+| `,` | `vim.move --find-repeat --back` | Repeat the character find backward |
+| `%` | `vim.move --pair` | Jump to the matching bracket |
+| `}` | `vim.move --paragraph` | Move to the next empty line |
+| `{` | `vim.move --paragraph --back` | Move to the previous empty line |
+| `*` | `vim.search` | Search for the word |
+| `#` | `vim.search --back` | Search back for the word |
+| `n` | `vim.search --last` | Repeat the search |
+| `N` | `vim.search --back --last` | Repeat the search backward |
+| `i` | `vim.enter_insert` | Back to insert mode |
+| `a` | `vim.enter_insert --after` | Back to insert mode |
+| `I` | `vim.enter_insert --line-start` | Back to insert mode |
+| `A` | `vim.enter_insert --line-end` | Back to insert mode |
+| `o` | `vim.enter_insert --below` | Back to insert mode |
+| `O` | `vim.enter_insert --above` | Back to insert mode |
+| `d` | `vim.operator --delete` | Delete |
+| `c` | `vim.operator --change` | Change |
+| `y` | `vim.operator --yank` | Yank |
+| `x` | `vim.edit --delete-char` | Edit the text |
+| `X` | `vim.edit --delete-char-back` | Edit the text |
+| `D` | `vim.edit --delete-to-end` | Edit the text |
+| `C` | `vim.edit --change-to-end` | Edit the text |
+| `s` | `vim.edit --change-char` | Edit the text |
+| `S` | `vim.edit --change-line` | Edit the text |
+| `Y` | `vim.edit --yank-line` | Edit the text |
+| `J` | `vim.edit --join` | Edit the text |
+| `~` | `vim.edit --toggle-case` | Edit the text |
+| `r` | `vim.replace` | Replace characters |
+| `R` | `vim.replace_mode` | Replace mode |
+| `p` | `vim.put` | Put the register |
+| `P` | `vim.put --before` | Put the register |
+| `v` | `vim.visual` | Select text |
+| `V` | `vim.visual --line` | Select text |
+| `<C-v>` | `vim.visual --block` | Select text |
+| `.` | `vim.repeat` | Repeat the last change |
+| `u` | `vim.undo` | Undo |
+| `<C-r>` | `vim.redo` | Redo |
+| `q` | `macro.record` | Record macro |
+| `@` | `macro.play` | Play macro |
+| `<Escape>` | `mode.escape` | Escape |
+| `<C-[>` | `mode.escape` | Escape |
+| `<C-o>` | `text.edit_external` | Edit the field in the external editor |
+| `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
+| `<A-?>` | `help.whichkey` | Show the keys |
+
+With Vim editing you edit a text box with Vim keys while the box keeps the focus. Press `<A-n>` in insert mode to start it, or Escape when the setting `vim_on_escape` is on. It starts in normal mode, where no key types. `i`, `a`, `o` and the change keys start insert mode inside the box, and Escape from that insert returns to normal mode, with the setting on or off. The badge reads VIM [N] in normal mode and VIM [I] in that insert. A digit is a count and `"` starts a register name, so neither has a row of its own. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape after `d`, `c` or `y` cancels the operator and keeps the cursor in the box, and Escape with nothing pending leaves the box. In the command line, Vim editing starts with the same keys, and `j` and `k` there move through the list or the history as Down and Up do.
 
 ### ignore
 

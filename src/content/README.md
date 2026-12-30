@@ -18,7 +18,7 @@ Entries:
 - `gate.ts`: which prefix changes reach the `whichkey` bundle, which holds the timer. `content.js` side of the which-key panel.
 - `key_flow.ts`: routes each key token: page, mode sink, `browser` chord or hold. Pure.
 - `fullscreen.ts`: enter and leave fullscreen through the site's own button or the player box. Shared by the `F` media key and the `;F` hint action.
-- `run_leaf.ts`: runs a matched leaf here or sends it to the router. `holds_keys_after` says whether keys wait.
+- `run_leaf.ts`: runs a matched leaf here or sends it to the router. Open it for whether later keys wait, when that hold ends and what order leaves run in while a macro records.
 - `leaf_for_page.ts`: picks the leaf under a site bind's `when_focus` and `when_present` guards.
 - `replay_key.ts`: the synthetic keydown that hands a held key back to the page. Pure.
 - `cancelled_keys.ts`: keys whose keydown was cancelled, so their keypress and keyup are too. Pure.
@@ -35,10 +35,13 @@ Entries:
 - `lib/`: code that more than one bundle (or `content.js` and a bundle) needs. See its README.
 - `handlers/`: one plain function per content command. `handler_map.ts` is the only id-to-code link.
 - `surface.ts`, `toast.ts`: the top-layer shadow-root host and the toast surface.
+- `backdrop_reset.ts`: the one document-level rule that clears the `::backdrop` of our popover hosts, shared by `surface.ts` and the vim_virtual caret.
+- `top_layer.ts`: `show_on_top`, which shows a host above any modal and restacks the open hosts of higher layers. Shared by `surface.ts` and the vim_virtual caret.
 - `panel_fonts.ts`: adds the ui style's panel faces to the page's font set from the packaged bytes, under private family names. `surface.ts` starts it and holds each surface until it ends.
 - `ui_proxy.ts`: `show_toast_` and `show_mode_label`, calls into the `ui` bundle.
 - `scroll_target.ts`, `scroll_box.ts`, `align_target.ts`, `smooth_behavior.ts`: scroll box choice, align target, smooth or instant.
 - `editable.ts`, `hidden_frame.ts`: the frame's editable rules and the hidden input frame size test.
+- `editor_roots.ts`: the roots of the CodeMirror 5, Ace and Monaco editors and their hidden inputs, for vim mode, hints and `gi`.
 - `shown.ts`: `is_shown`, the visibility rule for `page.item`, `page.click` and `when_present`.
 - `pointer_events.ts`: pointer and mouse events of a real mouse, shared by hover picks.
 - `user_left.ts`: `watch_user_left` marks the user as gone, read by load waits.

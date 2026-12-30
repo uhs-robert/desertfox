@@ -2,9 +2,10 @@
 // The popup's own keys: scroll, a hint pick and gg run in the popup, and neither the popup's page nor the tab sees them. Escape ends a mode and the next one closes the popup.
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, with_large_keymap } from "./browser_module_steps.mjs";
+import { FIELD_KINDS, vim_steps } from "./addon_vim_steps.mjs";
 
-export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "scroll"];
+export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "scroll", "vim"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // The popup's <browser>, once its panel is open.
@@ -35,7 +36,7 @@ const PAGE_CODE_LISTENERS = `(win) => {
 }`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp, run_line } = context;
   const steps = module_steps(context);
   const { chrome, in_selected_page, home, session_value } = steps;
 
@@ -147,6 +148,21 @@ export async function run_cases(context) {
     expect((await page_keys()) === "", `the popup's page saw ${await page_keys()}`);
   });
 
+  // The extension sends the keymap gzipped. As plain JSON this one is over the 512 KB cap, which once dropped it and left the popup with no DesertFox keys.
+  await popup_case("with a keymap over the snapshot cap as plain JSON, j scrolls the popup", async () => {
+    await home("pp_large_keymap");
+    await with_large_keymap(context, async () => {
+      try {
+        await open_popup();
+        await press_keys("j");
+        await poll_until("j to scroll the popup", async () => (await popup_scroll()) > 0, { timeout_ms: 3000 });
+      } finally {
+        // The config goes back through a key on the tab, which the open popup would take.
+        await close_popup();
+      }
+    });
+  });
+
   await popup_case("Escape in the popup: the first ends a hint, insert, caret or visual mode and the next closes the popup; with no mode on, in ignore mode and on a half-typed key the first closes it", async () => {
     await home("pp_escape");
     const modes = [
@@ -188,6 +204,84 @@ export async function run_cases(context) {
       await enter();
       await press_keys("-k", "Escape");
       await closed(`Escape in ${what}`);
+    }
+  });
+
+  // ---- Vim mode in the popup's own text boxes.
+  const vim = vim_steps(context, {
+    in_page: in_popup,
+    mode_is: (mode) => poll_until(`exactly ${mode} mode in the popup`, async () => (await popup_mode()) === mode, { timeout_ms: 5000 }).catch(async (error) => { throw new Error(`${error.message}, it is ${await popup_mode()}`); }),
+    mode_text: popup_mode,
+    is_open: async () => (await popup_state()) === "open",
+    refocus: () => in_popup(`(win) => { win.focus(); return true; }`),
+  });
+  const popup_origin = () => in_popup(`(win) => win.location.origin`);
+
+  await popup_case("vim mode edits the popup's text area, text box and rich text box: dw, x, i then Escape, u, <C-r>, visual, yy then p, the dot and cw; no Escape of the mode closes the popup; the bar says each part", async () => {
+    await start("pp_vim");
+    const origin = await popup_origin();
+    for (const kind of FIELD_KINDS) {
+      await vim.edit_in(kind);
+      await vim.yank_and_put_in(kind, origin);
+      await vim.repeat_and_change_in(kind);
+    }
+    await vim.labels_in(FIELD_KINDS[0]);
+    expect((await page_keys()).replaceAll("Alt", "").replaceAll("Control", "") === "", `the popup's page saw ${await page_keys()}`);
+    expect((await popup_state()) === "open", "a key closed the popup");
+  });
+
+  await popup_case("vim mode in the popup's email field shows one caret: the browser's hides while the mode draws its own, and comes back when the mode ends", async () => {
+    await start("pp_vim_caret");
+    await vim.field_caret_in();
+    expect((await popup_state()) === "open", "the Escape out of vim mode closed the popup");
+  });
+
+  await popup_case("the text yanked in the popup is read by no web page, and the popup's p gives the newest yank", async () => {
+    await home("pp_vim_register");
+    await vim.set_shared_register("web text");
+    await open_popup();
+    await vim.focus_field("ta", "alpha beta gamma");
+    await press_keys(...vim.ALT_N);
+    await vim.mode_is("vim");
+    await press_keys("p");
+    await vim.text_is("ta", "aweb textlpha beta gamma", "p of the web page's yank");
+    await press_keys("0", "y", "y");
+    await poll_until("the popup's own yank", async () => Object.keys((await vim.addon_registers())["desertfox_addon_unnamed_registers"] ?? {}).length === 1, { timeout_ms: 4000 });
+    const web = await context.in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: '"' })`);
+    expect(JSON.stringify(web?.text ?? null) === JSON.stringify("web text"), `a web page read ${JSON.stringify(web)}`);
+    await press_keys("0", "p");
+    await poll_until("p to put the popup's own yank", async () => (await vim.text_of("ta")).split("\n").length === 2, { timeout_ms: 4000 });
+  });
+
+  await popup_case("with vim_on_escape on, Escape enters VIM [N], i and Escape go to VIM [I] and back, the next Escape ends the mode, and only the one after closes the popup", async () => {
+    await home("pp_vim_escape");
+    await run_line(":set vim_on_escape true");
+    try {
+      await open_popup();
+      await vim.focus_field("ta", "alpha beta gamma");
+      // A field that vim mode takes reads VIM [I] at once once the setting has reached the page, and Escape enters the mode only from then on.
+      await vim.mode_is("vim_insert");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("vim");
+      await stays_open("the Escape into VIM [N]");
+      await press_keys("i");
+      await vim.mode_is("vim_insert");
+      await press_keys("Z");
+      await vim.text_is("ta", "Zalpha beta gamma", "Z");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("vim");
+      await stays_open("the Escape out of VIM [I]");
+      await press_keys("u");
+      await vim.text_is("ta", "alpha beta gamma", "u");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("normal");
+      await stays_open("the Escape out of VIM [N]");
+      await press_keys("-k", "Escape");
+      await closed("the Escape with no mode on");
+    } finally {
+      await close_popup();
+      await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+      await run_line(":set vim_on_escape false");
     }
   });
 }

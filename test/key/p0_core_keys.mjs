@@ -138,6 +138,17 @@ export async function run_cases({ run_case, setup, expect, open_page, press_keys
     await expect_exactly_one_visible(switch_mark, "f");
   });
 
+  // Tabs a, b, c, f and s are open and f is active: three tabs on is b, past the wrap, and the tabs on the way (s and a) must stay hidden.
+  await run_case("3J jumps to the third tab on without showing the tabs between, and gl returns to the tab left", async () => {
+    await wait_active_tab("f", "tab f before 3J");
+    const switch_mark = await tab_switch_mark();
+    await press_keys("3J");
+    await expect_exactly_one_visible(switch_mark, "b");
+    await press_keys("gl");
+    await wait_active_tab("f", "tab f after gl");
+    await settle_focus();
+  });
+
   const active_url = () => in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url)`);
   // Extensions cannot open an about: page, so the address bar does.
   const tab_count = () => in_background(`browser.tabs.query({}).then((tabs) => tabs.length)`);

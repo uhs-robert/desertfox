@@ -47,6 +47,17 @@ const PAGE_CODE_LISTENERS = `(win) => {
   return count;
 }`;
 
+const BLOB_FIELDS = `<!doctype html><title>blob fields</title><p><input id="em" type="email" value="fox@example.org"></p><div id="ce" contenteditable="true">alpha beta gamma</div>`;
+const BLOB_STRICT = `<!doctype html><title>blob strict</title><p><input id="em" type="email" value="fox@example.org"></p><div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = '<input id="em" type="email" value="fox@example.org">';</script>`;
+// A page that shows `html` as a blob: of its own in its tab.
+const to_blob = (html) => `<!doctype html><title>to blob</title><script>location.href = URL.createObjectURL(new Blob([${JSON.stringify(html).replaceAll("</", "<\\/")}], { type: "text/html" }));</script>`;
+// The mode the status bar shows first on its left.
+const BAR_MODE = `(async () => {
+  const bar = ${W}.document.getElementById("desertfox-statusbar");
+  return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null;
+})()`;
+const HIDDEN_CARET = "rgba(0, 0, 0, 0)";
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, rdp, on_teardown } = context;
   const steps = module_steps(context);
@@ -57,6 +68,10 @@ export async function run_cases(context) {
       return response
         .writeHead(200, { "content-type": "text/html; charset=utf-8" })
         .end(`<!doctype html><title>to blob</title><script>location.href = URL.createObjectURL(new Blob([${JSON.stringify(`<!doctype html><title>blob</title><p><a href="${origin}/target">the target link</a> <a href="${origin}/other">another link</a></p>`)}], { type: "text/html" }));</script>`);
+    // Fields for vim mode on a blob: page: an email box, whose caret the module hides, and a contenteditable box.
+    if (request.url === "/to_blob_fields") return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(to_blob(BLOB_FIELDS));
+    // The same email box under a content policy that allows no style at all, and one more inside an open shadow root, which the blob: page's own script builds. A blob: page keeps the policy of the page that made it.
+    if (request.url === "/to_blob_strict") return response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'none'" }).end(to_blob(BLOB_STRICT));
     if (request.url === "/data.json") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ link: `${origin}/target`, list: [1, 2, 3], words: "desert fox" }));
     // Hints label only what shows, so the links sit at the top of the page and of its source.
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>links</title><p><a href="/target">the target link</a> <a href="/other">another link</a></p>${make_article()}`);
@@ -129,6 +144,74 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  const mode_is = (label) => poll_until(`${label} on the bar`, async () => (await chrome(BAR_MODE)) === label, { timeout_ms: 5000 }).catch(async (error) => {
+    throw new Error(`${error.message}: it shows ${await chrome(BAR_MODE)}`);
+  });
+  // The field `FIELD`, which a case sets to the email box of the page or the one in its shadow root.
+  const caret_of = (field) => in_selected_page(`(win) => win.getComputedStyle(${field}).caretColor`);
+  async function one_caret_in(field, what) {
+    expect((await in_selected_page(`(win) => { const box = ${field}; box.value = "fox@example.org"; box.focus(); return box.matches(":focus"); }`)) === true, `the ${what} did not take the focus`);
+    const shown = await caret_of(field);
+    expect(shown !== HIDDEN_CARET, `the ${what}'s caret is hidden before vim mode`);
+    await press_keys("-M", "alt", "n", "-m", "alt");
+    await mode_is("VIM [N]");
+    await poll_until(`the browser's caret in the ${what} to hide`, async () => (await caret_of(field)) === HIDDEN_CARET, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it is ${await caret_of(field)}`);
+    });
+    // A fresh field has the mode's caret at its end.
+    await press_keys("0", "x");
+    await poll_until(`x in the ${what}`, async () => (await in_selected_page(`(win) => ${field}.value`)) === "ox@example.org", { timeout_ms: 4000 });
+    await press_keys("-k", "Escape");
+    await poll_until(`the caret of the ${what} back once vim mode ends`, async () => (await caret_of(field)) === shown, { timeout_ms: 4000 });
+  }
+  const blob_ready = (spec) => spec.startsWith("blob:http:");
+  async function open_blob(route) {
+    await open_tab(`${origin}${route}`, { loaded: blob_ready });
+    await poll_until("the blob: page to draw", () => in_selected_page(`(win) => win.document.documentURI.startsWith("blob:http:") && !!win.document.getElementById("em")`), { timeout_ms: 10000 });
+    await wait_page_code("the blob: page");
+    await focus_page();
+  }
+
+  await run_case("vim mode on a blob: page: one caret in an email box, and x, the dot, u, <C-r> and cw in a contenteditable box", async () => {
+    await home("pk_blob_vim");
+    await open_blob("/to_blob_fields");
+    await one_caret_in(`win.document.getElementById("em")`, "email box");
+    const text = () => in_selected_page(`(win) => win.document.getElementById("ce").innerText.replaceAll("\u00a0", " ").replace(/\\n+$/, "")`);
+    const text_is = (expected, after) =>
+      poll_until(`the box to hold ${JSON.stringify(expected)} after ${after}`, async () => (await text()) === expected, { timeout_ms: 4000 }).catch(async (error) => {
+        throw new Error(`${error.message}: it holds ${JSON.stringify(await text())}, the bar shows ${await chrome(BAR_MODE)}`);
+      });
+    await in_selected_page(`(win) => { const box = win.document.getElementById("ce"); box.focus(); const range = win.document.createRange(); range.setStart(box.firstChild, 0); range.collapse(true); win.getSelection().removeAllRanges(); win.getSelection().addRange(range); return true; }`);
+    await press_keys("-M", "alt", "n", "-m", "alt");
+    await mode_is("VIM [N]");
+    await press_keys("x");
+    await text_is("lpha beta gamma", "x");
+    await press_keys(".");
+    await text_is("pha beta gamma", ".");
+    await press_keys("u");
+    await text_is("lpha beta gamma", "u");
+    await press_keys("-M", "ctrl", "r", "-m", "ctrl");
+    await text_is("pha beta gamma", "<C-r>");
+    await press_keys("c", "w");
+    await mode_is("VIM [I]");
+    await press_keys("X");
+    await press_keys("-k", "Escape");
+    await text_is("X beta gamma", "cw X Escape");
+    await press_keys("u");
+    await text_is("pha beta gamma", "u after cw");
+    await close_selected_tab();
+  });
+
+  await run_case("on a blob: page under a content policy that allows no style, an email box and one in a shadow root each show one caret in vim mode", async () => {
+    await home("pk_blob_strict");
+    await open_blob("/to_blob_strict");
+    console.log(`the strict blob: page's policy: ${await in_selected_page(`(win) => win.document.cspJSON`)}`);
+    expect(/style-src/.test(await in_selected_page(`(win) => win.document.cspJSON`)), "the blob: page did not keep its maker's policy");
+    await one_caret_in(`win.document.getElementById("em")`, "email box");
+    await one_caret_in(`win.document.getElementById("host").shadowRoot.getElementById("em")`, "email box in a shadow root");
+    await close_selected_tab();
+  });
 
   await run_case("a web page, then view-source: in the same tab, then Back and Forward, keep one page code and no realm behind", async () => {
     await home("pk_nav");

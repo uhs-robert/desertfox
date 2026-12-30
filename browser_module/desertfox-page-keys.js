@@ -227,6 +227,8 @@
     const REPLY_MESSAGE = "desertfox-browser-module:page-reply";
     const PASTE_MESSAGE = "desertfox-browser-module:paste";
     const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
+    const HELD_ARM_MESSAGE = "desertfox-browser-module:held-arm";
+    const HELD_TYPE_MESSAGE = "desertfox-browser-module:held-type";
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     // A count rides in `steps`, and the page has no use for more than this.
     const MAX_STEPS = 1000;
@@ -234,6 +236,8 @@
     const PDF_PAGE_BUTTONS = { next: "next", prev: "previous" };
     const MAX_FRAME_DEPTH = 4;
     const MAX_PASTE_CHARS = 2000;
+    // At most 4 keys of a sequence, each a character or none.
+    const MAX_HELD_CHARS = 16;
     const MAX_OFFSET = 10_000_000;
     // FORM_CONTROLS and LINKS of src/content/hints/focus_fields.ts, HEADINGS of src/content/lib/heading_match.ts.
     const FORM_CONTROLS = 'input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [contenteditable=""], [contenteditable="true"]';
@@ -621,6 +625,13 @@
         armed_field = null;
       }
     });
+    // Writes text into the field as the user's own typing. A field that takes no selection (a number input) is left as it was when execCommand refuses.
+    function write_text(doc, field, text) {
+      if (text === "" || doc.execCommand("insertText", false, text)) return;
+      field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new content.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    }
+
     addMessageListener(PASTE_MESSAGE, ({ data }) => {
       const armed = armed_field?.deref();
       armed_field = null;
@@ -629,12 +640,38 @@
         const doc = content.document;
         const field = deep_active(doc);
         if (!field || field !== armed || !takes_typing(field) || field.readOnly || field.disabled) return;
-        const text = [...data.text.replace(/[\p{Cc}\p{Cf}]/gu, (each) => (each === "\n" || each === "\t" ? each : ""))].slice(0, MAX_PASTE_CHARS).join("");
-        if (text === "" || doc.execCommand("insertText", false, text)) return;
-        field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
-        field.dispatchEvent(new content.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+        write_text(doc, field, [...data.text.replace(/[\p{Cc}\p{Cf}]/gu, (each) => (each === "\n" || each === "\t" ? each : ""))].slice(0, MAX_PASTE_CHARS).join(""));
       } catch (_) {
         // A field that takes no selection (a number input) is left as it was.
+      }
+    });
+
+    // The keys of an insert sequence the module holds back: the arm names the field that had the focus when the first key was held, and the text goes there or nowhere. A field that lost the focus meanwhile, or another field that has it now, gets nothing.
+    let held_field = null;
+    addMessageListener(HELD_ARM_MESSAGE, ({ data }) => {
+      held_field = null;
+      try {
+        if (!module_on() || !is_record(data) || !content?.document || (inner_of(content) !== undefined && data.inner !== inner_of(content))) return;
+        const field = deep_active(content.document);
+        if (field) held_field = new WeakRef(field);
+      } catch (_) {
+        held_field = null;
+      }
+    });
+    addMessageListener(HELD_TYPE_MESSAGE, ({ data }) => {
+      const armed = held_field?.deref();
+      held_field = null;
+      try {
+        if (!module_on() || !is_record(data) || typeof data.text !== "string" || !content?.document || (inner_of(content) !== undefined && data.inner !== inner_of(content))) return;
+        const doc = content.document;
+        const field = deep_active(doc);
+        if (!field || !takes_typing(field) || field.readOnly || field.disabled) return;
+        const clean = (text) => [...text.replace(/[\p{Cc}\p{Cf}]/gu, "")].slice(0, MAX_HELD_CHARS).join("");
+        // The held keys belong to the armed field only. The key that broke the sequence is the user's own and goes where the focus is.
+        if (field === armed) write_text(doc, field, clean(data.text));
+        if (typeof data.then === "string") write_text(doc, field, clean(data.then));
+      } catch (_) {
+        // A field that takes no text leaves the keys untyped.
       }
     });
   }

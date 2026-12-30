@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
-const { build_incomplete, classify_exit, create_ledger, final_exit_code, load_weights, newest_timings_file, pick_debug_ports, queue_order, stale_weight_warnings, weights_from_report, write_weights } = await import(join(import.meta.dirname, "shards.mjs"));
+const { COMMITTED_WEIGHTS_PATH, build_incomplete, classify_exit, create_ledger, final_exit_code, load_weights, newest_timings_file, pick_debug_ports, piece_name_of, queue_order, stale_weight_warnings, weights_from_report, write_weights } = await import(join(import.meta.dirname, "shards.mjs"));
 
 const with_dir = (body: (dir: string) => void) => {
   const dir = mkdtempSync(join(tmpdir(), "shards-test-"));
@@ -20,6 +20,13 @@ const with_dir = (body: (dir: string) => void) => {
 test("queue_order puts unknown pieces first, then the longest", () => {
   const order = queue_order(["p1_a.mjs", "p2_b.mjs", "p3_new.mjs", "p4_c.mjs"], { p1_a: 5, p2_b: 40, p4_c: 12 });
   assert.deepEqual(order, ["p3_new.mjs", "p2_b.mjs", "p4_c.mjs", "p1_a.mjs"]);
+});
+
+// An unweighted piece runs before all others, so a deadline stop would always skip the same weighted ones.
+test("every key test piece has a committed weight", () => {
+  const weights = JSON.parse(readFileSync(COMMITTED_WEIGHTS_PATH, "utf8"));
+  const unweighted = readdirSync(import.meta.dirname).filter((name) => /^p\d+_.*\.mjs$/.test(name)).map((file) => piece_name_of(file) as string).filter((name) => weights[name] === undefined);
+  assert.deepEqual(unweighted, [], "add each to test/key/piece_seconds.json with its run time in whole seconds");
 });
 
 test("weights_from_report rounds to seconds and skips in-flight pieces", () => {

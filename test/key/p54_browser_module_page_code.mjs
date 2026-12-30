@@ -2,11 +2,11 @@
 // A hint pick, a yank on the PDF viewer, what a page script can see, a late load event, a navigation away and back, a PDF tab moved to another window, page code coming back with the setting and going with it on Back, and about:addons, which never gets page code.
 // DESERTFOX_SHOT_DIR also takes shots of the hints on both pages in a light and a dark theme.
 import { createServer } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_linked_pdf, module_steps } from "./browser_module_steps.mjs";
+import { make_article, make_linked_pdf, module_steps, with_large_keymap } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "bundles", "ui", "module"];
 
@@ -57,11 +57,13 @@ const BAR_MODE = `(async () => {
   return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null;
 })()`;
 
+// The computed caret-color while the module's sheet hides the browser's caret.
+const HIDDEN_CARET = "rgba(0, 0, 0, 0)";
 // The long article Reader View takes, with one link to pick.
 const linked_article = () => make_article().replace("</article>", `<p>The end: <a href="/target">the target link</a>.</p></article>`);
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, take_shot } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, take_shot, in_background } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, selected_spec, set_session_value, session_value } = steps;
   const server = createServer((request, response) => {
@@ -132,6 +134,55 @@ export async function run_cases(context) {
     });
   }
 
+  // The extension sends the keymap gzipped. As plain JSON this one is over the 512 KB cap, which once dropped it and stopped the page code everywhere.
+  await run_case("with a keymap over the snapshot cap as plain JSON, f shows labels on the PDF viewer and Reader View", async () => {
+    await home("pc_large_keymap");
+    await with_large_keymap(context, async () => {
+      for (const name of ["the PDF viewer", "Reader View"]) {
+        await open_locked(name);
+        await press_keys("f");
+        await poll_until(`hint labels on ${name}`, async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+        await press_keys("-k", "Escape");
+        await poll_until("the labels to go", async () => (await hint_labels()).length === 0, { timeout_ms: 3000 });
+        await close_selected_tab();
+      }
+    });
+  });
+
+  // 2000 site rules take the config snapshot past its 64 KB cap, so the extension drops that part, which stops the page code as a dropped keymap does.
+  await run_case("a snapshot part dropped over its cap shows on an open help page, and a config publish keeps it", async () => {
+    await home("pc_dropped_part");
+    const help_lines = () => context.in_background(`(() => { const view = ${context.extension_view("home.html")}; return view ? [...view.document.querySelectorAll(".desertfox-help-warnings li")].map((item) => item.textContent) : null; })()`);
+    const shows_drop = async () => ((await help_lines()) ?? []).some((line) => /^locked pages: the config snapshot is \d+ bytes, over its cap of 65536/.test(line));
+    // The page draws once it is shown. Then the web tab takes the front again, because the config reload is a key press there.
+    const web_tab = await context.in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`);
+    await context.in_background(`browser.tabs.create({ url: browser.runtime.getURL("home.html") }).then(() => true)`);
+    await poll_until("the help page to draw", async () => (await context.in_background(`(() => ${context.extension_view("home.html")}?.document.body.textContent.includes("Start here") ?? false)()`)) === true, { timeout_ms: 8000 });
+    await context.in_background(`browser.tabs.update(${web_tab}, { active: true }).then(() => true)`);
+    await focus_page();
+    expect(!(await shows_drop()), "the help page shows a drop before any");
+    const dir = context.config_copy();
+    appendFileSync(join(dir, "settings.toml"), Array.from({ length: 2000 }, (_, index) => `\n[[site_rules]]\nsite = "https://r${index}.test/*"\npass = "j"\n`).join(""));
+    try {
+      await context.load_config_dir(dir);
+      await poll_until("the open help page to show the dropped config part", shows_drop, { timeout_ms: 10000 }).catch(async (error) => {
+        throw new Error(`${error.message}: the drop lines are ${JSON.stringify(await session_value("desertfox_browser_module_snapshot_warnings"))}, the page shows ${JSON.stringify(await help_lines())}}`, { cause: error });
+      });
+      await run_line(":set which_key_delay_ms 101");
+      const delay_setting = () => context.in_background(`browser.storage.local.get("desertfox_config_status").then((stored) => stored.desertfox_config_status?.settings?.which_key_delay_ms ?? null)`);
+      await poll_until("the publish to reach the config", async () => (await delay_setting()) === 101, { timeout_ms: 8000 }).catch(async (error) => {
+        throw new Error(`${error.message}: the setting is ${await delay_setting()}`, { cause: error });
+      });
+      await sleep(500);
+      expect(await shows_drop(), `after a publish the help page shows ${JSON.stringify(await help_lines())}`);
+    } finally {
+      await run_line(":unset which_key_delay_ms");
+      await context.load_config_dir(context.config_dir);
+      await context.close_tabs_with("home.html");
+    }
+    await poll_until("the line to go once the part fits", async () => (await session_value("desertfox_browser_module_snapshot_warnings"))?.length === 0, { timeout_ms: 10000 });
+  });
+
   await run_case("v v w y on the PDF viewer copies the page's text", async () => {
     await home("pc_yank_pdf");
     await open_locked("the PDF viewer");
@@ -152,6 +203,98 @@ export async function run_cases(context) {
     console.log(`the PDF viewer yank copied ${JSON.stringify(copied.slice(0, 60))}`);
     expect(copied.length > 0 && shown, `the yank on the PDF viewer copied ${JSON.stringify(copied)}, which the page does not show`);
     await close_selected_tab();
+  });
+
+  // pdf.js's page number box is a number input, which has no caret API, so vim mode draws its own caret there and the module hides the browser's.
+  await run_case("vim mode in the PDF viewer's page number box shows one caret, which comes back when the mode ends and when the page code goes", async () => {
+    await home("pc_caret");
+    await open_locked("the PDF viewer");
+    const caret = () => in_selected_page(`(win) => win.getComputedStyle(win.document.getElementById("pageNumber")).caretColor`);
+    const enter_vim = async (what) => {
+      expect((await in_selected_page(`(win) => { const box = win.document.getElementById("pageNumber"); box.focus(); return win.document.activeElement?.id; }`)) === "pageNumber", "the page number box did not take the focus");
+      await press_keys("-M", "alt", "n", "-m", "alt");
+      await poll_until(`VIM [N] in the page number box ${what}`, async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+      await poll_until(`the browser's caret to hide ${what}`, async () => (await caret()) === HIDDEN_CARET, { timeout_ms: 4000 }).catch(async (error) => {
+        throw new Error(`${error.message}: it is ${await caret()}`);
+      });
+    };
+    const shown = await caret();
+    expect(shown !== HIDDEN_CARET, `the caret is hidden before vim mode: ${shown}`);
+    await enter_vim("at first");
+    await press_keys("-k", "Escape");
+    await poll_until("the caret back once vim mode ends", async () => (await caret()) === shown, { timeout_ms: 4000 });
+    await enter_vim("again");
+    const snapshot = await session_value(CONFIG_SNAPSHOT_KEY);
+    context.on_teardown(() => set_session_value(CONFIG_SNAPSHOT_KEY, snapshot));
+    await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
+    await poll_until("the page code to go with the setting off", async () => (await listeners()) === 0, { timeout_ms: 5000 });
+    await poll_until("the caret back once the page code went", async () => (await caret()) === shown, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it is ${await caret()}`);
+    });
+    await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    await close_selected_tab();
+  });
+
+  // A text annotation that the user adds with pdf.js's Text tool is a contenteditable box, the one such box of the PDF viewer.
+  await run_case("vim mode edits a pdf.js text annotation box: x, the dot, u, <C-r>, cw with typing, and a macro with one u", async () => {
+    await home("pc_free_text");
+    await open_locked("the PDF viewer");
+    // An edited PDF asks before its tab closes, so the tab closes with no ask.
+    context.on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab, { skipPermitUnload: true }); })()`));
+    // The toolbar's Text button turns pdf.js's Text tool on. A click on the page then adds a box with the focus in it.
+    const tool_state = () => in_selected_page(`(win) => JSON.stringify({ buttons: [...win.document.querySelectorAll("[id^=editor]")].map((each) => each.id + (each.hidden ? ":hidden" : "") + (each.disabled ? ":disabled" : "")).slice(0, 12), layers: [...win.document.querySelectorAll(".annotationEditorLayer")].map((each) => each.className), mode: win.wrappedJSObject.PDFViewerApplication.pdfViewer?.annotationEditorMode })`);
+    await poll_until("the Text button", () => in_selected_page(`(win) => { const button = win.document.getElementById("editorFreeTextButton") ?? win.document.getElementById("editorFreeText"); if (!button || button.disabled) return false; button.click(); return true; }`), { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${await tool_state()}`);
+    });
+    await poll_until("the Text tool", () => in_selected_page(`(win) => !!win.document.querySelector(".annotationEditorLayer.freetextEditing")`), { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${await tool_state()}`);
+    });
+    await in_selected_page(`(win) => {
+      const box = win.document.querySelector(".annotationEditorLayer").getBoundingClientRect();
+      const [x, y] = [box.left + box.width / 3, box.top + 80];
+      for (const type of ["mousedown", "mouseup"]) win.windowUtils.sendMouseEvent(type, x, y, 0, 1, 0);
+      return true;
+    }`);
+    const BOX = `win.document.querySelector(".freeTextEditor .internal")`;
+    await poll_until("a text annotation box with the focus", () => in_selected_page(`(win) => !!${BOX} && win.document.activeElement === ${BOX}`), { timeout_ms: 5000 });
+    for (const word of ["alpha", "beta", "gamma"]) {
+      await press_keys(...word);
+      if (word !== "gamma") await press_keys("-k", "space");
+    }
+    const text = () => in_selected_page(`(win) => ${BOX}.innerText.replaceAll("\u00a0", " ").replace(/\\n+$/, "")`);
+    const text_is = (expected, after) =>
+      poll_until(`the annotation to hold ${JSON.stringify(expected)} after ${after}`, async () => (await text()) === expected, { timeout_ms: 4000 }).catch(async (error) => {
+        throw new Error(`${error.message}: it holds ${JSON.stringify(await text())}, the mode is ${await mode_now()}, ${await in_selected_page(`(win) => win.document.querySelectorAll(".freeTextEditor").length`)} boxes`);
+      });
+    await text_is("alpha beta gamma", "typing");
+    await press_keys("-M", "alt", "n", "-m", "alt");
+    await poll_until("VIM [N] in the annotation", async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await press_keys("0", "x");
+    await text_is("lpha beta gamma", "0 x");
+    await press_keys(".");
+    await text_is("pha beta gamma", ".");
+    await press_keys("u");
+    await text_is("lpha beta gamma", "u");
+    await press_keys("-M", "ctrl", "r", "-m", "ctrl");
+    await text_is("pha beta gamma", "<C-r>");
+    await press_keys("c", "w");
+    await poll_until("VIM [I] after cw", async () => /VIM \[I\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await press_keys("X");
+    await press_keys("-k", "Escape");
+    await text_is("X beta gamma", "cw X Escape");
+    await press_keys("u");
+    await text_is("pha beta gamma", "u after cw");
+    // A macro there is one undo too, in the browser's own history, and pdf.js's stays out of it.
+    await in_background(`browser.storage.local.set({ desertfox_register_a: ${JSON.stringify([{ id: "vim.keys", args: { mode: "vim", keys: "0 x i" } }, { id: "vim.keys", args: { mode: "insert", keys: "a b <Backspace> <ArrowLeft> x" } }, { id: "mode.escape", args: {} }, { id: "vim.keys", args: { mode: "vim", keys: "$ x" } }])} })`);
+    await press_keys("@", "a");
+    await text_is("xaha beta gamm", "@a");
+    await poll_until("VIM [N] after the macro", async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("u");
+    await text_is("pha beta gamma", "u after @a");
+    expect((await in_selected_page(`(win) => win.document.querySelectorAll(".freeTextEditor").length`)) === 1, "pdf.js's own undo took the annotation away");
+    await press_keys("-k", "Escape");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.selectedTab, { skipPermitUnload: true }); })()`);
   });
 
   await run_case("a page script on the PDF viewer sees neither desertfox_host, the transport nor the sandbox's browser", async () => {

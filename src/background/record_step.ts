@@ -21,6 +21,8 @@ export type StepOrigin = {
   from_pick?: boolean;
   // A held key's repeat. The press that began it was recorded, so a macro keeps one step per press.
   held_repeat?: boolean;
+  // Text typed in the insert of a vim session. A macro keeps the keys of that insert instead.
+  vim_insert?: boolean;
 };
 
 // `failed_step` is the index of the step that failed or was cancelled, so a recorder that takes every step can stop there. The page does not know it.

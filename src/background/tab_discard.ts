@@ -1,19 +1,21 @@
 import { shared_previous_tabs } from "./previous_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
-import { counts_as_visible } from "./tab_visual.ts";
+import { counts_as_visible, is_switch_stop } from "../shared/tab_visible.ts";
 
 // The one place that unloads and loads tabs. Nothing else calls `tabs.discard`. Callers choose the ids: the tab
 // commands, the command line row key and, later, a sidebar selection. This file owns the rules.
 
 // `hidden` is optional so a caller with no workspaces need not fill it. Activating a hidden tab shows it in the wrong workspace.
 // Optional fields from `pinned` on: only an unload with `left_in_window` reads them.
-export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean; hidden?: boolean; pinned?: boolean; sharing?: boolean; in_split?: boolean; loading?: boolean };
+export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean; hidden?: boolean; pinned?: boolean; sharing?: boolean; in_split?: boolean; loading?: boolean; group_id?: number };
 
 export type DiscardDeps = {
   read_tab: (tab_id: number) => Promise<DiscardTab | undefined>;
   // In tab bar order.
   tabs_in_window: (window_id: number) => Promise<DiscardTab[]>;
   alternate_of: (window_id: number) => Promise<number | undefined>;
+  // The ids of the collapsed tab groups of the window. Read only when a tab of the window is in a group.
+  collapsed_group_ids: (window_id: number) => Promise<ReadonlySet<number>>;
   activate: (tab_id: number) => Promise<void>;
   // Firefox never rejects: on the active tab and on privileged pages it does nothing, so callers re-read `discarded`.
   discard: (tab_id: number) => Promise<void>;
@@ -38,11 +40,15 @@ const STILL_LOADING = "still loading";
 const NO_LOADED_TAB = "no other loaded tab to switch to";
 
 // The alternate tab when it is loaded and visible, else the first such tab after the current one, else the first such tab before it.
-function tab_to_switch_to(tabs: readonly DiscardTab[], current: DiscardTab, alternate_id: number | undefined, leaving: ReadonlySet<number>): number | undefined {
+// A tab of a collapsed tab group is a poor target, as for a close, so it counts only when no other loaded tab is left.
+function tab_to_switch_to(tabs: readonly DiscardTab[], current: DiscardTab, alternate_id: number | undefined, leaving: ReadonlySet<number>, collapsed: ReadonlySet<number>): number | undefined {
   const usable = (tab: DiscardTab) => !tab.discarded && counts_as_visible({ active: tab.active, hidden: tab.hidden === true }) && !leaving.has(tab.id) && tab.id !== current.id;
   const alternate = tabs.find((tab) => tab.id === alternate_id);
-  if (alternate && usable(alternate)) return alternate.id;
-  return (tabs.find((tab) => tab.index > current.index && usable(tab)) ?? tabs.findLast((tab) => tab.index < current.index && usable(tab)))?.id;
+  const pick = (accepts: (tab: DiscardTab) => boolean) => {
+    if (alternate && accepts(alternate)) return alternate.id;
+    return (tabs.find((tab) => tab.index > current.index && accepts(tab)) ?? tabs.findLast((tab) => tab.index < current.index && accepts(tab)))?.id;
+  };
+  return pick((tab) => usable(tab) && is_switch_stop({ active: false, hidden: tab.hidden === true, group_id: tab.group_id ?? -1 }, collapsed)) ?? pick(usable);
 }
 
 export async function set_unloaded(deps: DiscardDeps, tab_ids: readonly number[], unloaded: boolean, options: SetUnloadedOptions = {}): Promise<SetUnloadedResult> {
@@ -67,7 +73,9 @@ export async function set_unloaded(deps: DiscardDeps, tab_ids: readonly number[]
   let switched = false;
   if (leaving_tab) {
     const leaving = new Set(options.selection ? tab_ids : eligible.map((tab) => tab.id));
-    const destination = tab_to_switch_to(await deps.tabs_in_window(leaving_tab.window_id), leaving_tab, await deps.alternate_of(leaving_tab.window_id), leaving);
+    const window_tabs = await deps.tabs_in_window(leaving_tab.window_id);
+    const collapsed = window_tabs.some((tab) => (tab.group_id ?? -1) !== -1) ? await deps.collapsed_group_ids(leaving_tab.window_id) : new Set<number>();
+    const destination = tab_to_switch_to(window_tabs, leaving_tab, await deps.alternate_of(leaving_tab.window_id), leaving, collapsed);
     if (destination === undefined) {
       skipped.push({ id: leaving_tab.id, reason: NO_LOADED_TAB });
       eligible.splice(eligible.indexOf(leaving_tab), 1);
@@ -141,6 +149,7 @@ function to_discard_tab(tab: browser.tabs.Tab): DiscardTab {
     sharing: Boolean(screen || camera || microphone),
     in_split: (tab.splitViewId ?? -1) !== -1,
     loading: tab.status === "loading",
+    group_id: tab.groupId ?? -1,
   };
 }
 
@@ -151,6 +160,7 @@ export const browser_discard_deps: DiscardDeps = {
   },
   tabs_in_window: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map(to_discard_tab).sort((a, b) => a.index - b.index),
   alternate_of: (window_id) => shared_previous_tabs().previous_of(window_id),
+  collapsed_group_ids: async (window_id) => new Set((await browser.tabGroups.query({ windowId: window_id, collapsed: true })).map((group) => group.id)),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   discard: async (tab_id) => void (await browser.tabs.discard(tab_id)),
   reload: (tab_id) => browser.tabs.reload(tab_id),

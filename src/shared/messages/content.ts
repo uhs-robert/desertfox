@@ -1,9 +1,10 @@
 // Messages that content scripts, bundles and the command line page send to the background with `runtime.sendMessage`. The `type` field selects the shape.
 
 import type { BundleName } from "../bundles.ts";
-import type { CommandMeta, LIST_KIND_MODES, Mode } from "../command.ts";
+import type { CommandMeta, LIST_KIND_MODES, Mode, VimBadgeMode } from "../command.ts";
 import type { WhichKeyBorder } from "../config.ts";
 import type { Settings } from "../settings_table.ts";
+import type { Placement } from "../ui_style_placement.ts";
 import type { BoundInvocation, Invocation } from "../invocation.ts";
 import type { OwnKeys } from "../key_sets.ts";
 import type { TreeBranch, TreeLeaf } from "../prefix_tree.ts";
@@ -27,7 +28,7 @@ export type RunRequest = {
   from_line?: true;
   // Set by the command line for a run it keeps open. `.` and a macro never keep it, so a list of tab ids it named never replays.
   skip_repeat?: true;
-  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it.
+  // The key press was a held key's repeat (`event.repeat`). An older extension ignores it. Only a key of the page's key flow says it, true or false, and only the answer to false can carry `left`.
   repeat?: boolean;
 };
 
@@ -41,6 +42,8 @@ export type ModeChanged = {
   step: boolean;
   activated: boolean;
   in_field: boolean;
+  // The part of a vim session that the mode alone does not say (insert inside the session). The bar and the top frame's badge draw it.
+  badge?: VimBadgeMode;
 };
 
 // What the browser module's status bar shows of the tab, sent only while the bar is up. Keys are in keymap notation (`g`, `<Space>`). `count` is a typed count, `pass` says pass-next is armed, `once` says <A-o> waits for its one normal command, `site` is the label of a site mode and `recording` the macro register. A field that is absent is not set.
@@ -65,6 +68,8 @@ export type LeaveTabInsert = {
 export type LoadBundle = {
   type: "load_bundle";
   name: BundleName;
+  // The AI chatbot's page asks again when an answer with `check` left the bundle unregistered: Firefox skips a script whose document entered the back-forward cache while it compiled, and still resolves the injection.
+  retry?: true;
 };
 
 
@@ -84,7 +89,8 @@ export type ReadRepeatPreview = {
 
 // What the panel shows: the chain of group names that leads here (empty when there is no panel) and the keys that can follow.
 // `repeat` is the step `.` would run. The background leaves it out of this answer: the panel bundle adds it from a `read_repeat_preview` answer.
-export type WhichKeyPanel = { title: string[]; rows: WhichKeyRow[]; border: WhichKeyBorder; repeat?: string; held?: true };
+// `note` is one line of help text that the footer shows under the keys.
+export type WhichKeyPanel = { title: string[]; rows: WhichKeyRow[]; border: WhichKeyBorder; repeat?: string; held?: true; note?: string };
 
 // One key that can follow a prefix. A key that starts a longer sequence has `more` and no description.
 export type WhichKeyRow = {
@@ -137,11 +143,14 @@ export type OpenCmdline = {
 // From the command line page when the browser module opened it in a panel over a locked page, with no tab of its own. The background answers only its own top-level `cmdline.html` with no sender tab, and only for the panel it recorded before it asked the module.
 export type OpenPanelCmdline = { type: "open_panel_cmdline" };
 
+// From the panel's page, once, when Firefox gives it keys: the keys typed until then, as tokens, which the browser module held. Only the page at the panel's own address gets them.
+export type TakePanelKeys = { type: "take_panel_keys" };
+
 // From the panel's page as its line ends on Enter or Escape: the background forgets the panel. Only the page at the panel's own address is heard.
 export type ClosePanelCmdline = { type: "close_panel_cmdline" };
 
-// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches.
-export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; surface?: true };
+// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches. `place`: where the module put the panel, which the page draws for. `holds_keys`: the module holds the keys typed meanwhile, and the page asks for them.
+export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; place: Placement; surface?: true; holds_keys?: true };
 
 // A container by name and cookie store id. The page lists the names and sends the id, because names can repeat.
 export type ContainerStore = { name: string; cookie_store_id: string };
@@ -174,6 +183,10 @@ export type CmdlineOpened = {
   keys: Record<string, string>;
   // The trees of list mode, one per row kind, with the shared `list` keys already in, and the raw `list` tree that the keys panel compares them with. The stored keymap holds only each kind's own letters, and the page has no resolver (`mode_parents.ts`).
   list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number] | "list", TreeBranch>>;
+  // The global `vim_on_escape` setting: Escape in the line enters vim mode. A site row does not change it, because the line is no field of the page.
+  vim_on_escape?: boolean;
+  // Set for the panel over a locked page when vim mode cannot start in it, with the note that `vim.enter` shows: the browser module is too old to keep Escape from closing the panel, or the line is a find line that Escape ends.
+  no_vim?: string;
   // What the widgets show, taken when the line opens. `tab_index` is zero-based and `tab_count` covers the line's window.
   status: { url: string; tab_index: number; tab_count: number };
 };
@@ -223,8 +236,8 @@ export type Boosted = { boost?: number };
 // Newest first.
 export type BookmarkItem = { title: string; url: string } & Boosted;
 
-// A bookmark row of the `bookmark` list. `folders` indexes `BookmarkRows.folders`, the newest copy's folder first.
-export type BookmarkRow = BookmarkItem & { folders: number[] };
+// A bookmark row of the `bookmark` list. `folders` indexes `BookmarkRows.folders`, the newest copy's folder first. `id` is the guid of the newest copy, which list mode uses as the row's ref. A node without one gives a row with no ref, so no key acts on it.
+export type BookmarkRow = BookmarkItem & { folders: number[]; id?: string | undefined };
 
 // The `bookmark` list: one row per address, and the folder paths sent once for the rows to point at.
 export type BookmarkRows = { rows: BookmarkRow[]; folders: string[] };
@@ -250,7 +263,8 @@ export type OpenItems = { rows: OpenRow[]; history_max: number; sites: SiteItem[
 export type HistoryItems = { rows: HistoryItem[]; max: number };
 
 // `number` is the window's place in `windows.getAll`, counted from 1, so it stays when other windows drop out of the list. `title` is its active tab's.
-export type WindowItem = { number: number; title: string };
+// `id` is the browser window id, which no close renumbers. The number is the window's place and shifts.
+export type WindowItem = { number: number; title: string; id: number };
 
 // A heading of the page, from the host script. `level` is 1 to 6, `text` is the rendered text, trimmed.
 export type HeadingItem = { level: number; text: string };
@@ -264,7 +278,9 @@ export type ChapterList = { type: "chapter_list" };
 // `insert` is the word a pick puts in the line when it is not the name (an add-on panel shows its title and inserts its id).
 // `lead` makes the row draw the cells a tab row has before its name: the sound icon, the favicon and the number. A row without it draws none.
 export type SessionLead = { num: number; current?: true; sound?: true; favicon?: string };
-export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
+// `ref` is the id that names the row to a list-mode verb, where the name is not unique or not stable.
+// `holds_line` marks the group that holds the tab the command line sits in.
+export type SessionItem = { ref?: string; holds_line?: true; name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
 
 // A register that holds something: its name and a short preview of the value.
 export type RegisterItem = { name: string; description: string };
@@ -305,10 +321,12 @@ export type JumpLeave = { type: "jump_leave"; url: string; x: number; y: number 
 export type JumpAnswer = MarkAnswer;
 
 // From the `caret` bundle: one register read or write. The background answers by the sender tab's privacy. A read answers the value, or nothing for an empty register and a refused name. A write answers an `Outcome`. A content script writes text only.
+// `linewise` marks text of whole lines (`RegisterText`). Without it the text is a run of characters.
 export type RegisterRead = { type: "register_read"; name: string };
-export type RegisterWrite = { type: "register_write"; name: string; text: string };
-// A yank: the text goes to the named register, if any (`""` names none), and to the unnamed one. A black hole name drops it.
-export type RegisterYank = { type: "register_yank"; name: string; text: string };
+export type RegisterWrite = { type: "register_write"; name: string; text: string; linewise?: boolean };
+// A yank: the text goes to the named register, if any (`""` names none), and to the unnamed one. A black hole name drops it. `block` is the width of a block yank (`Register`), and the store keeps it only for text that is not linewise.
+// A yank into `+` makes the store write the clipboard, with the kind and width the clipboard cannot hold. `written` is a sender that wrote it already, such as a copy command.
+export type RegisterYank = { type: "register_yank"; name: string; text: string; linewise?: boolean; block?: number; written?: boolean };
 export type RegisterRequest = RegisterRead | RegisterWrite | RegisterYank;
 
 // From the `editor` bundle: the focused field's text to edit outside the browser. `token` names this page's pending edit, `ext` is the command's own extension (else the background resolves the site's `editor_ext`). The answer is `EditorAnswer`.
@@ -324,6 +342,8 @@ export type RecordStep = {
   outcome: Outcome;
   // Sent by the hints bundle when a pick begins, ahead of the leaf's own message.
   pick?: true;
+  // Text typed in the insert of a vim session, for `.` alone: a macro keeps the keys, which come as a `vim.keys` step.
+  vim_insert?: boolean | undefined;
 };
 
 // From the command line page when the user asks for help on a command, by link or by key. The background opens the help page
@@ -406,6 +426,9 @@ export type ReadStripPatterns = {
 // From `;M`: the frame that sent it holds the pinned video. See `src/background/tab_media.ts`.
 export type MediaPin = { type: "media_pin" };
 
+// Hides the browser's caret in the sender frame's focused email or number field while vim mode draws its own there (the `vim_virtual` bundle), and shows it again.
+export type FieldCaret = { type: "field_caret"; hidden: boolean };
+
 // The cross-frame hints of `hint --frames=all_frames`, one session per tab. See `src/background/hint_frames.ts`.
 // The keyboard frame starts it. The answer is a `HintFramesStartAnswer`, once every frame reported or the wait ran out.
 export type HintFramesStart = {
@@ -418,6 +441,8 @@ export type HintFramesStart = {
   count: number;
   // The text of each of those candidates, same order and length as `count`, "" for none. Text mode ranks them, and they go no further than the background's wait.
   texts: string[];
+  // The ids of this frame's child frames with no part in its view: wholly outside it, or with no area. The background does not wait for them or the frames inside them.
+  hidden_frames?: number[];
 };
 
 // `labels` is every label of the session in label order, for the keyboard frame to narrow, and `texts` the candidate texts of every frame, aligned with `labels`. `own_labels` are the keyboard frame's own, for its first candidates. Every other frame gets its share in a `HintFramesLabels`. An ended answer means a newer run, a navigation or a closed tab ended the session first.
@@ -430,6 +455,8 @@ export type HintFramesReport = {
   count: number;
   // The text of each candidate, aligned with the count, "" for none.
   texts: string[];
+  // As in `HintFramesStart`.
+  hidden_frames?: number[];
 };
 
 // The keyboard frame's typed prefix, which the background passes on to every other labeled frame.
@@ -475,7 +502,9 @@ export type RecordTiming = { type: "record_timing"; name: string; ms: number };
 // Cancelled means the user left a waiting step (Escape, an unrelated key, a page change), so the rest of a sequence does not run and nothing is shown.
 export type Outcome = { ok: true; cancelled?: true } | { ok: false; message: string };
 
-export type RunResponse = { ok: true; cancelled?: true } | { ok: false; refusal: Refusal };
+// `check`: the answer of a load that Firefox may have skipped without an error (see `LoadBundle`), so the page confirms that the bundle registered what it was loaded for.
+// `left`, on the answer to a `run` of a tab: the user is in another tab by now, so the keys typed behind the command are dropped.
+export type RunResponse = ({ ok: true; cancelled?: true; check?: true } | { ok: false; refusal: Refusal }) & { left?: true };
 
 // Sent by `desertfox.run` inside a snippet. `depth` is the level of the calling snippet.
 export type SnippetCall = { type: "snippet_run"; command_text: string; depth: number };

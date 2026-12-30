@@ -12,7 +12,7 @@ import type { RepeatMemory } from "./repeat_memory.ts";
 import { create_step_recorder, type RecordStep } from "./record_step.ts";
 import { place_in_tab, type JumpEntry } from "../shared/jump_names.ts";
 import { ignore_refusal, keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
-import { command_in_surface, is_surface_frame, place_of } from "./surfaces.ts";
+import { command_in_surface, is_surface_frame, place_of, REFUSED_CHAT_MESSAGE } from "./surfaces.ts";
 import type { SurfaceKind } from "./surfaces.ts";
 
 export type ActiveTab = { tab_id: number; window_id: number; url: string | undefined; incognito?: boolean };
@@ -175,11 +175,16 @@ export function create_router(deps: RouterDeps): Router {
     const first_started_ms = performance.now();
     const in_surface = is_surface_frame(requested.frame_id);
     const place = in_surface ? place_of(requested.invocations, deps.get_command, requested.surface_kind) : undefined;
-    if (in_surface && place === undefined) return { ok: true };
+    if (in_surface && place === undefined) {
+      // A panel stays silent. The chatbot's page says so, where the silence is the complaint.
+      if (requested.surface_kind === "chat" && requested.sender_tab_id !== undefined) await deps.show_refusal(requested.sender_tab_id, { id: requested.invocations[0]?.id ?? "desertfox", message: REFUSED_CHAT_MESSAGE.message }, requested.frame_id);
+      return { ok: true };
+    }
     const request = place === undefined ? requested : { ...requested, may_prompt: false, invocations: requested.invocations.map((invocation) => ({ ...invocation, ...command_in_surface(invocation) })), ...(place === "tab" && { frame_id: 0, walked_from: requested.frame_id! }) };
     // The page code of a surface hears nothing of the tab.
     const answer = (response: RunResponse): RunResponse => (place === "tab" ? { ok: true } : response);
-    const pages: Pages = { from_addon: request.from_addon === true || in_surface };
+    // The chatbot's page is a web page: its text follows the web page rule.
+    const pages: Pages = { from_addon: request.from_addon === true || (in_surface && request.surface_kind !== "chat") };
     const first_now = await read_now(request, true, pages);
     const is_private = first_now.active?.incognito === true;
     const held_repeat = request.repeat === true;
@@ -196,7 +201,8 @@ export function create_router(deps: RouterDeps): Router {
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
       if (sender_gone && (active?.incognito === true) !== is_private) return answer({ ok: false, refusal });
       // The panel's line sits over a page with no content script, so its toast would fall back to a notification. The line shows the refusal as its note.
-      if (!(request.from_panel && request.from_open_line && request.skip_repeat)) await deps.show_refusal(context.tab_id, refusal, context.frame_id);
+      // A failure with no message, such as a bundle load the page left behind, is no fault to show.
+      if (message && !(request.from_panel && request.from_open_line && request.skip_repeat)) await deps.show_refusal(context.tab_id, refusal, context.frame_id);
       return answer({ ok: false, refusal });
     };
     // Over every step before the first runs, so a sequence never runs half.
@@ -228,7 +234,11 @@ export function create_router(deps: RouterDeps): Router {
     if (!command) return refuse(`unknown command "${invocation.id}"`);
 
     const missing_need = await first_unmet_need(command, context.tab_id, context.frame_id);
-    if (missing_need) return refuse(needs_message(command, missing_need, request));
+    if (missing_need) {
+      // The stand-in acts on the tab for a command that has no page to run in (about: pages).
+      const served = missing_need === NO_PAGE && command.id === "mode.insert" && context.tab_id !== undefined ? await stand_in(command.id, {}, context.tab_id, request) : undefined;
+      return served ?? refuse(needs_message(command, missing_need, request));
+    }
 
     const open = (args: Record<string, unknown>, param: string, prefill?: ContextSource) => {
       prompted.add(invocation);
@@ -277,6 +287,10 @@ export function create_router(deps: RouterDeps): Router {
   async function run_command(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest, pages: Pages, from_source: boolean): Promise<Outcome> {
     if (command.runs_in === "content") return run_in_content(command, args, times, context, request);
     const marked = (step_context: CommandContext): CommandContext => (from_source ? { ...step_context, from_source: true } : step_context);
+    if (command.counts_itself) {
+      const result = outcome_of_reply(await command.run!(marked(times > 1 ? { ...context, count: times } : context), args));
+      return result.ok ? done : result;
+    }
     for (let time = 0; time < times; time++) {
       const now = time === 0 ? { context, lost: false } : await read_now(request, false, pages);
       if (now.lost) return refuse(LOST);
@@ -310,16 +324,23 @@ export function create_router(deps: RouterDeps): Router {
     return undefined;
   }
 
+  const stand_in = (command_id: string, args: CheckedArgs, tab_id: number, request: RouteRequest) => refused_as(deps.run_without_page?.(command_id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined);
+
   async function run_in_content(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest): Promise<Outcome> {
     const { tab_id, frame_id } = context;
     if (tab_id === undefined) return refuse(`${command.label} needs a tab`);
-    const invocations = Array.from({ length: times }, () => ({ id: command.id, args, ...(command.bundle && { bundle: command.bundle }) }));
+    // A command that counts itself gets one invocation with the whole count in its args, never a count beside it, so the content side cannot repeat it again.
+    const invocations = command.counts_itself
+      ? [{ id: command.id, args: times > 1 ? { ...args, count: times } : args, ...(command.bundle && { bundle: command.bundle }) }]
+      : Array.from({ length: times }, () => ({ id: command.id, args, ...(command.bundle && { bundle: command.bundle }) }));
+    // `repeat` makes a scroll instant. To Escape it means a held key, which ends nothing, so a macro would stay in the insert of its vim session.
+    const repeat = request.instant && command.id !== "mode.escape";
     try {
-      return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(request.instant && { repeat: true as const }) }, frame_id));
+      return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(repeat && { repeat: true as const }) }, frame_id));
     } catch {
       if (await refused_as(request.lost_reply_is_done?.() ?? Promise.resolve(false), false)) return done;
       // The stand-in acts on the tab.
-      const served = times === 1 && !is_surface_frame(frame_id) ? await refused_as(deps.run_without_page?.(command.id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
+      const served = times === 1 && !is_surface_frame(frame_id) ? await stand_in(command.id, args, tab_id, request) : undefined;
       if (served !== undefined) return served;
       return refuse(needs_message(command, NO_PAGE, request));
     }

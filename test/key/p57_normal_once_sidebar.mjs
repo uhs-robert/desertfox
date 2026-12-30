@@ -1,7 +1,7 @@
-// The one-shot normal prefix <A-o> with the focus in Firefox's sidebar: j and 3j after it scroll the page and leave the focus on the row, after a finished one-shot Firefox's menu bar is not active and the next j reaches the list, and the idle time spares a hold that shows the root list.
+// The one-shot normal prefix <A-o> with the focus in Firefox's sidebar: j and 3j after it scroll the page and leave the focus on the row, after a finished one-shot Firefox's menu bar is not active and the next j reaches the list, J, 3J and gt keep the focus on the row when the tab they go to is slow or still rendered, and the idle time spares a hold that shows the root list.
 // The module takes the chord's own keydown and the Alt keyup that follows it.
 import { ALT } from "./harness.mjs";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, TARGET_STATES } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
 
@@ -109,6 +109,26 @@ export async function run_cases(context) {
     await explain(poll_until("a plain j to move the list", async () => (await focus()).panel !== row));
     await hide_panel();
   });
+
+  for (const state of TARGET_STATES) {
+    await run_case(`in the history list, Alt+O then J, 3J or gt onto a ${state} tab keeps the focus on the same row`, async () => {
+      const left = [];
+      for (const keys of [["J"], ["3", "J"], ["g", "t"]]) {
+        await hide_panel();
+        await steps.leave_tab_in_state(state, { target: 1 });
+        await show_history();
+        await into_list();
+        const row = (await focus()).panel;
+        await arm();
+        await steps.press_to_tab(state, 1, keys);
+        await explain(poll_until("the hold to end after the leaf", async () => (await held()) === null));
+        const now = await focus();
+        if (!now.in_panel || now.panel !== row) left.push(`${keys.join("")} left ${row} for ${JSON.stringify(now)}`);
+      }
+      await hide_panel();
+      expect(left.length === 0, left.join("; "));
+    });
+  }
 
   await run_case("Escape and a key the tree lacks end the hold and run nothing, and the idle time spares a hold that shows the root list", async () => {
     await select_first_tab();

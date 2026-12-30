@@ -5,6 +5,7 @@
 
 import { parse, TomlError } from "smol-toml";
 import { RuntimeRefusal } from "../shared/command.ts";
+import { PER_SITE_SETTING_NAMES } from "../shared/settings_schema.ts";
 
 export type TomlScalar = string | number | boolean;
 export type TomlValue = TomlScalar | readonly TomlValue[] | { readonly [key: string]: TomlValue };
@@ -121,6 +122,12 @@ export function parsed(text: string, label: string): Record<string, unknown> {
   }
 }
 
+const SITE_RULES_HEADER = /^\s*\[\[?\s*(["']?)site_rules\1\s*[.\]]/;
+
+// A `site_rules` row takes each per-site setting as a column, so its line there is the rule's own and no misplaced setting.
+const is_site_column = (lines: Line[], at: number, key: string): boolean =>
+  (PER_SITE_SETTING_NAMES as readonly string[]).includes(key) && SITE_RULES_HEADER.test(lines.slice(0, at).findLast((line) => TABLE_HEADER.test(line.body))?.body ?? "");
+
 // The one top-level line that sets `key`, if any. A key set twice never gets here: the parse refuses it first.
 export function find_key(lines: Line[], key: string, label: string): { header: number; at: number | undefined } {
   if (!BARE_KEY.test(key)) throw new RuntimeRefusal(`${key} is not a top-level key. This editor changes top-level keys only.`);
@@ -128,8 +135,8 @@ export function find_key(lines: Line[], key: string, label: string): { header: n
   const header = lines.findIndex((line) => TABLE_HEADER.test(line.body));
   const top_end = header < 0 ? lines.length : header;
   const found = lines.flatMap((line, index) => (pattern.test(line.body) ? [index] : []));
-  if (found.some((index) => index >= top_end)) throw new RuntimeRefusal(`${label} sets ${key} inside a table. Move it above the first [table] line.`);
-  return { header: top_end, at: found[0] };
+  if (found.some((index) => index >= top_end && !is_site_column(lines, index, key))) throw new RuntimeRefusal(`${label} sets ${key} inside a table. Move it above the first [table] line.`);
+  return { header: top_end, at: found.find((index) => index < top_end) };
 }
 
 // Proves the edit: `key` holds `value` (or is gone for undefined) and every other key parses as before.

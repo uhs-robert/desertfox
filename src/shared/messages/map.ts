@@ -6,6 +6,7 @@ import type { MediaRequest, MediaResult, MediaScan } from "../media.ts";
 import type { QualityProbe, QualityReport, QualityRequest } from "../quality.ts";
 import type { InspectAnswer } from "../inspect.ts";
 import type { BoundInvocation } from "../invocation.ts";
+import type { RegisterText } from "../register_names.ts";
 import type { FrameSiteValues, HINT_SITE_SETTINGS } from "../prefix_tree.ts";
 import type * as content from "./content.ts";
 import type * as page from "./page.ts";
@@ -32,6 +33,7 @@ export type ContentRequests = Checked<{
   frame_cue: Entry<content.FrameCue, Void>;
   open_cmdline: Entry<content.OpenCmdline, content.CmdlineOpened | undefined>;
   open_panel_cmdline: Entry<content.OpenPanelCmdline, content.PanelCmdlineOpened | undefined>;
+  take_panel_keys: Entry<content.TakePanelKeys, string[]>;
   close_panel_cmdline: Entry<content.ClosePanelCmdline, Void>;
   record_cmdline: Entry<content.RecordCmdline, Void>;
   complete_items: Entry<content.CompleteItems, content.CompleteItemsAnswer | undefined>;
@@ -47,7 +49,7 @@ export type ContentRequests = Checked<{
   inspect_pick: Entry<content.InspectPick, InspectAnswer>;
   read_hint_selectors: Entry<content.ReadHintSelectors, FrameSiteValues<(typeof HINT_SITE_SETTINGS)[number]>>;
   read_strip_patterns: Entry<content.ReadStripPatterns, readonly string[]>;
-  register_read: Entry<content.RegisterRead, string | BoundInvocation[] | undefined>;
+  register_read: Entry<content.RegisterRead, RegisterText | BoundInvocation[] | undefined>;
   register_write: Entry<content.RegisterWrite, content.Outcome | undefined>;
   register_yank: Entry<content.RegisterYank, content.Outcome | undefined>;
   mark_set: Entry<content.MarkSet, content.MarkAnswer>;
@@ -64,6 +66,7 @@ export type ContentRequests = Checked<{
   hint_frames_end: Entry<content.HintFramesEnd, Void>;
   hint_frames_unhover: Entry<content.HintFramesUnhover, Void>;
   media_pin: Entry<content.MediaPin, Void>;
+  field_caret: Entry<content.FieldCaret, Void>;
   quality_report: Entry<QualityReport, string | undefined>;
   quality_probe: Entry<QualityProbe, boolean>;
   record_timing: Entry<content.RecordTiming, Void>;

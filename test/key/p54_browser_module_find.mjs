@@ -69,6 +69,26 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // about:license is long, static text, so its match counts stay put while the Finder steps. about:preferences loads more text as it is searched, and its totals change between steps.
+  await run_case("3n steps the Finder three matches on and the bar shows the place once the count is through", async () => {
+    await open_tab("about:license");
+    await focus_page();
+    await press_keys("/");
+    await panel.wait_open("/");
+    await press_keys("the");
+    await panel.line_holds("the");
+    await press_keys("-k", "Return");
+    await panel_closed("Enter");
+    const [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place")).slice(1).map(Number);
+    expect(total >= first_at + 3, `the has ${total} matches and the first is ${first_at}`);
+    await focus_page();
+    await press_keys("3n");
+    await poll_until(`3n to reach match ${first_at + 3} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at + 3, { timeout_ms: 15000 });
+    await press_keys("3N");
+    await poll_until("3N to go back", async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at, { timeout_ms: 15000 });
+    await close_others();
+  });
+
   // No probe key here: the letters go out in the same press as `/`, while the panel is still on its way. `xx` would close the tab, and `n` would step a search.
   await run_case("keys typed right after / wait for the line and land in it", async () => {
     await open_tab("about:preferences");
@@ -97,6 +117,23 @@ export async function run_cases(context) {
     await press_keys("*");
     await message_matches(COUNT, "the match place after *");
     expect((await selected()).toLowerCase() === word.toLowerCase(), `* left ${JSON.stringify(await selected())} selected`);
+    await close_others();
+  });
+
+  await run_case("3* searches the selected text and lands on the third match", async () => {
+    await open_tab("about:license");
+    await focus_page();
+    const select_first_word = () => in_selected_page(`(win) => { const doc = win.document; const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT); for (let node = walker.nextNode(); node; node = walker.nextNode()) { const at = node.textContent.search(/[A-Za-z]{4,}/); if (at < 0 || !node.parentElement?.checkVisibility?.()) continue; const length = /[A-Za-z]+/.exec(node.textContent.slice(at))[0].length; const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + length); win.getSelection().removeAllRanges(); win.getSelection().addRange(range); return true; } return false; }`);
+    expect((await select_first_word()) === true, "no word to select");
+    await press_keys("*");
+    const [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place after *")).slice(1).map(Number);
+    expect(total >= first_at + 2, `the word has ${total} matches and * reached ${first_at}`);
+    await clear_notices();
+    await poll_until("the bar message of the find to clear", async () => ((await bar_message()) ?? "") === "", { timeout_ms: 10000 });
+    await focus_page();
+    expect((await select_first_word()) === true, "no word to select again");
+    await press_keys("3*");
+    await poll_until(`3* to reach match ${first_at + 2} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at + 2, { timeout_ms: 15000 });
     await close_others();
   });
 

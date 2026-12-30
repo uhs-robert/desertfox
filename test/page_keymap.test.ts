@@ -250,6 +250,7 @@ function make_flow() {
   const state = create_mode_state();
   const ran: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => false,
     user_input_seen_: () => false,
     blur_window_open_: () => false,
@@ -350,6 +351,36 @@ test("a tree_updated ask that overtakes one in flight wins, and the stale reply 
   pending[0]!("stale");
   await first;
   assert.deepEqual(installed, ["new"]);
+});
+
+test("an ask that a newer one overtook ends only once the newer answer is installed", async () => {
+  const pending: ((tree: string) => void)[] = [];
+  const installed: string[] = [];
+  const run = create_keymap_asks(() => new Promise<string>((resolve) => pending.push(resolve)), (reply) => installed.push(String(reply)), 0);
+  let installed_at_end: string[] | undefined;
+  const first = run().then(() => (installed_at_end = [...installed]));
+  const second = run();
+  pending[0]!("stale");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed_at_end, undefined);
+  pending[1]!("new");
+  await Promise.all([first, second]);
+  assert.deepEqual(installed_at_end, ["new"]);
+});
+
+test("a wait asks for nothing and ends once the newest ask has installed", async () => {
+  const pending: ((tree: string) => void)[] = [];
+  const installed: string[] = [];
+  const run = create_keymap_asks(() => new Promise<string>((resolve) => pending.push(resolve)), (reply) => installed.push(String(reply)), 0);
+  void run();
+  let installed_at_end: string[] | undefined;
+  const wait = run(false).then(() => (installed_at_end = [...installed]));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed_at_end, undefined);
+  pending[0]!("new");
+  await wait;
+  assert.deepEqual(installed_at_end, ["new"]);
+  assert.equal(pending.length, 1);
 });
 
 test("an ask that a newer one overtook stops retrying", async () => {
@@ -479,9 +510,9 @@ test("the default insert keymap binds <A-Escape> to send Escape to the focused e
 
 test("default_site_rows_off turns off both sheets rows", async () => {
   const compiled = with_defaults({ default_site_rows_off: ["sheets"] });
-  assert.deepEqual(compiled.site_rules?.map((rule) => rule.origin === "default" && rule.name), ["maps", "maps", "google_images", "google_images", "google_videos", "google_videos", "google_videos", "google_videos", "google_news", "google_news", "google_short_videos", "google_short_videos", "google_shopping", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "wikipedia", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "amazon", "reddit_thread", "reddit_thread", "reddit", "reddit", "drive", "youtube"]);
+  assert.deepEqual(compiled.site_rules?.map((rule) => rule.origin === "default" && rule.name), ["maps", "maps", "google_images", "google_images", "google_videos", "google_videos", "google_videos", "google_videos", "google_news", "google_news", "google_short_videos", "google_short_videos", "google_shopping", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "wikipedia", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "amazon", "reddit_thread", "reddit_thread", "old_reddit", "reddit", "reddit", "drive", "youtube"]);
   for (const url of [SHEETS, SHEETS_DOMAIN]) assert.notEqual(await key_at(compiled, url, "j"), "ArrowDown");
-  assert.equal(with_defaults({ default_site_rows_off: ["other"] }).site_rules?.length, 51);
+  assert.equal(with_defaults({ default_site_rows_off: ["other"] }).site_rules?.length, 52);
 });
 
 test("the parked cell editor rule leaves with default_site_rows_off, and a user editable_remove replaces the shipped list", async () => {
@@ -625,7 +656,7 @@ test("the search rows: kagi passes j and k, ddg binds them to page.item in item 
   assert.equal(await key_at(compiled, brave, "j"), "ArrowDown");
   assert.equal(await key_at(compiled, brave, "k"), "ArrowUp");
   for (const url of ["https://duckduckgo.com/?q=cats", "https://example.test/"]) assert.notEqual(await key_at(compiled, url, "j"), "ArrowDown");
-  assert.equal(with_defaults({ default_site_rows_off: ["ddg", "kagi", "brave"] }).site_rules?.length, 48);
+  assert.equal(with_defaults({ default_site_rows_off: ["ddg", "kagi", "brave"] }).site_rules?.length, 49);
 });
 
 // The item keys a row decides: the ones that name a selector. The shipped item keys name none, so a page without a row reads as undefined.

@@ -412,7 +412,7 @@ function define(core) {
     const row = row_after_held ?? table.rows.get(token);
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
-    else if (row.action === "which_key") return core.show_root_list(win, "media") === true ? true : "page";
+    else if (row.action === "which_key") return core.show_root_list(win, PENDING_SOURCE) === true ? true : "page";
     else void run_row(record, row, count);
     core.macro_report?.(win, browser, MODE_OWNER, row_after_held === undefined ? [token] : path.split(" "), count, event);
     return true;

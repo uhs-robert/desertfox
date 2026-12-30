@@ -1,5 +1,7 @@
 // Shared steps of the browser module pieces (p54_*). The module runs in chrome, and most of its pages run no content script, so these steps read Firefox from chrome code.
 // Every run's Firefox is the private copy with the module in chrome.d (firefox_copy.mjs). The pieces turn the module on for their own cases and leave it off.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { evaluate_in_browsing_context, evaluate_in_chrome } from "./rdp.mjs";
 
 export const MODULE_PREF = "desertfox.browser_module.enabled";
@@ -8,6 +10,20 @@ const STATUS_KEY = "desertfox_browser_module_status";
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // A key the module must not take shows no effect, so the check sits out this long. A taken key switches the tab in about 10 ms.
 export const NO_EFFECT_MS = 500;
+// The states in which a tab switch can find the tab it goes to. Firefox focuses the page of a tab that is still rendered before it fires TabSelect, and the page of a slow tab long after the key.
+export const TARGET_STATES = ["slow", "still rendered"];
+
+// Reads a state for an error message. It never throws and never waits past `ms`: the error it joins can come from a Firefox or a page that is gone.
+export async function read_state(read, ms = 3000) {
+  let timer;
+  try {
+    return await Promise.race([Promise.resolve().then(read), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${ms} ms`)), ms); })]);
+  } catch (error) {
+    return { unreadable: String(error?.message ?? error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_teardown, open_page, expect }) {
   const chrome = async (code) => {
@@ -184,6 +200,52 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       if (!win.closed) processor.keyup(event(false));
       return true;
     })()`);
+  // Where the focus is: the active window, the focused element and the selected tab. Also the text of each notice window, which holds the focus while it shows.
+  const focus_state = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const b = w.gBrowser?.selectedBrowser;
+      return { active_window: String(Services.focus.activeWindow?.location?.href ?? null), focused_window: String(Services.focus.focusedWindow?.location?.href ?? null), focused_element: Services.focus.focusedElement?.localName ?? null, ime: w.windowUtils.IMEStatus, selected: b?.currentURI?.spec ?? null, tabs: w.gBrowser?.tabs?.length ?? null, notices: [...Services.wm.getEnumerator("alert:alert")].map((notice) => notice.document.getElementById("alertTextLabel")?.textContent ?? null) };
+    })()`);
+  // The selected tab's page where a line did not open: its mode labels (none in normal mode), where its focus is and the frames in it. A line whose page never loaded shows here as a holder with a frame at another address.
+  async function line_page_state() {
+    const frames = await read_state(() => chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.children.map((child) => child.currentWindowGlobal?.documentURI?.spec ?? null))()`));
+    const page = await read_state(() => in_selected_page(`(win) => { const doc = win.document; return { ready: doc.readyState, has_focus: doc.hasFocus(), active: doc.activeElement?.localName ?? null, modes: [...doc.querySelectorAll("[data-desertfox-mode]")].map((badge) => badge.getAttribute("data-desertfox-mode")), holders: [...doc.querySelectorAll("[data-desertfox-layer]")].map((holder) => holder.getAttribute("data-desertfox-layer")) }; }`));
+    return { page, frames };
+  }
+  // For an error where the command line did not open: the panel as `read_panel` reads it, the focus, the page, the last keydowns that reached a browser window (null without `trace_keys`), the module's last asks and its errors.
+  async function cmdline_failure_state(read_panel) {
+    const asked = await read_state(async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4));
+    return `(panel ${JSON.stringify(await read_state(read_panel))}, focus ${JSON.stringify(await read_state(focus_state))}, page ${JSON.stringify(await line_page_state())}, keydowns ${JSON.stringify(await last_keydowns())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify(await read_state(async () => (await module_status())?.errors))})`;
+  }
+
+  // Records the keydowns and tab selections of every browser window from now on, for an error message. The listener only reads, in the capture phase as the module's own does.
+  // The module's last frame script report and its inner window id are private to it, so they are not here.
+  async function trace_keys() {
+    // Registered first: the teardown must find the listeners even when the attach below throws part way.
+    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_untrace?.())()`));
+    await chrome(`(async () => {
+      Services.desertfox_key_test_untrace?.();
+      const trace = { keys: [], selects: [] };
+      const start = Date.now();
+      // The latest 60, so a failure after many keys still shows the ones before it.
+      const on_key = (event) => trace.keys.push({ key: event.key, repeat: event.repeat, trusted: event.isTrusted, prevented: event.defaultPrevented, ms: Date.now() - start }) > 60 && trace.keys.shift();
+      const on_select = () => trace.selects.push(Date.now() - start);
+      const attached = [];
+      Services.desertfox_key_test_trace = () => trace;
+      Services.desertfox_key_test_untrace = () => { for (const w of attached) if (!w.closed) { w.removeEventListener("keydown", on_key, true); w.gBrowser.tabContainer.removeEventListener("TabSelect", on_select); } delete Services.desertfox_key_test_trace; delete Services.desertfox_key_test_untrace; };
+      // A window that is still opening has no gBrowser yet.
+      for (const w of Services.wm.getEnumerator("navigator:browser")) {
+        if (!w.gBrowser) continue;
+        attached.push(w);
+        w.addEventListener("keydown", on_key, true);
+        w.gBrowser.tabContainer.addEventListener("TabSelect", on_select);
+      }
+    })()`);
+  }
+  const last_keydowns = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.().keys.slice(-8).map(({ key, ms }) => [key, ms]) ?? null)()`));
+  const key_trace = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.() ?? null)()`));
+
   // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
   async function without_devtools_rows(body) {
     await chrome(`(async () => { const core = Services.desertfox_browser_module; const read = core.keymap_mode_rows; Services.desertfox_key_test_rows = read; core.keymap_mode_rows = (win, mode) => (mode === "devtools" ? undefined : read(win, mode)); })()`);
@@ -194,7 +256,82 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     }
   }
 
-  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  // Selects the tab at `target` and goes back to the tab at `from`, which leaves the target in `state` for the next switch to it.
+  // "still rendered": Firefox keeps a tab it left for 300 ms, which is shorter than a panel takes to open, so the pref keeps it for 4 s.
+  const UNLOAD_DELAY_PREF = "browser.tabs.remote.unloadDelayMs";
+  const UNLOAD_DELAY_MS = 4000;
+  const has_layers = (index) => chrome(`(async () => ${W}.gBrowser.tabs[${index}].linkedBrowser.hasLayers)()`);
+  const show_tab = async (index) => {
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs[${index}]; })()`);
+    // Firefox moves the focus as it shows the tab, and its switcher lives on until the tab it left unloads.
+    await poll_until(`Firefox to show the tab at ${index}`, () => chrome(`(async () => { const g = ${W}.gBrowser; const tab = g.tabs[${index}]; return tab.linkedBrowser.hasLayers && (!g._switcher || g._switcher.visibleTab === tab); })()`), { timeout_ms: 8000 });
+  };
+  async function leave_tab_in_state(state, { target, from = 0 }) {
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("${UNLOAD_DELAY_PREF}"))()`));
+    await chrome(`(async () => Services.prefs.${state === "still rendered" ? `setIntPref("${UNLOAD_DELAY_PREF}", ${UNLOAD_DELAY_MS})` : `clearUserPref("${UNLOAD_DELAY_PREF}")`})()`);
+    await show_tab(target);
+    await show_tab(from);
+    if (state === "slow") await poll_until("the target tab to unload", async () => !(await has_layers(target)) && (await chrome(`(async () => !${W}.gBrowser._switcher)()`)), { timeout_ms: 8000 });
+  }
+  // Presses the keys that switch to the tab at `target`, in the state leave_tab_in_state gave it, and waits for the switch and for Firefox's page focus after it.
+  // "slow": the page's own content process stands still for this long, so the tab cannot render at once, as on a loaded machine.
+  const SLOW_TAB_MS = 150;
+  async function press_to_tab(state, target, keys) {
+    if ((await has_layers(target)) !== (state === "still rendered")) throw new Error(`the target tab is not ${state} before ${keys.join("")}`);
+    const pid = state === "slow" ? await content_pid(target) : undefined;
+    if (pid !== undefined) process.kill(pid, "SIGSTOP");
+    try {
+      await press_keys(...keys);
+      if (pid !== undefined) await sleep(SLOW_TAB_MS);
+    } finally {
+      if (pid !== undefined) process.kill(pid, "SIGCONT");
+    }
+    await poll_until(`${keys.join("")} to select the ${state} tab`, () => chrome(`(async () => { const g = ${W}.gBrowser; return g.selectedTab === g.tabs[${target}]; })()`), { timeout_ms: 5000 });
+    await sleep(NO_EFFECT_MS);
+  }
+  // Only a content process of this key-test session is ever signalled.
+  async function content_pid(index) {
+    const pid = Number(await chrome(`(async () => ${W}.gBrowser.tabs[${index}].linkedBrowser.browsingContext.currentWindowGlobal.osPid)()`));
+    if (!(pid > 1) || !/contentproc/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8")) || !/dfk-/.test(readFileSync(`/proc/${pid}/environ`, "utf8"))) throw new Error(`not a content process of this session: ${pid}`);
+    return pid;
+  }
+
+
+  // ---- Events of toolboxes docked in other tabs.
+
+  const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  // A hidden tab reports the resize of its toolbox 1 to 3 s after the window or a sidebar changed (measured), so a case cannot wait for it. This sends the events itself: `resize` to every document window of each toolbox docked in a tab that is not selected, and `unload` to the frames inside them, which is what an inner frame's unload looks like from the browser window.
+  const FIRE_FROM_OTHER_TOOLBOXES = (types) => `const fire = () => {
+    const w = ${W};
+    let sent = 0;
+    const walk = (doc, top) => {
+      const view = doc.defaultView;
+      for (const type of ${JSON.stringify(types)}) if (type === "resize" || !top) { view.dispatchEvent(new view.Event(type)); sent++; }
+      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument, false);
+    };
+    for (const tab of w.gBrowser.tabs) {
+      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
+      if (other) walk(other.doc, true);
+    }
+    return sent;
+  };`;
+  const fire_from_other_toolboxes = (types) => chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} return fire(); })()`);
+  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it. Each call keeps its own window and interval, and returns the function that stops it, which a case calls in a `finally` so a failed case leaves no interval for the next one. Stopping twice is harmless.
+  let last_ticker = 0;
+  async function keep_firing(types = ["resize"]) {
+    const slot = ++last_ticker;
+    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} if (fire() === 0) throw new Error("no toolbox in another tab"); const w = ${W}; (Services.desertfox_key_test_tickers ??= {})[${slot}] = { w, id: w.setInterval(fire, 5) }; })()`);
+    return () => chrome(`(async () => { const ticker = Services.desertfox_key_test_tickers?.[${slot}]; ticker?.w.clearInterval(ticker.id); delete Services.desertfox_key_test_tickers?.[${slot}]; })()`);
+  }
+  // Opens a toolbox docked in a tab of its own and selects the tab that was selected before, so the toolbox is hidden.
+  async function hide_a_toolbox() {
+    on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; })()`));
+    await chrome(`(async () => { ${DT} const w = ${W}; const home = w.gBrowser.selectedTab; w.gBrowser.selectedTab = w.gBrowser.addTrustedTab("about:blank"); Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(w.gBrowser.selectedTab, { toolId: "inspector" }).then(() => "open", (error) => String(error)); Services.desertfox_key_test_home_tab = home; })()`);
+    await poll_until("the toolbox in the other tab to open", () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === "inspector" && !!tb.getPanel("inspector"); })()`), { timeout_ms: 15000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = Services.desertfox_key_test_home_tab; delete Services.desertfox_key_test_home_tab; })()`);
+  }
+
+  return { fire_from_other_toolboxes, keep_firing, hide_a_toolbox, leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
@@ -221,13 +358,8 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     return where ? evaluate_in_browsing_context(rdp, where, code) : null;
   }
   const line_text = () => in_panel(`(win) => win.document.querySelector("#line")?.value ?? null`);
-  // Open, on DesertFox's own page with its principal, and the line's input holds the focus.
-  async function wait_open(what) {
-    await poll_until(`${what} to open the command line panel`, async () => {
-      const shown = await state();
-      return shown.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && (await in_panel(`(win) => win.document.hasFocus() && win.document.activeElement?.id === "line"`)) === true;
-    }, { timeout_ms: 8000 });
-    // A key typed just after the panel took the focus can miss the line. A probe key that nothing binds shows when the keys arrive.
+  // A key typed just after the panel took the focus can miss the line. A probe key that nothing binds shows when the keys arrive.
+  async function keys_arrive(what) {
     const before = await line_text();
     await poll_until(`${what}: the panel to take typed keys`, async () => {
       if ((await line_text()) === before) await press_keys("|");
@@ -236,6 +368,23 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     const probes = (await line_text()).length - before.length;
     for (let probe = 0; probe < probes; probe++) await press_keys("-k", "BackSpace");
     await poll_until(`${what}: the probe key to leave the line`, async () => (await line_text()) === before);
+  }
+  // Open, on DesertFox's own page with its principal, and the line's input holds the focus. The page focuses the input before it has its start text, so the probe key waits for the line to start, or it would race the text the line starts with.
+  async function wait_open(what) {
+    // The last state a poll saw, which the timeout error names.
+    let saw;
+    try {
+      await poll_until(`${what} to open the command line panel`, async () => {
+        const shown = await state();
+        const input = shown.state === "open" ? await in_panel(`(win) => ({ has_focus: win.document.hasFocus(), active: win.document.activeElement?.id || win.document.activeElement?.localName || null })`) : null;
+        saw = { ...shown, input };
+        return /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && input?.has_focus === true && input.active === "line";
+      }, { timeout_ms: 8000 });
+    } catch (error) {
+      throw new Error(`${error.message} (panel: ${JSON.stringify(saw)})`, { cause: error });
+    }
+    await line_started(what);
+    await keys_arrive(what);
     return state();
   }
   // Waits for the line to hold `text`, and names what it holds when it never does.
@@ -253,7 +402,67 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     await press_keys(text);
     await line_holds(before + text);
   }
-  return { state, in_panel, line_text, line_holds, type_in_line, wait_open };
+  // The page titles its document "1" once its line holds its key handler (src/cmdline/page.ts). Before that an Escape goes to Firefox, which closes the panel.
+  // Then the module sees the title and sets `ignorekeys`, and only after that does Escape reach the page, so both are waited for.
+  const line_started = async (what) => {
+    await poll_until(`${what}: the panel's line to start`, async () => (await in_panel(`(win) => win.document.title === "1"`)) === true, { timeout_ms: 8000 });
+    await poll_until(`${what}: the module to let Escape through`, () => chrome(`(async () => ${PANEL}?.getAttribute("ignorekeys") === "true")()`), { timeout_ms: 5000 });
+  };
+  // Whether the completion list shows, as the harness's `list_open` reads it. Its rows can stay in the DOM while it is hidden.
+  const list_open = () => in_panel(`(win) => win.document.querySelector("#list") !== null && !win.document.querySelector("#list").hidden`);
+  // Ends a line that is typing, as on a web page: Escape closes an open completion list and keeps the line, or closes the line when no row shows (a list still loading is unhidden with no rows, and the line closes then).
+  // So the helper reads no list state before the press. It presses, waits for the panel to close or for the list to go hidden with the panel still open, and presses once more in the second case.
+  // The probe key goes first because Firefox can lose the first key after the panel's page takes the focus, Escape included (docs/firefox-behavior.md, "The first key after the command line panel opens").
+  // `is_open` says whether the panel is still open. From VIM [N] a single Escape closes the line and leaves the list alone (`in_normal_mode`).
+  async function escape_to_close(what, is_open = async () => (await state()).state === "open", { in_normal_mode = false } = {}) {
+    await line_started(what);
+    if (!in_normal_mode) await keys_arrive(what);
+    await press_keys("-k", "Escape");
+    if (!in_normal_mode) {
+      await poll_until(`${what}: the first Escape to close the panel or the completion list`, async () => !(await is_open()) || (await list_open()) === false);
+      if (await is_open()) await press_keys("-k", "Escape");
+    }
+    await poll_until(`${what}: the Escape to close the line`, async () => !(await is_open()), { timeout_ms: 5000 });
+  }
+  return { state, in_panel, line_text, line_holds, type_in_line, wait_open, line_started, keys_arrive, list_open, escape_to_close };
+}
+
+// MAX_SNAPSHOT_BYTES in src/shared/browser_module_protocol.ts, which the test cannot import.
+const SNAPSHOT_CAP = 512 * 1024;
+// 300 bindings under the prefix \q take the test config's keymap snapshot from about 500 KB to about 550 KB as plain JSON, past the cap, as a user's own keys did. Encoded, the snapshot stays far under it.
+const large_keymap_toml = () => {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const keys = [...letters].flatMap((first) => [...letters].map((second) => first + second)).slice(0, 300);
+  return `[normal]\n${keys.map((key, index) => `"\\\\q${key}" = "scroll.pixels --dy=${index + 1}"`).join("\n")}\n`;
+};
+
+// Runs `body` with a copy of the test config whose keymap snapshot is over the cap as plain JSON, and puts the test config back after.
+export async function with_large_keymap({ config_copy, load_config_dir, config_dir, in_background, poll_until, expect }, body) {
+  const dir = config_copy();
+  writeFileSync(join(dir, "keymap.d", "90-large.toml"), large_keymap_toml());
+  try {
+    await load_config_dir(dir);
+    // The snapshot's plain size, read back through the same decode the page code runs.
+    const sizes = () =>
+      in_background(`(async () => {
+        const key = "desertfox_browser_module_snapshot_keymap";
+        const snapshot = (await browser.storage.session.get(key))[key];
+        if (typeof snapshot?.value !== "string") return null;
+        const bytes = Uint8Array.from(atob(snapshot.value), (char) => char.charCodeAt(0));
+        const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+        const size = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+        return { encoded: size(snapshot), plain: size({ v: snapshot.v, value: JSON.parse(text) }) };
+      })()`);
+    let seen;
+    await poll_until("the large keymap to reach the keymap snapshot", async () => (seen = await sizes())?.plain > SNAPSHOT_CAP, { timeout_ms: 10000 }).catch((error) => {
+      throw new Error(`${error.message}: the snapshot is ${JSON.stringify(seen)}`, { cause: error });
+    });
+    console.log(`large keymap snapshot: ${seen.plain} bytes as plain JSON, ${seen.encoded} encoded, cap ${SNAPSHOT_CAP}`);
+    expect(seen.encoded < SNAPSHOT_CAP, `the encoded snapshot is ${seen.encoded} bytes`);
+    await body();
+  } finally {
+    await load_config_dir(config_dir);
+  }
 }
 
 // A PDF of `pages` pages of text lines, so the viewer's page box scrolls.

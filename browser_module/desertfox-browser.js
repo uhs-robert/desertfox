@@ -37,10 +37,11 @@
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(part, on)   Anywhere: say whether a part on MODULE_PARTS below runs. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean, and never throws. The name stays: a window opened between an update and the restart calls the old core from the new status bar and which-key files.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, take_cancelled_line(win)?, hold_line_keys(win, options)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys and take_cancelled_line back the calls of those names, hold_line_keys backs send_key, and line_key takes a key of a window with a hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
+//                              `insert_seqs` is the state's insert sequences as a list of { keys, id } (empty without any) and `insert_timeout_ms` the wait of `timeout`, or undefined.
 //                              The core does not reset the taker for a key in a field: field_key does that itself. A taker with no field_key keeps the old rule: the core resets it, passes every key in a field, and blurs the field on a plain Escape itself.
 //                              reset(win) drops what the taker holds half typed in `win`, or in every window with no `win`: the core calls it for a key a guard refused and when the module or the toolbar switch goes off.
 //   run_command(id, args, context)  In the sandbox: run a command a feature defined, with its args checked as for a row. Returns false when no feature defines it or the args do not fit, the promise its run returned when it returned one ({ ok, error? } when it settles), else true.
@@ -50,20 +51,24 @@
 //                              Setting keys resets the taker's walk in `win`, so the newer keys win. module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
 //                              A listener that throws is logged and the key goes on.
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
-//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, "media" the media mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
+//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list?, covers_page? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
-//                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
+//   key_walk(win, { group?, on_reply?, on_line_end?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list?, covers_page? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_end` is send_key's, for a line key.
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
 //                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them. It also sets `covers_page`: its walk keeps the commands that `skips_live_page` leaves out, because it runs `page.follow` on its own preview.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
-//   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
+//   send_key(win, kind, args, { opens_line?, event?, on_reply?, on_line_end? })  In the sandbox: `send` for a key typed in `win`, and the one way to send a key that can open the command line. With `opens_line` true every later key of `win` is held for the line, from before the send until the reply, so none runs as a command. `event` is the key's own keydown, which such a key must have: the hold drops its auto-repeats, and a key typed in another place the user moved the focus to ends the hold and goes there.
+//                              The hold ends as claim_line_keys says, and at once when the send fails. The opener of the line takes it over. `on_reply` runs after it is settled. `on_line_end(why)` is for a caller that holds the window's keys itself: "taken" when a line in the page took the text, "escape" when Escape cancelled the line. Returns what `send` returns.
+//   claim_line_keys(win, { from?, on_escape?, keeps? })  In the sandbox: for the opener of the line. Every key of `win` is now held for it, as a list of key tokens, with the keys held since the key that asked for it (send_key). `from` is the window that key was typed in, when it is another one.
+//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window closing or losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false. Without on_escape, Escape cancels the line that was asked for.
+//   take_cancelled_line(win)   In the sandbox: the opener of a line asks it first. True, once for each, when Escape cancelled a line that `win` asked for, so the opener opens none.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
 //   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
-//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }, and `line: true` for a key that opens the command line.
 //   keymap_mode_rows(win, mode)  In the sandbox: the state's frozen rows [{ keys, op }] of the keymap mode `mode` (KEYMAP_MODE_OPS below), each op one of that mode's list. Undefined when the state has no good table for it, and whenever may_act(win) is false: the surface then keeps its fixed keys.
 //   sidebar_keys_for(win, id)  In the sandbox: the keys of the sidebar table's first row that runs the command `id`, or undefined, and undefined whenever may_act(win) is false.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
@@ -95,7 +100,9 @@
 //   walking_panel(panel)       In the sandbox: whether the popup walk takes the keys of this open panel (the multi-view panels, the downloads list, the sidebar's More tools). The sidebar feature reads the same rule, so the two cannot differ.
 //   share_hint_drawing(drawing)  In the sandbox: chrome hints lend their label drawing (the layer, the label checks, a whole draw from its parts) and their reads (the target numbers, the reload on `r`), so other hints draw and reload alike. The first one stays.
 //   hint_drawing()             In the sandbox: that drawing, or undefined while no feature lent one.
-//   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win), leave_panel(win) }, so the key taker knows where hints cannot run now or run as page hints, and a focus of a page ends an add-on panel's wait to take the focus back. The first one stays.
+//   open_focus_turn(win, { place, owns, opened_tabs_keep_focus?, event? })  In the sandbox: a command typed in the sidebar started. A tab switch before the returned function runs (the command's answer) gives the focus back to the element that had it. `place` names the place, `owns(element)` says whether an element is in it. `event` is the key now in hand, which is the command's own and ends nothing.
+//   end_focus_turn(win)        In the sandbox: the focus moves on purpose now, so no tab switch takes it back.
+//   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win) }, so the key taker knows where hints cannot run now or run as page hints. The first one stays.
 //   locked_page_rule()         In the sandbox: that rule, or undefined while no feature lent one.
 //   share_page_hints(entry)    In the sandbox: chrome hints lend their start on Firefox's own pages, entry = { handles(browser), start({ window, browser, event, keys, count }), start_sidebar({ window, event, keys }), match_binding(bindings, held, event), press(win, element), open_link(win, element, where), grants(win, element), press_content(win, browser, box, remote), open_content_link(win, browser, address, where) }, so the key taker can start hints there and the sidebar feature can start them from its panels and the strip. `press` lets item mode click an element of its item as a pick does, an element that grants waiting for the user's Enter. `open_link` opens the web link `element` in a background tab or here, and `grants` says whether a pick of the element waits for the user's Enter, for item mode's range keys. `press_content` and `open_content_link` do the same for a restricted host's row, which its frame script holds. The first one stays.
 //   page_hints()               In the sandbox: that entry, or undefined while no feature lent one.
@@ -112,6 +119,9 @@
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
 //   share_sidebar_lists(lists)  In the sandbox: the sidebar feature lends its panel focus, lists = { focus(win), drop(win) }, so the pane feature opens a panel on its list. `focus` moves the focus from the panel's search box to the list, now or when the list renders, and answers false for a panel it does not know. `drop` ends such a wait. The first one stays.
 //   sidebar_lists()            In the sandbox: that focus, or undefined while no feature lent one.
+//   share_vim_field(field)     In the sandbox: the vim field feature lends key(win, event, token), the vim session of a search box in the history or bookmarks sidebar, so the sidebar feature hands it a key typed in a panel's text field before its own field keys. It returns true when it took the key. The first one stays.
+//   vim_field()                In the sandbox: that field, or undefined while no feature lent one.
+//   vim_field_keys(win)        In the sandbox: the state's keys of such a session, frozen { escape, enter, leave, chords }, or undefined with none, and whenever may_act(win) is false.
 //   share_chat_ask(ask)       In the sandbox: the pane feature lends ask(prompt, text), the ask of `ai_chat.ask` for a feature that has the selected text itself (visual mode on a locked page). It gives a promise of { ok: true } or { ok: false, error, code }, `code` the place of the refusal in CHAT_REFUSALS of the pane feature. The first one stays.
 //   chat_ask()                In the sandbox: that ask, or undefined while no feature lent one.
 //   share_workspace_ask(ask)   In the sandbox: the workspace rows feature lends ask(win, on_rows), which asks the extension once for the live workspace rows of `win` and calls on_rows(rows) with the checked rows, a Map of slot to { text, current, muted }, only on a good reply. The first one stays.
@@ -193,6 +203,9 @@
     const MAX_SIDEBAR_GROUPS = 4;
     const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
+    const MAX_INSERT_SEQUENCE_KEYS = 4;
+    const MAX_INSERT_TIMEOUT_MS = 10000;
+    const INSERT_SEQUENCE_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"];
     const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
     const MAX_CHROME_HINT_BINDINGS = 4;
     const MAX_CHROME_HINT_KEY_TOKENS = 4;
@@ -212,6 +225,8 @@
     const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
     const MAX_ADDON_ID_CHARS = 128;
     const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
+    const DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
+    const BUNDLE_NAMES = ["hints", "caret", "whichkey", "cmdline", "ui", "page", "text", "editor", "site_actions", "grab", "vim", "item", "item_act", "tree", "next_page", "vim_virtual", "vim_rich", "vim_block", "vim_editor"];
     const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
     const MAX_CHAT_TEXT_CHARS = 8192;
     const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
@@ -226,10 +241,16 @@
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
+    const START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"];
     const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
     const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"];
     const ZOOM_STEPS = ["in", "out", "reset"];
     const MAX_ZOOM_TIMES = 10;
+    const MAX_HISTORY_STEPS = 999999;
+    const VIM_FIELD_PLACES = ["history", "bookmarks"];
+    const VIM_FIELD_OPS = ["keys", "back"];
+    const MAX_VIM_FIELD_KEYS = 16;
+    const MAX_VIM_FIELD_TEXT = 1000;
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
@@ -256,8 +277,12 @@
       "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: 512 },
       "sidebar_panel.list": { args: {}, reply: true, max_bytes: 16384 },
       "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: 33792 },
+      "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: 256 },
+      "chat_page.load": { args: { document: "document_uuid", bundle: "bundle", retry: "optional_int" }, reply: true, max_bytes: 256 },
+      "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
-      "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 },
+      "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: 256 },
+      "cmdline_panel.take_keys": { args: { panel: "document_uuid" }, reply: true, max_bytes: 2048, scrub: true },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -266,6 +291,7 @@
       "chrome_hints.reload": { args: { session: "int", read: "int" }, reply: true, max_bytes: 256 },
       "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
+      "mode.start": { args: { tab_id: "int", mode: "start_mode" }, reply: true, max_bytes: 256 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -276,7 +302,7 @@
       "firefox_page.open": { args: { page: "firefox_page", where: "optional_open_where", tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
-      "held_keys.take": { args: {}, reply: true, max_bytes: 256 },
+      "held_keys.take": { args: {}, reply: true, max_bytes: 256, scrub: true },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
       "page_box.read": { args: { tab_id: "int", session: "optional_int", id: "optional_int" }, reply: true, max_bytes: 256 },
       "context_menu.open": { args: { tab_id: "int", frame_id: "int", x: "number", y: "number" }, reply: true, max_bytes: 256, max_age_ms: 1000 },
@@ -287,6 +313,7 @@
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
       "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: 256 },
       "zoom.apply": { args: { tab_id: "int", step: "zoom_step", times: "zoom_times" }, reply: true, max_bytes: 256 },
+      "page_history.go": { args: { tab_id: "int", steps: "history_steps" }, reply: true, max_bytes: 256 },
       "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "macro.mode_replay_step": { args: { tab_id: "int", rows: "text", count: "int" }, reply: true, max_bytes: 1024 },
     };
@@ -315,10 +342,12 @@
       "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
       "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "workspaces.read": { args: { tab_id: "int" }, reply: true, max_bytes: 12288 },
+      "vim_field.keys": { args: { tab_id: "int", place: "vim_field_place", session: "int", seq: "int", op: "vim_field_op", keys: "vim_field_keys", text: "vim_field_text", start: "int", end: "int", backward: "int", max_length: "int" }, reply: true, max_bytes: 6144, max_age_ms: 1000, scrub: true },
+      "vim_field.end": { args: { session: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000, scrub: true },
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 13;
+    const MODULE_LEVEL = 29;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -332,6 +361,7 @@
     const { ExtensionStorage, extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
     const { Management } = ChromeUtils.importESModule("resource://gre/modules/Extension.sys.mjs");
     const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+    const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
     const own_dir_url = own_file_url().replace(/[^/]*$/, "");
     const windows = new Map();
@@ -409,7 +439,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind, ...(row.line === true && { line: true }) } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys), vim_field: read_vim_field(value.vim_field) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -467,17 +497,40 @@
       return value.every(fits) ? [...value] : [];
     }
 
-    // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. The result maps a key token to its command.
+    // vim_field_keys_of: the keys of a vim session in a sidebar search box, frozen, or undefined when any part is bad. Without them no session starts.
+    const MAX_VIM_FIELD_STATE_KEYS = 16;
+    const vim_field_key_list = (value) => (Array.isArray(value) && value.length <= MAX_VIM_FIELD_STATE_KEYS && value.every((key) => typeof key === "string" && KEY_TOKEN.test(key)) ? Object.freeze([...value]) : undefined);
+    function read_vim_field(value) {
+      if (!is_record(value) || typeof value.escape !== "boolean") return undefined;
+      const [enter, leave, chords] = [vim_field_key_list(value.enter), vim_field_key_list(value.leave), vim_field_key_list(value.chords)];
+      return enter && leave && chords ? Object.freeze({ escape: value.escape, enter, leave, chords }) : undefined;
+    }
+
+    // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. `keys` maps a one-token key to its command, and `seqs` lists the sequences (rows with `keys` of 2 to 4 tokens) as { keys, id }. No path may equal or begin another.
     function read_insert_keys(value) {
       if (!Array.isArray(value) || value.length > MAX_INSERT_KEY_ROWS) return undefined;
-      const rows = new Map();
-      const seen = new Set();
+      const keys = new Map();
+      const seqs = [];
+      const paths = [];
       for (const row of value) {
-        if (!is_record(row) || typeof row.key !== "string" || !KEY_TOKEN.test(row.key) || typeof row.id !== "string" || seen.has(row.key)) return undefined;
-        seen.add(row.key);
-        if (INSERT_KEY_COMMAND_IDS.includes(row.id)) rows.set(row.key, row.id);
+        if (!is_record(row) || typeof row.id !== "string" || (row.keys !== undefined && row.key !== undefined)) return undefined;
+        const tokens = row.keys === undefined ? [row.key] : row.keys;
+        if (!Array.isArray(tokens) || tokens.length < 1 || tokens.length > MAX_INSERT_SEQUENCE_KEYS || !tokens.every((token) => typeof token === "string" && KEY_TOKEN.test(token))) return undefined;
+        const path = tokens.join(" ");
+        if (paths.some((other) => other === path || other.startsWith(`${path} `) || path.startsWith(`${other} `))) return undefined;
+        paths.push(path);
+        if (!INSERT_KEY_COMMAND_IDS.includes(row.id)) continue;
+        if (tokens.length === 1) keys.set(tokens[0], row.id);
+        else if (INSERT_SEQUENCE_COMMAND_IDS.includes(row.id)) seqs.push({ keys: [...tokens], id: row.id });
       }
-      return rows;
+      return { keys, seqs };
+    }
+
+    // The insert table as the state keeps it: `insert_keys` (undefined for a bad table), the sequences, and the wait of `timeout` (undefined when off).
+    function insert_fields(value) {
+      const insert = read_insert_keys(value.insert_keys);
+      const wait = value.insert_timeout_ms;
+      return { insert_keys: insert?.keys, insert_seqs: insert?.seqs ?? [], insert_timeout_ms: Number.isInteger(wait) && wait >= 0 && wait <= MAX_INSERT_TIMEOUT_MS ? wait : undefined };
     }
 
     // chrome_hint_keys_of: a bad list leaves chrome focus without the hint start and the rest of the state alone.
@@ -548,7 +601,7 @@
 
     // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
     // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = ["chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey", "zoom"];
+    const MODULE_PARTS = ["chat-page", "chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "history", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "vim-field", "whichkey", "zoom"];
     const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
@@ -949,6 +1002,23 @@
       return records === true ? tab_id_of(win.gBrowser.getTabForBrowser(browser)) : undefined;
     }
 
+    // Where a key was typed, as far as a line that opens cares: the browser or frame in the window's own document, a text field of the window, or the rest of the window.
+    function line_place(win, target) {
+      const page = win.gBrowser && page_of(win, target);
+      if (page) return page.browser;
+      const own = [...nodes_around(target)].find((node) => node.ownerDocument === win.document);
+      return own && (own.localName === "browser" || own.localName === "iframe" || is_field(own)) ? own : win.document;
+    }
+
+    // While a command line opens, every key of the window goes to the taker's hold, wherever the focus is: the page under the line, DevTools, the strip or the line's panel. A window chord is spent before this.
+    // A chord with Alt goes on with its default prevented, for the menu bar (see on_window_key).
+    function on_line_key(win, event) {
+      if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || MODIFIER_KEYS.has(event.key)) return;
+      if (key_taker?.line_key?.(win, event) !== true) return;
+      event.preventDefault();
+      if (!event.altKey) event.stopPropagation();
+    }
+
     // The listener sits on the window root, which hears a key before the window, and it must come before the features' listeners there: a sequence the sidebar holds would take the chord. They attach as a window loads, and the loader runs this file in a window only later, so the core watches for windows itself.
     const window_key_roots = new Map();
     function listen_window_keys(win) {
@@ -957,6 +1027,7 @@
       const keydown = (event) => {
         try {
           on_window_key(win, event);
+          on_line_key(win, event);
         } catch (error) {
           log_once(`a window key was left alone after an error: ${error}`);
         }
@@ -1045,7 +1116,7 @@
         key_taker.reset(win);
         return false;
       }
-      const context = { window: win, browser: page.browser, tab, event, tree, row_runs, in_field: field, insert_keys: state.insert_keys };
+      const context = { window: win, browser: page.browser, tab, event, tree, row_runs, in_field: field, insert_keys: state.insert_keys, insert_seqs: state.insert_seqs, insert_timeout_ms: state.insert_timeout_ms };
       const taken = field ? key_taker.field_key(context) : key_taker.key(context);
       if (taken === true) {
         event.preventDefault();
@@ -1104,6 +1175,8 @@
       return false;
     }
 
+    // True while a key the module types itself goes through the window's listeners.
+    let typing_key = false;
     // A text input processor refuses to start inside a key's dispatch, so the key goes out after the current event. The focus can move before then, so the guards run again.
     function type_key(win, key, still_holds, options) {
       if (!Object.hasOwn(TYPED_KEY_CODES, key)) return false;
@@ -1124,14 +1197,127 @@
             return;
           }
           const event = new win.KeyboardEvent("", { key, code: key, keyCode: TYPED_KEY_CODES[key] });
-          processor.keydown(event);
-          processor.keyup(event);
+          typing_key = true;
+          try {
+            processor.keydown(event);
+            processor.keyup(event);
+          } finally {
+            typing_key = false;
+          }
         } catch (error) {
           log_once(`a typed ${key} was dropped after an error: ${error}`);
         }
       }, 0);
       return true;
     }
+
+    // ---- The focus turn: a command typed in the sidebar that switches the tab leaves the focus in the sidebar. The sidebar feature and the locked pages feature (an add-on's panel) both open turns here.
+    // Firefox blurs the sidebar in a tab switch and focuses the new tab's page, before TabSelect when that page can show at once and later when it cannot. Then it fires TabSwitchDone.
+    // So a switch while a command of the turn runs counts as that command's, and the element that had the focus takes it back as soon as the page of that tab gets it, or else at TabSwitchDone. It takes it once per switch.
+    // A click, a chord, a named key, a key typed elsewhere, the window going to the back and a command that focuses a page (`end_focus_turn`) are the user's own move and end the turn. Typed text does not: the next `J` of a fast pair can come before the switch ends.
+    const SWITCH_DONE_MS = 5000;
+    // Per window, its one turn. `armed_tab` is the tab a command's switch went to, until the focus is back or the switch ended.
+    const focus_turns = new Map();
+    // A page of the parent process, such as about:addons, holds the focus and the keys in an element of its own and not in its <browser>.
+    const is_in_browser = (element, browser) => element === browser || element?.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
+    const end_focus_turn = (win) => focus_turns.get(win)?.end();
+
+    function open_focus_turn(win, { place, owns, opened_tabs_keep_focus = false, event }) {
+      const focused = focused_element(win);
+      if (shut || !win.gBrowser || !owns(focused)) return () => {};
+      if (focus_turns.get(win)?.place !== place) end_focus_turn(win);
+      const turn = focus_turns.get(win) ?? start_focus_turn(win, place, owns, opened_tabs_keep_focus);
+      turn.element = focused;
+      turn.running_commands += 1;
+      turn.own_event = event;
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        turn.running_commands -= 1;
+        if (turn.running_commands === 0 && !turn.armed_tab) turn.end();
+      };
+    }
+
+    function start_focus_turn(win, place, owns, opened_tabs_keep_focus) {
+      const opened = new WeakSet();
+      const turn = { place, element: undefined, running_commands: 0, armed_tab: undefined, timer: 0, own_event: undefined, end: undefined };
+      const on_key = (event) => {
+        // A modifier's own keydown says nothing yet: the Shift of a `J` comes before the `J`.
+        if (event === turn.own_event || MODIFIER_KEYS.has(event.key) || !event.isTrusted) return;
+        // The module types an arrow for a list move. Its Enter opens a row, which can move the focus on purpose.
+        if (typing_key && event.key !== "Enter") return;
+        const is_text = event.key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (!is_text || !(owns(event.target) || is_in_browser(event.target, win.gBrowser.selectedBrowser))) turn.end();
+      };
+      const on_open = ({ target }) => opened.add(target);
+      const disarm = () => {
+        turn.armed_tab = undefined;
+        clearTimeout(turn.timer);
+        if (turn.running_commands === 0) turn.end();
+      };
+      const take_back = () => {
+        const browser = win.gBrowser.selectedBrowser;
+        if (!turn.armed_tab || turn.armed_tab !== win.gBrowser.selectedTab || !is_in_browser(focused_element(win), browser)) return;
+        if (Services.focus?.activeWindow !== win || !core.may_act(win) || turn.element.isConnected === false || !owns(turn.element)) return;
+        turn.element.focus();
+        disarm();
+      };
+      const on_select = () => {
+        const tab = win.gBrowser.selectedTab;
+        clearTimeout(turn.timer);
+        turn.armed_tab = opened_tabs_keep_focus && opened.has(tab) ? undefined : tab;
+        if (!turn.armed_tab) return turn.end();
+        turn.timer = setTimeout(() => turn.end(), SWITCH_DONE_MS);
+        // A page that can show at once has the focus before Firefox fires TabSelect.
+        void Promise.resolve().then(guarded_take_back);
+      };
+      const on_focus = () => {
+        const focused = focused_element(win);
+        // A list move while the switch is under way: the focus goes back to the row it reached.
+        if (owns(focused)) turn.element = focused;
+        // After Firefox's own focus call has returned.
+        else if (turn.armed_tab) void Promise.resolve().then(guarded_take_back);
+      };
+      const on_done = () => {
+        take_back();
+        if (turn.armed_tab) disarm();
+      };
+      const guarded = (fn) => (event) => {
+        try {
+          fn(event);
+        } catch (error) {
+          turn.end();
+          log_once(`the focus stayed where a tab switch put it after an error: ${error}`);
+        }
+      };
+      const guarded_take_back = guarded(take_back);
+      const on_user_move = (event) => event.isTrusted && turn.end();
+      const hooks = [
+        [win.windowRoot, "keydown", guarded(on_key), true],
+        [win.windowRoot, "mousedown", on_user_move, true],
+        [win.windowRoot, "pointerdown", on_user_move, true],
+        [win, "TabOpen", on_open, false],
+        [win, "TabSelect", guarded(on_select), false],
+        [win, "focus", guarded(on_focus), true],
+        [win, "TabSwitchDone", guarded(on_done), false],
+        // Not "blur", which the window also gets while the focus moves between it and the sidebar's document.
+        [win, "deactivate", on_user_move, false],
+        [win, "unload", () => turn.end(), false],
+      ];
+      for (const [target, type, listener, capture] of hooks) target.addEventListener(type, listener, capture);
+      turn.end = () => {
+        clearTimeout(turn.timer);
+        turn.armed_tab = undefined;
+        if (focus_turns.get(win) === turn) focus_turns.delete(win);
+        for (const [target, type, listener, capture] of hooks.splice(0)) target.removeEventListener(type, listener, capture);
+      };
+      focus_turns.set(win, turn);
+      return turn;
+    }
+    const end_focus_turns = () => [...focus_turns.keys()].forEach(end_focus_turn);
+    // A new DesertFox knows nothing of a command typed for the one before.
+    hello_listeners.push(end_focus_turns);
 
     // ---- The frame script: per document, whether DesertFox's content script listens and whether the focus is in a field.
 
@@ -1283,6 +1469,8 @@
           say_hello(desertfox());
           if (was_active) Services.mm.broadcastAsyncMessage(REPORT_NOW_MESSAGE);
         } else if (active) {
+          // The reader stops here, so it would miss the withdrawal that drops an answer with typed keys.
+          drop_read_answers(desertfox(), []);
           take_back_hello();
           reports = new WeakMap();
           fail_awaited("the module turned off");
@@ -1384,6 +1572,8 @@
       if (kind === "sidebar_panel") return SIDEBAR_PANELS.includes(value);
       if (kind === "addon_id") return typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
       if (kind === "chat_prompt") return CHAT_PROMPTS.includes(value);
+      if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value);
+      if (kind === "bundle") return BUNDLE_NAMES.includes(value);
       if (kind === "chat_text") return typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);
@@ -1394,11 +1584,17 @@
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
+      if (kind === "start_mode") return START_MODES.includes(value);
       if (kind === "macro_mode") return MACRO_MODES.includes(value);
       if (kind === "media_action") return MODULE_MEDIA_ACTIONS.includes(value);
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
       if (kind === "zoom_step") return ZOOM_STEPS.includes(value);
       if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES;
+      if (kind === "vim_field_place") return VIM_FIELD_PLACES.includes(value);
+      if (kind === "vim_field_op") return VIM_FIELD_OPS.includes(value);
+      if (kind === "vim_field_keys") return typeof value === "string" && (value === "" || (value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every((key) => KEY_TOKEN.test(key))));
+      if (kind === "vim_field_text") return typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
+      if (kind === "history_steps") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_HISTORY_STEPS;
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
       if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT);
       if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && Array.from(value).every((each) => Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT));
@@ -1474,10 +1670,17 @@
       return true;
     }
 
-    // The newest messages that fit both caps, as the extension's writer keeps them. Nothing is written once the pref is off or DesertFox was reloaded, so a late reply goes nowhere.
+    // The newest messages that fit both caps, as the extension's writer keeps them. Nothing is written once the pref is off or DesertFox was reloaded, so a late reply goes nowhere. The one exception is a push that ends a field's session, which the pref going off causes and which takes the field's text out of both lists.
+    // A request of a `scrub` kind carries a field's text. It leaves the list in the next write once its answer came, and every one leaves with a push of such a kind, which ends the field's session.
+    const ends_field = (message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub === true && !MODULE_TO_EXTENSION_KINDS[message.kind].reply;
+    const scrubbed = (list, messages, extension) => {
+      const ends = messages.some(ends_field);
+      return list.filter((message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub !== true || !MODULE_TO_EXTENSION_KINDS[message.kind].reply || !(ends || handled_ids.get(extension)?.has(`reply:${message.id}`)));
+    };
+
     function append_own(extension, messages) {
-      if (!enabled_by_pref() || shut || desertfox() !== extension) return false;
-      let kept = [...(own_lists.get(extension) ?? []), ...messages].slice(-MAX_MESSAGES);
+      if ((!enabled_by_pref() && !messages.every(ends_field)) || shut || desertfox() !== extension) return false;
+      let kept = [...scrubbed(own_lists.get(extension) ?? [], messages, extension), ...messages].slice(-MAX_MESSAGES);
       while (kept.length > 0 && !fits_bytes(kept, list_bytes(MODULE_TO_EXTENSION_KINDS))) kept = kept.slice(1);
       own_lists.set(extension, kept);
       write_session(extension, FROM_MODULE_STORAGE_KEY, kept);
@@ -1493,8 +1696,21 @@
       return fits_bytes(reply, kind_bytes(EXTENSION_TO_MODULE_KINDS[request.kind])) ? reply : reply_to(request.id, false, "the answer is too large");
     }
 
+    // The answers to a `scrub` kind hold keys the user typed. Each leaves the list once its request left the extension's list, which says that the extension read it.
+    const scrub_answers = new Set();
+    function drop_read_answers(extension, requests) {
+      const asked = new Set(requests.map(({ id }) => id));
+      const own = own_lists.get(extension) ?? [];
+      const kept = own.filter(({ reply_to }) => reply_to === undefined || !scrub_answers.has(reply_to) || asked.has(reply_to));
+      if (kept.length === own.length) return;
+      for (const { reply_to } of own) if (!asked.has(reply_to)) scrub_answers.delete(reply_to);
+      own_lists.set(extension, kept);
+      write_session(extension, FROM_MODULE_STORAGE_KEY, kept);
+    }
+
     function run_request(extension, request) {
       const wants_reply = EXTENSION_TO_MODULE_KINDS[request.kind].reply;
+      if (EXTENSION_TO_MODULE_KINDS[request.kind].scrub) scrub_answers.add(request.id);
       const handler = kind_handlers.get(request.kind);
       if (!handler) {
         if (wants_reply) append_own(extension, [reply_to(request.id, false, "no handler for this kind")]);
@@ -1530,9 +1746,10 @@
         for (const [key, watchers] of session_watchers) if (Object.hasOwn(changes, key)) for (const watcher of watchers) tell_watcher(watcher, key, changes[key].newValue);
         if (!Object.hasOwn(changes, FROM_EXTENSION_STORAGE_KEY)) return;
         const holder = changes[FROM_EXTENSION_STORAGE_KEY].newValue;
-        if (holder === undefined) return;
-        const list = checked_list(deserialized(holder), EXTENSION_TO_MODULE_KINDS, Date.now());
+        // The extension deletes its list as the setting browser_module turns off, which takes back every request.
+        const list = checked_list(holder === undefined ? [] : deserialized(holder), EXTENSION_TO_MODULE_KINDS, Date.now());
         if (!list) return;
+        drop_read_answers(extension, list.messages);
         const refusals = list.refused.filter(({ id }) => first_time(extension, id)).map(({ id, error }) => reply_to(id, false, error));
         if (refusals.length > 0) append_own(extension, refusals);
         for (const message of list.messages) {
@@ -1638,6 +1855,7 @@
     let grab;
     let item_lists;
     let sidebar_lists;
+    let vim_field;
     let workspace_ask;
     let chat_ask;
     let keymap_modes;
@@ -1754,6 +1972,20 @@
         for (const id of awaited_replies.keys()) if (awaited_replies.size > MAX_AWAITED_REPLIES) hand_reply(reply_to(id, false, "too many calls wait for a reply"));
         return { ok: true, id: message.id };
       },
+      send_key(win, kind, args, { opens_line, event, on_reply, on_line_end } = {}) {
+        if (opens_line !== true) return core.send(kind, args, on_reply);
+        const place_of_key = ({ originalTarget, target }) => line_place(win, originalTarget ?? target);
+        const place = place_of_key(event);
+        // Before the send, so no key and no reply comes ahead of the hold.
+        const hold = key_taker?.hold_line_keys?.(win, { page: win.gBrowser?.getTabForBrowser(place) ? place : undefined, keeps: (next) => place_of_key(next) === place, on_end: on_line_end });
+        // The reply is ok also when no line opened. An open panel owns the hold by then, and this end does nothing to it.
+        const sent = core.send(kind, args, (reply) => {
+          hold?.end();
+          on_reply?.(reply);
+        });
+        if (!sent.ok) hold?.end();
+        return sent;
+      },
       watch_session(keys, watcher) {
         for (const key of keys) session_watchers.set(key, [...(session_watchers.get(key) ?? []), watcher]);
       },
@@ -1839,7 +2071,7 @@
         if (address?.off) return undefined;
         const { run_native, forward, hint_start, hint_paths, modes } = options ?? {};
         const tree = options?.covers_page === true ? (address?.tree ?? state.tree) : outside_tree(state, address, win, browser);
-        const walk = key_taker.walk({ window: win, browser, tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
+        const walk = key_taker.walk({ window: win, browser, tree }, { group: options?.group, on_reply: options?.on_reply, on_line_end: options?.on_line_end, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined && options?.root_list !== false;
@@ -1871,10 +2103,10 @@
         return handle;
       },
       module_once: (win) => once_walks.has(win),
-      take_held_keys(win, end) {
-        if (typeof key_taker?.take_held !== "function") return "";
-        return key_taker.take_held(win, end === true);
+      claim_line_keys(win, options) {
+        return typeof key_taker?.claim_line_keys === "function" ? key_taker.claim_line_keys(win, options) : { take: () => [], end: () => undefined };
       },
+      take_cancelled_line: (win) => key_taker?.take_cancelled_line?.(win) === true,
       tab_of_toolbox_address(address, win) {
         const match = /^about:devtools-toolbox\?([^#]*)(?:#.*)?$/.exec(String(address));
         if (!match) return undefined;
@@ -1891,6 +2123,7 @@
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
       insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
+      vim_field_keys: (win) => state_for(win)?.vim_field,
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
       keymap_mode_rows: (win, mode) => state_for(win)?.keymap_modes.get(mode),
       sidebar_keys_for(win, id) {
@@ -1933,6 +2166,8 @@
         return page !== null && send_escape_to_page(page);
       },
       type_key,
+      open_focus_turn,
+      end_focus_turn,
       on_shut_down(fn) {
         shut_down_steps.push(fn);
       },
@@ -1997,6 +2232,11 @@
         else sidebar_lists = Object.freeze({ ...lent });
       },
       sidebar_lists: () => sidebar_lists,
+      share_vim_field(lent) {
+        if (vim_field || typeof lent?.key !== "function") log_once("a second vim field was refused, the first one stays");
+        else vim_field = Object.freeze({ ...lent });
+      },
+      vim_field: () => vim_field,
       share_chat_ask(ask) {
         if (chat_ask || typeof ask !== "function") log_once("a second chat ask was refused, the first one stays");
         else chat_ask = ask;
@@ -2032,12 +2272,14 @@
         return taken;
       },
       shut_down() {
+        end_focus_turns();
         fail_awaited("the module shut down");
         key_taker?.reset();
         drop_outside_pending();
         pending_watchers.clear();
         root_list_watchers.clear();
         try {
+          drop_read_answers(desertfox(), []);
           take_back_hello();
         } catch (error) {
           log_once(`the hello was not taken back: ${error}`);

@@ -153,6 +153,10 @@ const REDDIT_THREAD_ITEMS = {
   zc: reddit_tree("fold", "Fold the thread, or the parent of a comment with no replies"),
   zo: reddit_tree("unfold", "Unfold the comment"),
 };
+// Old reddit (old.reddit.com) renders `div.thing.comment` with its text in `> .entry` and its replies in a sibling `.child`. The item is the entry, so a parent's box stops above its replies (an `extent` can only grow a box, never shrink it). The tagline of the entry holds the fold control `a.expand` ("[-]" or "[+]"). Space and za press that control only: a `target` that misses is a refusal, so the vote arrows (`div.arrow`) are never pressed. A collapsed comment hides its buttons, where the permalink `a.bylink` sits, so the link selector misses it and the entry takes the focus itself. The depth is not an attribute, so the tree keys (h, l, {, }, zc, zo) are not bound. The row covers thread pages only, and a listing page keeps its plain keys.
+const OLD_REDDIT_COMMENTS = ".thing.comment > .entry";
+const OLD_REDDIT_FOLD: BoundInvocation = { id: "page.item_action", args: { action: "toggle", target: "a.expand" }, intent: "Fold or unfold the comment" };
+const OLD_REDDIT_ITEMS: BindingTable = { ...item_binds(OLD_REDDIT_COMMENTS, ".noncollapsed > .entry a.bylink"), "<Space>": OLD_REDDIT_FOLD, za: OLD_REDDIT_FOLD };
 // Drive keeps its own selection, and Enter opens the selected file. `item_select = "arrows"` (`item_select.ts`) turns these plain `page.item` moves into Drive's own arrow keys, so j, k, h and l move the selection, scroll Drive's panel and draw more rows, and gg and G go to the ends with no arrow, so Drive's selection stays where it was. `current` takes the focus into the files from the view toggle or from nowhere, so an arrow never lands on the toggle. The pattern leaves the docs editors on docs.google.com and a file preview (drive.google.com/file/*) out.
 // Drive draws both views as a role=grid. The grid view puts every file in one role=row as a role=gridcell, the list view makes each file a role=row (a table row). Only the file itself carries data-id at that level: its thumbnail parts inside carry data-id too, so the selectors name the role.
 const DRIVE_GRID_ITEM = '[role="grid"] [role="gridcell"][data-id]';
@@ -255,6 +259,7 @@ export const DEFAULT_SITE_ROWS: readonly DefaultSiteRow[] = [
   // A thread page comes before the feed rows and has its own name, so `default_site_rows_off` turns feeds and threads off one at a time. `item_navigator = false` keeps item mode off on the page.
   { name: "reddit_thread", row: { site: "https://www.reddit.com/r/*/comments/*", keymap: { item: REDDIT_THREAD_ITEMS }, item_navigator: false } },
   { name: "reddit_thread", row: { site: "https://reddit.com/r/*/comments/*", keymap: { item: REDDIT_THREAD_ITEMS }, item_navigator: false } },
+  { name: "old_reddit", row: { site: "https://old.reddit.com/r/*/comments/*", keymap: { item: OLD_REDDIT_ITEMS }, item_navigator: false } },
   { name: "reddit", row: { site: "https://www.reddit.com/*", keymap: { item: REDDIT_ITEMS }, item_navigator: "shipped" } },
   { name: "reddit", row: { site: "https://reddit.com/*", keymap: { item: REDDIT_ITEMS }, item_navigator: "shipped" } },
   { name: "drive", row: { site: "https://drive.google.com/drive/*", keymap: { item: DRIVE_BIND }, item_navigator: "shipped", item_select: "arrows" } },

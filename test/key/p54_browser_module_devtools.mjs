@@ -4,7 +4,7 @@
 // And f in docked DevTools labels the tool tabs and the markup lines, and a label picks, also in a DevTools window of its own.
 // And the command line key in a docked toolbox and in a DevTools window of its own.
 import { ALT } from "./harness.mjs";
-import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
 
@@ -59,7 +59,7 @@ const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
+  const { chrome, fire_from_other_toolboxes, keep_firing, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
@@ -435,6 +435,132 @@ export async function run_cases(context) {
     });
   });
 
+  // ---- Events of toolboxes docked in other tabs.
+
+  async function two_docked_toolboxes(name) {
+    await home(name);
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    expect((await fire_from_other_toolboxes(["resize"])) > 0, "no toolbox is docked in another tab");
+  }
+  const session_alive = async () => (await layers()) > 0 && (await session_value("desertfox_chrome_hints")) !== null;
+  async function expect_hints_stay(what) {
+    await sleep(700);
+    expect(await session_alive(), `${what}: the hints ended (layers ${await layers()}, session ${JSON.stringify(await session_value("desertfox_chrome_hints"))})`);
+  }
+
+  await run_case("docked hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload: before the first draw, after it and after r", async () => {
+    await two_docked_toolboxes("bm_dt_hints_other_resize");
+    const stop_firing = await keep_firing(["resize", "unload"]);
+    try {
+      await start_hints("with events from another tab's toolbox");
+      await expect_hints_stay("after the first draw");
+      await fire_from_other_toolboxes(["resize", "unload"]);
+      await expect_hints_stay("after one more of each");
+      await press_keys("-k", "Escape");
+      await expect_no_layer("Escape");
+      await sleep(NO_EFFECT_MS);
+      expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+      await r_labels_a_late_line("r with events from another tab's toolbox");
+    } finally {
+      await stop_firing();
+    }
+  });
+
+  await run_case("docked hints stay up through the resize of the Console's frame right after a tool switch, and an unload of it", async () => {
+    await two_docked_toolboxes("bm_dt_hints_console_frame");
+    const console_windows = (fire) => `(async () => { ${TOOLBOX} const hit = []; const walk = (doc) => { if (/webconsole/.test(doc.documentURI)) hit.push(doc.defaultView); for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument); }; walk(tb.doc); for (const view of hit) for (const type of ${JSON.stringify(fire)}) view.dispatchEvent(new view.Event(type)); return hit.length; })()`;
+    await show_tool("webconsole");
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("after the tool switch");
+    expect((await chrome(console_windows(["resize"]))) > 0, "no Console frame to resize");
+    await expect_hints_stay("after the Console's resize");
+    await chrome(console_windows(["unload"]));
+    await expect_hints_stay("after the Console's unload");
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape");
+  });
+
+  await run_case("docked hints end on a resize of the browser window, of a document that carries labels and, before the first draw, of a collected one, and on the labelled panel closing", async () => {
+    await two_docked_toolboxes("bm_dt_hints_own_resize");
+    const resize_of = (what) => chrome(`(async () => { ${TOOLBOX} const view = ${what}; view.dispatchEvent(new view.Event("resize")); return true; })()`);
+    // The window floats at its own size, then shrinks by 100 px: a real resize of the browser window, which the toolbox in the other tab reports late as well.
+    const window_size = () => chrome(`(async () => ${W}.innerWidth + "x" + ${W}.innerHeight)()`);
+    const hyprctl = (script) => new Promise((resolve, reject) => spawn_client(["sh", "-c", `out=$(${script}); echo "$out"; case "$out" in *ok*) exit 0 ;; *) exit 1 ;; esac`], "hyprctl.log").once("exit", (code) => (code === 0 ? resolve() : reject(new Error("hyprctl failed")))));
+    const width_before = await chrome(`(async () => ${W}.outerWidth)()`);
+    const height_before = await chrome(`(async () => ${W}.outerHeight)()`);
+    const size_before = await window_size();
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "enable" })'`);
+    on_teardown(() => hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "disable" })'`));
+    await start_hints("window resize");
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width_before - 100}, y = ${height_before}, exact = true })'`);
+    await poll_until("the window to change its size", async () => (await window_size()) !== size_before, { timeout_ms: 3000, step_ms: 20 });
+    await expect_no_layer("a real resize of the browser window");
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width_before}, y = ${height_before}, exact = true })'`);
+    await poll_until("the window to get its size back", async () => (await window_size()) === size_before, { timeout_ms: 3000, step_ms: 20 });
+    // The resize events of the change come a frame later, and they must not meet the next labels.
+    await sleep(500);
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("window resize event");
+    await resize_of(W);
+    await expect_no_layer("a resize event of the browser window");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("labelled document resize");
+    // The markup view's frame carries a label for every line, and a width change is a real resize of it.
+    await chrome(`(async () => { ${TOOLBOX} const frame = tb.getPanel("inspector").markup.doc.defaultView.frameElement; frame.style.width = frame.getBoundingClientRect().width - 20 + "px"; })()`);
+    await expect_no_layer("a real resize of the labelled markup frame");
+    await chrome(`(async () => { ${TOOLBOX} const frame = tb.getPanel("inspector").markup.doc.defaultView.frameElement; frame.style.width = ""; })()`);
+    await sleep(500);
+    await markup_on_section();
+    await focus_in_devtools();
+    // A resize event of the toolbox's own document: the tool tabs are labelled in it.
+    await start_hints("toolbox document resize");
+    await resize_of(`tb.win`);
+    await expect_no_layer("a resize of the toolbox document");
+    await markup_on_section();
+    await focus_in_devtools();
+    // Before the first draw, a collected document counts. The stub keeps the targets from the extension, so nothing can draw. The resize comes after the collect, and the session must be over well before the 2 s timer of the first draw would end it.
+    const sent_kinds = () => chrome(`(async () => Services.desertfox_key_test_sent)()`);
+    await chrome(`(async () => { const core = Services.desertfox_browser_module; const send = core.send; Services.desertfox_key_test_send = send; Services.desertfox_key_test_sent = []; core.send = (kind, ...rest) => { Services.desertfox_key_test_sent.push([kind, Date.now()]); return kind === "chrome_hints.targets" || kind === "chrome_hints.texts" ? { ok: true } : send(kind, ...rest); }; })()`);
+    try {
+      await press_keys("f");
+      await poll_until("the collect to send its targets", async () => (await sent_kinds()).some(([kind]) => kind === "chrome_hints.targets"), { timeout_ms: 4000, step_ms: 5 });
+      await resize_of(`tb.getPanel("inspector").markup.doc.defaultView`);
+      await poll_until("the session to end", async () => (await sent_kinds()).some(([kind]) => kind === "chrome_hints.end"), { timeout_ms: 1500, step_ms: 5 });
+      const sent = await sent_kinds();
+      const gap = sent.find(([kind]) => kind === "chrome_hints.end")[1] - sent.find(([kind]) => kind === "chrome_hints.targets")[1];
+      expect(gap < 1000, `the session ended ${gap} ms after the collect, which is the timer of the first draw and not the resize`);
+      expect((await layers()) === 0, "a layer was drawn before the session ended");
+    } finally {
+      await chrome(`(async () => { Services.desertfox_browser_module.send = Services.desertfox_key_test_send; delete Services.desertfox_key_test_send; delete Services.desertfox_key_test_sent; })()`);
+    }
+    await expect_no_layer("a resize of a collected document before the first draw");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("labelled panel closes");
+    await close_docked_toolbox();
+    await poll_until("the session to end with the toolbox", async () => (await session_value("desertfox_chrome_hints")) === null, { timeout_ms: 3000 });
+  });
+
+  await run_case("hints in a DevTools window of its own end when the window closes, and stay through a resize of another tab's toolbox", async () => {
+    await two_docked_toolboxes("bm_dt_hints_window_close");
+    await in_devtools_window(async () => {
+      await start_hints("DevTools window");
+      await fire_from_other_toolboxes(["resize"]);
+      await expect_hints_stay("a resize of another tab's toolbox");
+      await chrome(`(async () => { ${TOOLBOX} tb.win.top.close(); })()`);
+      await poll_until("the session to end with the window", async () => (await session_value("desertfox_chrome_hints")) === null, { timeout_ms: 5000 });
+    });
+  });
+
   await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no hint key, so f stays DevTools' and the tree keys stay", async () => {
     try {
       await home("bm_dt_hints_flag");
@@ -766,6 +892,11 @@ export async function run_cases(context) {
       }
       return null;
     })()`);
+  // The first Escape closes the completion list, as on a web page, and the second ends the line.
+  async function escape_closes_panel(what) {
+    const page = panel_steps(context, module_steps(context));
+    await page.escape_to_close(what, async () => (await panel_now()) !== null);
+  }
   const panel_closed = (what) => poll_until(`${what} to close the command line panel`, async () => (await panel_now()) === null, { timeout_ms: 5000 });
   const marked_markup_element = () => chrome(`(async () => { ${TOOLBOX} const doc = tb.getPanel("inspector").markup.doc; Services.desertfox_key_test_focus = doc.activeElement; return !!doc.activeElement; })()`);
   const markup_element_has_focus = () => chrome(`(async () => { ${TOOLBOX} const doc = tb.getPanel("inspector").markup.doc; return !!Services.desertfox_key_test_focus && doc.activeElement === Services.desertfox_key_test_focus && Services.focus.focusedWindow === doc.defaultView; })()`);
@@ -777,15 +908,13 @@ export async function run_cases(context) {
       const shown = await panel_now();
       return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
     }, { timeout_ms: 8000 }).catch(async (error) => {
-      const asked = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4);
-            throw new Error(`${error.message} (panel ${JSON.stringify(await panel_now())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify((await module_status())?.errors)})`);
+      throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
     });
     const shown = await panel_now();
     expect(shown.window === window_type, `${where}: the panel is in a window of type ${shown.window}, not ${window_type}`);
     // The panel sits below the page area, over the docked toolbox, and near the window's bottom (the module's status bar takes a strip there).
     expect(shown.bottom > shown.page_bottom + 20 * shown.scale && shown.window_bottom - shown.bottom <= 40 * shown.scale, `${where}: the panel ends at ${shown.bottom}, the page at ${shown.page_bottom}, the window at ${shown.window_bottom}`);
-    await press_keys("-k", "Escape");
-    await panel_closed(`${where}: Escape`);
+    await escape_closes_panel(`${where}: Escape`);
     await poll_until(`${where}: the focus to return to the element that had it`, markup_element_has_focus, { timeout_ms: 3000 });
   }
 
@@ -797,6 +926,12 @@ export async function run_cases(context) {
       await in_devtools_window(async () => {
         const [, ids] = await tools_now();
         await moves(["g", "t"], async () => (await tools_now())[0], ids[1 % ids.length], "gt in a DevTools window");
+        // The Console takes the focus for its input as its panel finishes opening, and a letter typed there stays a letter. The panel is registered with the toolbox only after its last focus, so the case waits for both, then moves the focus out before gT.
+        if (ids[1 % ids.length] === "webconsole") {
+          await poll_until("the Console input to take the focus", () => chrome(`(async () => { ${TOOLBOX} return !!tb.getPanel("webconsole")?.hud && !!Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 5000 });
+          await chrome(`(async () => { ${TOOLBOX} Services.focus.setFocus(tb.doc.getElementById("toolbox-tab-webconsole"), Services.focus.FLAG_NOSCROLL); })()`);
+          await poll_until("the focus to leave the Console input", () => chrome(`(async () => { ${TOOLBOX} return !Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 3000 });
+        }
         await moves(["g", "T"], async () => (await tools_now())[0], ids[0], "gT in a DevTools window");
         // The window has no tab browser, so J acts on the newest browser window, which then selects another tab. K comes back before the next step reads the toolbox through the selected tab.
         await switches_one("J in a DevTools window");
@@ -912,8 +1047,7 @@ export async function run_cases(context) {
             const shown = await panel_now();
             return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
           }, { timeout_ms: 8000 }).catch(async (error) => {
-            const asked = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4);
-            throw new Error(`${error.message} (panel ${JSON.stringify(await panel_now())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify((await module_status())?.errors)})`);
+            throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
           });
           const shown = await panel_now();
           expect(shown.window === "navigator:browser", `the panel is in a window of type ${shown.window}`);
@@ -921,9 +1055,8 @@ export async function run_cases(context) {
           expect(Math.abs(shown.bottom - shown.page_bottom) <= 20 * shown.scale, `the panel ends at ${shown.bottom}, the page at ${shown.page_bottom}`);
           expect((await chrome(`(async () => ${tab_id_of_selected})()`)) === inspected_tab_id, "the inspected tab is not in front");
           const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
-          expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
-          await press_keys("-k", "Escape");
-          await panel_closed("Escape from a DevTools window's line");
+          expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id} (${asks.length} asks, ${asks_before} before the key)`);
+          await escape_closes_panel("Escape from a DevTools window's line");
           await poll_until("the focus to return to the DevTools window's markup element", async () => (await devtools_window_active()) && (await marked_element_focused()), { timeout_ms: 3000 }).catch(async (error) => {
             throw new Error(`${error.message} (focus ${await focus_now()})`);
           });
@@ -944,7 +1077,8 @@ export async function run_cases(context) {
       const inspected_tab_id = await chrome(`(async () => { const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"); return ExtensionParent.apiManager.global.tabTracker.getId(${W}.gBrowser.selectedTab); })()`);
       const asks_before = (((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask")).length;
       await open_tab(`about:devtools-toolbox?type=tab&id=${target_id}`, { wait_load: false });
-      const TAB_TOOLBOX = `${DT} const tb = gDevTools.getToolboxes().find((one) => one.hostType === "page");`;
+      // An earlier case leaves its toolbox tab open, so the toolbox is found by the id in its address.
+      const TAB_TOOLBOX = `${DT} const tb = gDevTools.getToolboxes().find((one) => one.hostType === "page" && String(one.doc?.documentURI).endsWith("id=${target_id}"));`;
       await poll_until("the toolbox in its own tab to show the Inspector", () => chrome(`(async () => { ${TAB_TOOLBOX} if (!tb?.isReady) return false; if (tb.currentToolId !== "inspector") { tb.selectTool("inspector"); return false; } return !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 20000 });
       await poll_until("the section to have a markup container", () =>
         chrome(`(async () => {
@@ -966,12 +1100,13 @@ export async function run_cases(context) {
       await poll_until(": in the toolbox tab to open the command line panel", async () => {
         const shown = await panel_now();
         return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
-      }, { timeout_ms: 8000 });
+      }, { timeout_ms: 8000 }).catch(async (error) => {
+        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
+      });
       expect((await panel_now()).window === "navigator:browser", "the panel is not in the browser window");
       const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
-      expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
-      await press_keys("-k", "Escape");
-      await panel_closed("Escape");
+      expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id} (${asks.length} asks, ${asks_before} before the key)`);
+      await escape_closes_panel("Escape");
     } finally {
       await chrome(`(async () => { ${DT} const w = ${W}; for (const tb of gDevTools.getToolboxes()) await tb.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); for (const win of Services.wm.getEnumerator(null)) win.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
     }

@@ -3,9 +3,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, panel_steps, TARGET_STATES } from "./browser_module_steps.mjs";
+import { FIELD_KINDS, vim_steps } from "./addon_vim_steps.mjs";
 
-export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs"];
+export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "vim"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const P = `${W}.SidebarController.browser.contentDocument?.getElementById("webext-panels-browser")`;
@@ -47,7 +48,7 @@ const PAGE_CODE_LISTENERS = `(win) => {
 // What DesertFox draws on the page, without its style sheets.
 const SHOWN_TEXT = `(win) => [...win.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.children ?? [])]).filter((node) => node.localName !== "style").map((node) => node.textContent).join(" ")`;
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp, config_copy, load_config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp, config_copy, load_config_dir, run_line } = context;
   const steps = module_steps(context);
   const { chrome, focus_page, in_selected_page, home, session_value } = steps;
   const line = panel_steps(context, steps);
@@ -310,8 +311,8 @@ export async function run_cases(context) {
     expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs");
     expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.fullZoom)()`)) === 1, "zi zoomed the tab");
     expect((await page_keys()) === "", `the panel's page saw ${await page_keys()}`);
-    await press_keys("-k", "Escape");
-    await line_closed("Escape");
+    // The first Escape closes the completion list, as on a web page, and the second ends the line.
+    await line.escape_to_close("Escape");
     await panel_takes_keys_again("Escape");
     // Nor do they run once the line has ended.
     expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs after the line");
@@ -342,6 +343,22 @@ export async function run_cases(context) {
     }
     await poll_until("the panel to take the focus back after the pair", panel_focused, { timeout_ms: 5000 });
   });
+
+  for (const state of TARGET_STATES) {
+    await panel_case(`J, 3J and gt from the panel onto a ${state} tab keep the focus in the panel`, async () => {
+      await home("ap_state");
+      await add_web_tab("ap_state_b");
+      await show_panel();
+      const left = [];
+      for (const keys of [["J"], ["3", "J"], ["g", "t"]]) {
+        await steps.leave_tab_in_state(state, { target: 1 });
+        await focus_panel();
+        await steps.press_to_tab(state, 1, keys);
+        if (!(await panel_focused())) left.push(`${keys.join("")} left the panel${(await page_focused()) ? " for the page" : ""}`);
+      }
+      expect(left.length === 0, left.join("; "));
+    });
+  }
 
   await panel_case("J from the panel onto Firefox's own pages keeps the focus in the panel", async () => {
     await home("ap_own");
@@ -394,6 +411,85 @@ export async function run_cases(context) {
       await focus_panel();
       await press_keys(...keys);
       await poll_until(`${keys.join("")} in the panel to focus the page`, page_focused, { timeout_ms: 3000 }).catch(async (error) => { throw new Error(`${error.message}: the panel has the focus ${await panel_focused()}, shows ${await panel_text()}, the page shows ${await tab_text()}`); });
+    }
+  });
+
+  // ---- Vim mode in the panel's own text boxes.
+  const sidebar_open = () => chrome(`(async () => ${W}.SidebarController.isOpen)()`);
+  const vim = vim_steps(context, {
+    in_page: in_panel,
+    mode_is: (mode) => poll_until(`exactly ${mode} mode in the panel`, async () => (await panel_mode()) === mode, { timeout_ms: 5000 }).catch(async (error) => { throw new Error(`${error.message}, it is ${await panel_mode()}`); }),
+    mode_text: panel_mode,
+    is_open: sidebar_open,
+    refocus: focus_panel,
+  });
+  const panel_origin = () => in_panel(`(win) => win.location.origin`);
+
+  await panel_case("vim mode edits the panel's text area, text box and rich text box: dw, x, i then Escape, u, <C-r>, visual, yy then p, the dot and cw; Escape keeps the panel; the bar says each part", async () => {
+    await start("ap_vim");
+    const origin = await panel_origin();
+    for (const kind of FIELD_KINDS) {
+      await vim.edit_in(kind);
+      await vim.yank_and_put_in(kind, origin);
+      await to_normal();
+      await vim.repeat_and_change_in(kind);
+      await to_normal();
+    }
+    await vim.labels_in(FIELD_KINDS[0]);
+    expect((await page_keys()).replaceAll("Alt", "").replaceAll("Control", "") === "", `the panel's page saw ${await page_keys()}`);
+    expect((await tab_count()) === 1, "a key opened a tab");
+  });
+
+  await panel_case("vim mode in the panel's email field shows one caret: the browser's hides while the mode draws its own, and comes back when the mode ends", async () => {
+    await start("ap_vim_caret");
+    await vim.field_caret_in();
+  });
+
+  await panel_case("p in the panel puts the newest yank, the web page's or its own, and the text yanked in the panel is read by no web page", async () => {
+    await home("ap_vim_register");
+    await vim.set_shared_register("web text");
+    await show_panel();
+    await focus_panel();
+    await vim.focus_field("ta", "alpha beta gamma");
+    await press_keys(...vim.ALT_N);
+    await vim.mode_is("vim");
+    await press_keys("p");
+    await vim.text_is("ta", "aweb textlpha beta gamma", "p of the web page's yank");
+    await press_keys("0", "y", "y");
+    await poll_until("the panel's own yank", async () => Object.keys((await vim.addon_registers())["desertfox_addon_unnamed_registers"] ?? {}).length === 1, { timeout_ms: 4000 });
+    const web = await context.in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: '"' })`);
+    expect(JSON.stringify(web?.text ?? null) === JSON.stringify("web text"), `a web page read ${JSON.stringify(web)}`);
+    await press_keys("0", "p");
+    await poll_until("p to put the panel's own yank", async () => (await vim.text_of("ta")).split("\n").length === 2, { timeout_ms: 4000 });
+  });
+
+  await panel_case("with vim_on_escape on, Escape enters VIM [N], i and Escape go to VIM [I] and back, the next Escape ends the mode, and the last leaves the panel", async () => {
+    await home("ap_vim_escape");
+    await run_line(":set vim_on_escape true");
+    try {
+      await show_panel();
+      await focus_panel();
+      await vim.focus_field("ta", "alpha beta gamma");
+      // A field that vim mode takes reads VIM [I] at once once the setting has reached the page, and Escape enters the mode only from then on.
+      await vim.mode_is("vim_insert");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("vim");
+      await press_keys("i");
+      await vim.mode_is("vim_insert");
+      await press_keys("Z");
+      await vim.text_is("ta", "Zalpha beta gamma", "Z");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("vim");
+      await press_keys("u");
+      await vim.text_is("ta", "alpha beta gamma", "u");
+      await press_keys("-k", "Escape");
+      await vim.mode_is("normal");
+      expect(await panel_focused(), "the Escape out of VIM [N] left the panel");
+      await press_keys("-k", "Escape");
+      await poll_until("the last Escape to leave to the page", page_focused, { timeout_ms: 3000 });
+    } finally {
+      await focus_page();
+      await run_line(":set vim_on_escape false");
     }
   });
 }

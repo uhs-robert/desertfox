@@ -3,7 +3,7 @@
 
 import { TAB_VISUAL_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
-import { counts_as_visible } from "../shared/tab_visible.ts";
+import { is_switch_stop } from "../shared/tab_visible.ts";
 import { create_write_queue } from "./store_turns.ts";
 
 export type VisualTab = { id: number; index: number; active: boolean; highlighted: boolean; hidden: boolean; group_id: number };
@@ -25,7 +25,7 @@ export { counts_as_visible } from "../shared/tab_visible.ts";
 
 // Strip order without the tabs Firefox's own range skips: hidden tabs and tabs of a collapsed group. The active tab always counts.
 export function visible_order(tabs: readonly VisualTab[], collapsed_groups: ReadonlySet<number>): VisualTab[] {
-  return tabs.filter((tab) => counts_as_visible(tab) && (tab.active || !collapsed_groups.has(tab.group_id))).toSorted((a, b) => a.index - b.index);
+  return tabs.filter((tab) => is_switch_stop(tab, collapsed_groups)).toSorted((a, b) => a.index - b.index);
 }
 
 // Moves are clamped at the ends. A cursor that left the order (closed, hidden) restarts from the anchor.

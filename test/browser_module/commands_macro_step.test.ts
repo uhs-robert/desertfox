@@ -43,11 +43,11 @@ test("while the tree says records_keys, a native leaf that ran is reported with 
   type("3", "J");
   press("j");
   type("x", "x");
-  assert.deepEqual(window.tab_moves, [1, 1, 1]);
+  assert.deepEqual(window.tab_moves, [], "the counted J goes to the extension, which records it as the router does");
   const steps = sent("macro.step");
-  assert.deepEqual(steps.map(({ keys, count }: { keys: string; count: number }) => [keys, count]), [["J", 3], ["j", 0]]);
+  assert.deepEqual(steps.map(({ keys, count }: { keys: string; count: number }) => [keys, count]), [["j", 0]], "no step for the forwarded J, so a replay runs it once");
   assert.ok(steps.every(({ tab_id }: { tab_id: number }) => Number.isInteger(tab_id)));
-  assert.deepEqual(sent("run"), [{ keys: "x x", count: 0 }], "the forward leaf goes as a run, which the router records");
+  assert.deepEqual(sent("run"), [{ keys: "J", count: 3 }, { keys: "x x", count: 0 }], "the forward leaf goes as a run, which the router records");
 });
 
 test("]] in a walk from outside the page, as the sidebar and DevTools start it, acts over a web page as if the tree did not bind it: no notice and no step", () => {

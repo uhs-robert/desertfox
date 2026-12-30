@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { reach_snapshot_settled } from "../../src/background/browser_deps.ts";
+import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { answer_toolbar_request, create_toolbar, OFF_KEYMAP, toolbar_look } from "../../src/background/toolbar.ts";
 import { saved_popup_rows, site_is_off, site_pattern, site_rows_after, site_state } from "../../src/shared/site/site_state.ts";
 import type { ToolbarDeps } from "../../src/background/toolbar.ts";
@@ -208,6 +210,17 @@ test("a list saved in the browser gives up only the popup rows the file lacks", 
   assert.deepEqual(saved_popup_rows(file, undefined), []);
   // A file row for the site that sets keys is no popup row, so the saved off row still goes in.
   assert.deepEqual(saved_popup_rows([{ site: "*://*.mine.test/*", pass: "j" }], saved.slice(2)), saved.slice(2));
+});
+
+test("the popup reload counts the snapshot warning that the reload's own write adds", async () => {
+  const store = { get: async (key: string) => ({ [key]: ["config warning"] }) };
+  const session_data = new Map<string, unknown>();
+  Object.assign(globalThis, { browser: { storage: { local: store, session: { get: async (key: string) => (session_data.has(key) ? { [key]: session_data.get(key) } : {}) } } } });
+  reach_snapshot_settled(async () => void session_data.set(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, ["snapshot warning"]));
+  const deps = { toolbar: { set_disabled: async () => undefined }, change_site_rule: async () => "", reload_config: async () => ({ config_dir: "/c", warnings: 1 }) };
+  assert.deepEqual(await answer_toolbar_request({ type: "toolbar_reload_config" }, deps), { ok: true, message: "Reloaded /c, 2 warnings" });
+  reach_snapshot_settled(undefined);
+  Reflect.deleteProperty(globalThis, "browser");
 });
 
 test("the popup messages go to the switch, the file write and the reload, and a bad request is refused", async () => {

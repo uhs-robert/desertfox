@@ -3,7 +3,7 @@
 import type { CommandMeta } from "../shared/command.ts";
 import type { PageInfo } from "../shared/engines/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { only_own_keys } from "../shared/key_sets.ts";
+import { only_own_keys, only_walked_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { ListKeys, MarkItem, RegisterItem, WhichKeyPanel, WhichKeyRow } from "../shared/messages/content.ts";
 import { PREVIOUS_MARK } from "../shared/mark_names.ts";
@@ -19,6 +19,7 @@ import { page_mode_trees_for } from "./page_keymap.ts";
 import { shown_steps } from "../shared/keys/mode_parents.ts";
 import { normal_tree_for, site_columns_for } from "../shared/site/site_columns.ts";
 import { warn_and_go } from "../shared/swallow.ts";
+import { VISUAL_MACRO_KEYS } from "../shared/visual_macro_keys.ts";
 import { compare_rows, panel_after_prefix } from "../shared/whichkey/rows.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
@@ -26,6 +27,14 @@ import type { WorkspaceRow } from "./workspaces.ts";
 const REGISTER_PREFIX_MODES: readonly string[] = ["normal", "caret", "visual", "visual_line"];
 
 export { panel_after_prefix };
+
+// The last line of item mode's help listing, which leaves out the normal keys that item mode inherits.
+export const INHERITED_KEYS_NOTE = "Normal-mode keys also work here";
+
+function without_item_parent(parents: CompiledKeymap["mode_parents"] = {}): NonNullable<CompiledKeymap["mode_parents"]> {
+  const { item: _item, ...others } = parents;
+  return others;
+}
 
 type KeymapStorage = Pick<typeof browser.storage.local, "get">;
 
@@ -67,6 +76,8 @@ export type ListKeysOptions = {
   addresses?: readonly (string | undefined)[];
   // The keys of a place that is no page of a tab, which then are all the rows.
   own?: OwnKeys;
+  // With `own`: whether the steps of a key run on the tab the page's window shows, so the list shows that key too.
+  walks?: (invocations: readonly BoundInvocation[]) => boolean;
   registers?: () => Promise<RegisterItem[]>;
   marks?: () => Promise<MarkItem[]>;
   quickmarks?: () => Promise<QuickmarkTable>;
@@ -82,7 +93,7 @@ export async function list_keys(
   storage: KeymapStorage,
   find_command: (id: string) => CommandMeta | undefined,
   request: Pick<ListKeys, "mode" | "prefix">,
-  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces, current_container, withheld = false }: ListKeysOptions = {},
+  { availability, addresses = [], own, walks, registers, marks, quickmarks, macros, workspaces, current_container, withheld = false }: ListKeysOptions = {},
 ): Promise<WhichKeyPanel> {
   const keymap = await stored_keymap(storage);
   // The register prefix is no key of the tree: it waits for a register name, so the panel lists the registers that hold something. A user binding of `"` keeps its own tree.
@@ -95,11 +106,19 @@ export async function list_keys(
   // The panel lists what the page's key rule leaves and the page's mode binds, the same trees the page gets from `read_keymap`.
   const columns = site_columns_for(keymap, addresses);
   const page_normal = keymap && normal_tree_for(keymap.modes.normal, columns);
-  const mode_binds = keymap && page_normal && !page_normal.all_off ? page_mode_trees_for(keymap, columns, addresses[0])[request.mode as keyof CompiledKeymap["modes"]] : undefined;
-  const listed = mode_binds ?? (request.mode === "normal" ? page_normal?.tree : mode_root);
-  const root = listed && own ? only_own_keys(own, listed) : listed;
+  // The help listing of item mode (no prefix typed) shows item mode's own keys and the site's item keys. The normal keys it inherits still work, and the note says so. A typed prefix keeps the resolved tree, so an inherited group still lists its keys.
+  const own_only = request.mode === "item" && request.prefix.length === 0;
+  const trees_keymap = keymap && own_only ? { ...keymap, mode_parents: without_item_parent(keymap.mode_parents) } : keymap;
+  const mode_binds = trees_keymap && page_normal && !page_normal.all_off ? page_mode_trees_for(trees_keymap, columns, addresses[0])[request.mode as keyof CompiledKeymap["modes"]] : undefined;
+  const tree = mode_binds ?? (request.mode === "normal" ? page_normal?.tree : mode_root);
+  // A key that visual mode gave back is no key of its own, so only its prefix lists it, under the command's name.
+  const visual_key = request.mode === "vim" ? VISUAL_MACRO_KEYS[request.prefix[0] as keyof typeof VISUAL_MACRO_KEYS] : undefined;
+  const label = visual_key && find_command((visual_key.children[ANY_KEY] as TreeLeaf).steps[0]!.invocation.id)?.label;
+  const listed: TreeBranch | undefined = visual_key ? { kind: "branch", children: { [request.prefix[0]!]: { ...visual_key, ...(label && { label }) } } } : tree;
+  const root = listed && own ? (walks ? only_walked_keys(own, walks, listed) : only_own_keys(own, listed)) : listed;
   const shown = root && availability ? without_unavailable(root, availability) : root;
-  const panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);
+  const listed_panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);
+  const panel = own_only && listed_panel.rows.length > 0 ? { ...listed_panel, note: INHERITED_KEYS_NOTE } : listed_panel;
   const marked = marks || withheld ? await with_page_marks(panel, shown, request.prefix, marks, withheld) : panel;
   const quickmarked = quickmarks || withheld ? await with_quickmarks(marked, shown, request.prefix, quickmarks, withheld) : marked;
   const with_macros = macros || withheld ? await with_stored_macros(quickmarked, shown, request.prefix, macros, withheld) : quickmarked;

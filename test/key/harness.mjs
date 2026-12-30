@@ -2,12 +2,13 @@
 // session.mjs starts the nested session and its keyboard.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect_rdp, evaluate_in_background, evaluate_in_chrome, evaluate_in_page_frames, install_temporary_addon } from "./rdp.mjs";
+import { module_steps, panel_steps, read_state } from "./browser_module_steps.mjs";
 import { start_server } from "./server.mjs";
 import { start_session, stop_session_named, sweep_dead_sessions } from "./session.mjs";
 import { create_stall_capture, stall_capture_mode } from "./stall_capture.mjs";
@@ -618,6 +619,7 @@ export async function create_session({ name: session_name, timings, sweep = true
   async function reload_in_place() {
     // A failed marking would leave the old values in place, and they read as a finished reload.
     expect((await in_background(`(${mark_reload_pending})(browser.storage.local)`)) === true, "the stored config could not be marked before ,r");
+    const events_before_keys = events.length;
     await send_keys(",r");
     waiting_for = ",r to store the files config and publish the config status";
     for (let attempt = 0; attempt < 200; attempt++) {
@@ -625,8 +627,17 @@ export async function create_session({ name: session_name, timings, sweep = true
       if ((await in_background(`(${reload_stored})(browser.storage.local)`)) === true) return;
     }
     // The host call made by hand tells a missing permission or host from a refused build.
-    const probe = await in_background(`(async () => ({ granted: await browser.permissions.contains({ permissions: ["nativeMessaging"] }), host: await browser.runtime.sendNativeMessage("desertfox_host", { cmd: "read_config" }).then((reply) => ({ ok: reply.ok, error: reply.error, files: Object.keys(reply.files ?? {}).length }), (error) => String(error)) }))()`);
-    throw new Error(`,r stored no files config after 10 s: ${JSON.stringify(probe)}`);
+    const probe = await read_state(async () => (await in_background(`(async () => ({ granted: await browser.permissions.contains({ permissions: ["nativeMessaging"] }), host: await browser.runtime.sendNativeMessage("desertfox_host", { cmd: "read_config" }).then((reply) => ({ ok: reply.ok, error: reply.error, files: Object.keys(reply.files ?? {}).length }), (error) => String(error)) }))()`)) ?? { unreadable: "the background did not answer" }, 5000);
+    // Whether the keys reached a test page, what the host and the config held, and where the focus was.
+    const state = {
+      probe,
+      keydowns_on_pages: events.slice(events_before_keys).filter((event) => event.type === "keydown").map((event) => `${event.key}@${event.page_id}`),
+      stored: await read_state(() => in_background(`(async () => { const { desertfox_files_config: files, desertfox_config_status: status } = await browser.storage.local.get(["desertfox_files_config", "desertfox_config_status"]); return { files_config: files != null, status: status == null ? null : { source: status.source, reload_pending: status.key_test_reload_pending === true, temp: status.temp?.length, saved: status.saved?.length } }; })()`).then((value) => value ?? { unreadable: "the background did not answer" })),
+      link: await read_state(() => ({ loaded: linked_config_dir === null ? null : linked_config_dir === config_dir ? "config_dir" : "other", points_at_config_dir: readlinkSync(active_config) === config_dir })),
+      focus: await read_state(() => evaluate_in_chrome(rdp, `(async () => ({ window: String(Services.focus.activeWindow?.location?.href ?? null), element: Services.focus.focusedElement?.localName ?? null, page: String(Services.focus.focusedWindow?.location?.href ?? null) }))()`)),
+      command_line: await read_state(() => read_cmdline_state()),
+    };
+    throw new Error(`,r stored no files config after 10 s: ${JSON.stringify(state)}`);
   }
   // Waits for the restart that debug.restart starts: the new background writes its tab repair report.
   async function wait_reinject_report() {
@@ -900,7 +911,7 @@ export async function create_session({ name: session_name, timings, sweep = true
   }
 
   // Runs after the cases, pass or fail. The teardown callbacks each report their own failure. Close, focus, config restore and setting unset each run in their own try, so a failed close does not skip the config restore.
-  async function clean_up_piece(file, state, snapshot) {
+  async function clean_up_piece(file, state, snapshot, context) {
     const failed_step = (step, error) => {
       // After a signal the steps fail on the closed debugger, as the cases do in run_case.
       if (teardown_started) return;
@@ -938,7 +949,12 @@ export async function create_session({ name: session_name, timings, sweep = true
     // The page must take keys before ,r and :unset, as in the reset. A lost ,r after this probe is a real fault of the page, not a young page.
     if (restore_pending || unset_pending) await attempt("cleanup focus", async () => wait_takes_keys(await refocus_any_tab()));
     if (restore_pending) await attempt("cleanup config restore", restore_config);
-    if (unset_pending) await attempt("cleanup setting unset", clear_setting_edits);
+    if (unset_pending) {
+      await attempt("cleanup setting unset", () => clear_setting_edits().catch(async (error) => {
+        const steps = module_steps(context);
+        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_steps(context, steps).state)}`, { cause: error });
+      }));
+    }
   }
 
   // The command line is an extension iframe in the page. This reads its text, rows and note from the frame of the selected tab, or answers { open: false } when none is there.
@@ -952,11 +968,15 @@ export async function create_session({ name: session_name, timings, sweep = true
     const note = document.getElementById("note");
     return {
       open: true,
+      // Names this line from chrome code, also after another tab is selected or another line opened.
+      context_id: frame_window.browsingContext.id,
       // The page has taken its start message when the list shows or the line holds text. Before that it drops an Escape.
       ready: !document.getElementById("list").hidden || line.value !== "",
       value: line.value,
       caret: line.selectionStart,
       focused: document.hasFocus(),
+      // The document can hold the focus while the input does not: a page held hidden refuses the input's focus call.
+      input_active: document.activeElement === line,
       prompt: text(document.querySelector(".desertfox-cmdline-prompt")),
       list_open: !document.getElementById("list").hidden,
       rows: items.length,
@@ -994,11 +1014,17 @@ export async function create_session({ name: session_name, timings, sweep = true
     return state;
   }
 
-  const line_takes_keys = (line) => line.open && line.focused;
+  const line_takes_keys = (line) => line.open && line.focused && line.input_active;
   // Keys typed while the focus moves into the line's frame can be lost, so this waits until the line holds the focus. It presses ":" only when no line is open.
   async function open_cmdline() {
-    if (!(await read_cmdline_state()).open) await press_keys(":");
-    return wait_cmdline(line_takes_keys, "the command line to open and take the focus");
+    const was_open = (await read_cmdline_state()).open;
+    if (!was_open) await press_keys(":");
+    try {
+      return await wait_cmdline(line_takes_keys, "the command line to open and take the focus");
+    } catch (error) {
+      // A line that is still closing after its Enter reads as open. Then no ":" goes out, and the wait fails although no key was lost.
+      throw new Error(`${error.message} (${was_open ? 'a line was already open, so ":" was not pressed' : '":" was pressed'})`, { cause: error });
+    }
   }
   // Types text at the caret of the open line and waits until the line holds it, so the key pressed next acts on that text and not on a part of it.
   // `until` adds a check on the same state, such as the rows the list must show first: the list of tabs or bookmarks fills in after the text.
@@ -1019,11 +1045,30 @@ export async function create_session({ name: session_name, timings, sweep = true
     await press_keys(text);
     await poll_until(`the address bar to hold "${text}"`, async () => (await evaluate_in_chrome(rdp, `Services.wm.getMostRecentWindow("navigator:browser").gURLBar.value`)) === text);
   }
-  // Opens the line, types the command and presses Enter once the line holds it. A leading ":" is the key that opens the line.
+  // Waits until the line whose frame is `context_id` is gone: closed, or its page closed, unloaded or kept for the back button.
+  async function wait_line_gone(context_id, text) {
+    try {
+      await poll_until(`the line "${text}" to close after Enter`, async () => {
+        const gone = await evaluate_in_chrome(rdp, `(async () => {
+          const chrome_global = Components.utils.getGlobalForObject(ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"));
+          const context = chrome_global.BrowsingContext.get(${context_id});
+          return !context || context.isDiscarded || context.top.isInBFCache;
+        })()`);
+        // Chrome code that throws answers an object, which would pass for a line that is gone.
+        if (gone?.error) throw new Error(`reading whether the line "${text}" is gone failed: ${gone.error}`);
+        return gone;
+      }, { timeout_ms: 3000, step_ms: 10 });
+    } catch (error) {
+      throw new Error(`${error.message} (command line: ${JSON.stringify(await read_state(read_cmdline_state))})`, { cause: error });
+    }
+  }
+  // Opens the line, types the command, presses Enter once the line holds it and waits until that line is gone. A leading ":" is the key that opens the line.
+  // A closing line still reads as open for some milliseconds, so without the wait the next `open_cmdline` would press no ":". The command itself may still be running.
   async function run_line(text, options) {
     await open_cmdline();
-    await type_in_line(text.replace(/^:/, ""), options);
+    const { context_id } = await type_in_line(text.replace(/^:/, ""), options);
     await press_keys("-k", "Return");
+    await wait_line_gone(context_id, text);
   }
 
   // Presses a key with no binding after the key under test and waits for the page to see it, so every earlier key has reached the page by then.
@@ -1106,7 +1151,7 @@ export async function create_session({ name: session_name, timings, sweep = true
           results.push({ name: `${file} setup ${state.setup_failure.name}`, pass: false, reason: state.setup_failure.reason, setup: false });
         }
       } finally {
-        await clean_up_piece(file, state, snapshot);
+        await clean_up_piece(file, state, snapshot, context);
         await sample_tabs(`after ${file}`);
       }
     });

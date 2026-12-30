@@ -6,7 +6,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_snapshot_of, page_keymap_for } from "../../src/background/page_keymap.ts";
 import type { JoinMode } from "../../src/background/page_keymap.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, json_bytes, MAX_SNAPSHOT_BYTES, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, decode_keymap_value, encode_keymap_value, json_bytes, MAX_KEYMAP_DECODED_BYTES, MAX_SNAPSHOT_BYTES, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -104,11 +104,50 @@ test("no keymap gives no answer", () => {
   assert.equal(page_keymap_of(undefined, ["https://example.test/"]), undefined);
 });
 
-// The snapshot holds the stored keymap with its site rules as an object, and the validator measures the whole snapshot as JSON text. With the shipped rows it is about 457 KB of the 512 KB cap. A user config that adds rules can pass the cap, and the part is then removed (`write_parts`), so the shim stops the page code.
-test("the keymap snapshot with the shipped site rows fits the snapshot cap", () => {
+// The cap is the runtime's: `write_parts` drops a keymap over it, and the page code then stops on every locked page. The snapshot travels gzipped, so the shipped keymap takes a small part of it.
+// A user's keymap.toml and keymap.d add about 40 KB as plain JSON (the owner's added 37.6 KB). The room for them is counted at that plain size, as if gzip saved nothing on them.
+const USER_RULES_ALLOWANCE_BYTES = 40 * 1024;
+// About four times the 32 KB the shipped keymap takes encoded today.
+const ENCODED_SHIPPED_BUDGET_BYTES = 128 * 1024;
+
+test("the encoded keymap snapshot with the shipped site rows leaves room under the cap for a user's own rules", async () => {
   const shipped = compiled_with({ site_rules: [] });
-  const bytes = json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: keymap_snapshot_of(shipped) })!;
-  console.log(`keymap snapshot bytes: ${bytes} of ${MAX_SNAPSHOT_BYTES}, ${MAX_SNAPSHOT_BYTES - bytes} left for user rules`);
-  assert.equal(validate_snapshot("keymap", { v: BROWSER_MODULE_PROTOCOL_VERSION, value: JSON.parse(JSON.stringify(keymap_snapshot_of(shipped))) }).ok, true);
-  assert.ok(bytes < 460 * 1024);
+  const snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, value: await encode_keymap_value(keymap_snapshot_of(shipped)) };
+  const bytes = json_bytes(snapshot)!;
+  console.log(`keymap snapshot: ${json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: keymap_snapshot_of(shipped) })} bytes as plain JSON, ${bytes} encoded, of ${MAX_SNAPSHOT_BYTES}`);
+  assert.equal(validate_snapshot("keymap", snapshot).ok, true);
+  assert.ok(bytes + USER_RULES_ALLOWANCE_BYTES <= MAX_SNAPSHOT_BYTES, `${bytes} encoded bytes leave less than ${USER_RULES_ALLOWANCE_BYTES} for user rules`);
+  // The cap leaves room for years of growth. Past this, something in the keymap compresses badly and needs a look before the room goes.
+  assert.ok(bytes < ENCODED_SHIPPED_BUDGET_BYTES, `the shipped keymap is ${bytes} bytes encoded, over the ${ENCODED_SHIPPED_BUDGET_BYTES} byte budget`);
+});
+
+test("the encoded keymap snapshot decodes to the keymap it was made from", async () => {
+  const value = JSON.parse(JSON.stringify(keymap_snapshot_of(compiled_with({ site_rules: SITE_RULES }))));
+  assert.deepEqual(await decode_keymap_value(await encode_keymap_value(value)), value);
+});
+
+// The padded keymap's JSON is `base` bytes plus the pad, so the pad sets the decoded size exactly.
+const keymap_of_json_bytes = (bytes: number) => {
+  const base = JSON.stringify({ format_version: 1, modes: {}, pad: "" }).length;
+  return { format_version: 1, modes: {}, pad: "a".repeat(bytes - base) };
+};
+
+test("a keymap of exactly the decoded limit decodes, and one byte more is refused while the stream is still running", async () => {
+  const at_limit = keymap_of_json_bytes(MAX_KEYMAP_DECODED_BYTES);
+  assert.equal(json_bytes(at_limit), MAX_KEYMAP_DECODED_BYTES);
+  assert.deepEqual(await decode_keymap_value(await encode_keymap_value(at_limit)), at_limit);
+  const over = await encode_keymap_value(keymap_of_json_bytes(MAX_KEYMAP_DECODED_BYTES + 1));
+  await assert.rejects(decode_keymap_value(over), /past its limit/);
+});
+
+test("a gzip bomb far past the limit is refused, and its encoded text still fits the snapshot cap", async () => {
+  const bomb = await encode_keymap_value(keymap_of_json_bytes(64 * MAX_KEYMAP_DECODED_BYTES));
+  assert.ok(json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: bomb })! < MAX_SNAPSHOT_BYTES, "the cap on the text alone lets it through");
+  await assert.rejects(decode_keymap_value(bomb), /past its limit/);
+});
+
+test("a gzip trailer that claims more than the limit is refused before the stream runs", async () => {
+  const bytes = Uint8Array.from(atob(await encode_keymap_value({ format_version: 1, modes: {} })), (char) => char.charCodeAt(0));
+  new DataView(bytes.buffer).setUint32(bytes.length - 4, MAX_KEYMAP_DECODED_BYTES + 1, true);
+  await assert.rejects(decode_keymap_value(btoa(String.fromCharCode(...bytes))), /past its limit/);
 });

@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { collapsed_layout_steps, LAYOUTS, SWITCH_KEYS } from "./collapsed_layouts.mjs";
 import { make_article, make_pdf, module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll", "keys", "cmdline"];
@@ -20,6 +21,7 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, wait_loaded, focus_page, switches_one, switches_none, selected_spec, in_selected_page, close_selected_tab, home } = steps;
+  const layouts = collapsed_layout_steps({ chrome, W, press_keys, focus_page, poll_until, expect, sleep });
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-module-commands-"));
   writeFileSync(join(files_dir, "long.pdf"), make_pdf(6), "latin1");
   const pdf_url = pathToFileURL(join(files_dir, "long.pdf")).href;
@@ -104,7 +106,7 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: gt, ]t and 5J switch tabs, and << moves the tab`, async () => {
+    await run_case(`on ${page}: gt, ]t and 5J switch tabs (5J straight to the target), and << moves the tab`, async () => {
       await two_tabs("switch");
       const here = await selected_index();
       await switches_one(`gt on ${page}`, ["gt"]);
@@ -114,10 +116,13 @@ export async function run_cases(context) {
       await select_index(here);
       await focus_page();
       await steps.watch_switches();
+      const tab_total = await tab_count();
       await press_keys("5J");
-      await poll_until(`5J on ${page} to switch five times`, async () => (await steps.switch_count()) >= 5);
+      await poll_until(`5J on ${page} to switch the tab`, async () => (await steps.switch_count()) >= 1);
       await sleep(300);
-      expect((await steps.switch_count()) === 5, `5J switched ${await steps.switch_count()} times`);
+      expect((await steps.switch_count()) === 1, `5J switched ${await steps.switch_count()} times, not once straight to the target`);
+      const target = (here + 5) % tab_total;
+      expect((await selected_index()) === target, `5J landed on tab ${await selected_index()}, not tab ${target}`);
       await select_index(here);
       await focus_page();
 
@@ -126,6 +131,57 @@ export async function run_cases(context) {
       await focus_page();
       await close_others();
     });
+
+    await run_case(`on ${page}: 4J lands where four single J land, past a hidden tab, a split pair and a collapsed group`, async () => {
+      await two_tabs("skip");
+      // Tabs: 0 home, 1 and 2 the page, then 3 hidden, 4 and 5 a split pair, 6 and 7 a collapsed group, 8 and 9 plain.
+      await chrome(`(async () => {
+        const w = ${W};
+        for (let n = 0; n < 7; n++) w.gBrowser.addTrustedTab("about:blank");
+        const tabs = [...w.gBrowser.tabs];
+        w.gBrowser.hideTab(tabs[3]);
+        w.gBrowser.addTabSplitView([tabs[4], tabs[5]]);
+        w.gBrowser.addTabGroup([tabs[6], tabs[7]], { label: "skipped", insertBefore: tabs[6] }).collapsed = true;
+        w.gBrowser.selectedTab = tabs[2];
+      })()`);
+      await focus_page();
+      // Firefox's own J, three times, is the oracle for the target.
+      const target = await chrome(`(async () => {
+        const w = ${W};
+        const start = w.gBrowser.selectedTab;
+        for (let n = 0; n < 4; n++) w.gBrowser.tabContainer.advanceSelectedTab(1, true);
+        const at = w.gBrowser.tabContainer.selectedIndex;
+        w.gBrowser.selectedTab = start;
+        return at;
+      })()`);
+      expect(target !== 6 && target !== 7, `the oracle landed on tab ${target}, where a count that takes the hidden tab or the collapsed group for stops lands, so the case proves nothing`);
+      await focus_page();
+      await steps.watch_switches();
+      await press_keys("4J");
+      await poll_until(`4J on ${page} to switch the tab`, async () => (await steps.switch_count()) >= 1);
+      await sleep(400);
+      expect((await steps.switch_count()) === 1, `4J switched ${await steps.switch_count()} times, not once`);
+      expect((await selected_index()) === target, `4J landed on tab ${await selected_index()}, four single J land on tab ${target}`);
+      await close_others();
+    });
+
+    for (const name of ["ahead", "current_inside", "between_target", "both_ends", "pinned_wrap", "hidden"]) {
+      await run_case(`on ${page}: J, 4J, K and 3K skip the tabs of a collapsed group as Firefox's switch does, layout ${name}`, async () => {
+        await two_tabs(`group_${name}`);
+        await layouts.keep_current();
+        for (const keys of SWITCH_KEYS) await layouts.switches_like_firefox(page, LAYOUTS[name], keys, steps.watch_switches, steps.switch_count);
+        await layouts.leave();
+      });
+    }
+
+    for (const [keys, layout, direction] of [["dd", "just_before", 1], ["D", "just_after", -1]]) {
+      await run_case(`on ${page}: ${keys} leaves a collapsed group and focuses the stop past it`, async () => {
+        await two_tabs(`group_${keys}`);
+        await layouts.keep_current();
+        await layouts.closes_to_stop(page, LAYOUTS[layout], keys, direction);
+        await layouts.leave();
+      });
+    }
 
     await run_case(`on ${page}: zi zooms, Wn opens a window, and : opens the command line panel`, async () => {
       await two_tabs("bar");

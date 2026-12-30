@@ -2,15 +2,41 @@
 "use strict";
 (() => {
   // src/shared/text_motion.ts
-  var WORD_CHAR = /[\p{L}\p{N}_]/u;
-  var char_class = (text, index, big) => {
-    const char = text[index];
-    if (char === "\n") return -1;
-    if (/\s/.test(char)) return 0;
-    if (big || WORD_CHAR.test(char)) return 1;
-    return 2;
+  var CLASS_RUNS = [];
+  var run_numbers = "ou 2 9 2 cz 2a 16 2 1h 2 2 2 3 2 1c i o 2 f 2 4 2 23 1e 2v 2 18 5u gn i b 2 w4 2 2j 2 b i 4p 6a 14 1e 20 2 5h 2a 4s 2 h2 36 lh i 19 i 27 y 20 i 4e 3m 10 4i 1ky 182 1 6s 1 91 c naq 1 35i 1 1vm 1s 1e x i sj 1ki aq du w 16f 1 16g e9 9khl 2dd 3tx6 6l9 6bd fz i 6p qa 45 6q b 2q r 2a r 4i 157f 7aq c1 cmq 4qp vle 16p eneh x 1i49 cm9 6pl".split(" ").map((number) => parseInt(number, 36));
+  for (let at = 0, last = 0; at < run_numbers.length; at += 2) {
+    const first = last + run_numbers[at];
+    last = first + (run_numbers[at + 1] >> 4);
+    CLASS_RUNS.push([first, last, run_numbers[at + 1] & 15]);
+  }
+  var char_width = (text, index) => text.codePointAt(index) > 65535 ? 2 : 1;
+  var char_start = (text, index) => index > 0 && text.codePointAt(index - 1) > 65535 ? index - 1 : index;
+  var is_mark_at = (text, index) => text[index - 1] !== "\n" && new RegExp("^\\p{M}", "u").test(text.slice(index, index + 2));
+  var marks_of;
+  var base_start = (text, index) => {
+    if (marks_of?.text === text && index > marks_of.start && index < marks_of.end) return marks_of.start;
+    let start = char_start(text, index);
+    while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
+    if (start < index) marks_of = { text, start, end: after_base(text, start) };
+    return start;
   };
-  var line_start_of = (text, index) => text.lastIndexOf("\n", index - 1) + 1;
+  var after_base = (text, index) => {
+    let at = index + char_width(text, index);
+    while (is_mark_at(text, at)) at += char_width(text, at);
+    return at;
+  };
+  var char_class = (text, index, big) => {
+    const code = text.codePointAt(base_start(text, index));
+    if (code === void 0) return 1;
+    const char = String.fromCodePoint(code);
+    if (char === "\n") return -1;
+    if (/[\t-\r \xa0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000]/.test(char)) return 0;
+    if (big) return 1;
+    if (code < 256) return /[\w\xb5\xc0-\xff]/.test(char) ? 1 : 2;
+    if (new RegExp("\\p{Emoji}", "u").test(char)) return 3;
+    return CLASS_RUNS.find(([first, last]) => code >= first && code <= last)?.[2] ?? 1;
+  };
+  var line_start_of = (text, index) => index <= 0 ? 0 : text.lastIndexOf("\n", index - 1) + 1;
   var line_end_of = (text, index) => {
     const newline = text.indexOf("\n", index);
     const end = newline < 0 ? text.length : newline;
@@ -30,7 +56,7 @@
     if (own > 0) while (index < text.length && char_class(text, index, big) === own) index++;
     else if (own < 0) index++;
     while (index < text.length && is_gap(text, index, big)) index++;
-    return Math.min(index, text.length - 1);
+    return base_start(text, Math.min(index, text.length - 1));
   }
   function word_back(text, from, big) {
     let index = Math.max(from - 1, 0);
@@ -41,12 +67,12 @@
     return index;
   }
   function word_end_forward(text, from, big) {
-    let index = from + 1;
+    let index = after_base(text, from);
     while (index < text.length && char_class(text, index, big) <= 0) index++;
-    if (index >= text.length) return text.length - 1;
+    if (index >= text.length) return base_start(text, text.length - 1);
     const own = char_class(text, index, big);
     while (index + 1 < text.length && char_class(text, index + 1, big) === own) index++;
-    return index;
+    return base_start(text, index);
   }
   function word_end_back(text, from, big) {
     let index = from;
@@ -54,7 +80,7 @@
     if (own > 0) while (index > 0 && char_class(text, index, big) === own) index--;
     else if (index > 0) index--;
     while (index > 0 && char_class(text, index, big) <= 0 && !is_empty_line(text, index)) index--;
-    return index;
+    return base_start(text, index);
   }
   function move_once(text, from, motion) {
     if (text.length === 0) return 0;
@@ -126,9 +152,6 @@
     const at = units.findIndex((unit2) => index >= unit2.from && index < unit2.to);
     const unit = units[at];
     if (scope === "inner") return { anchor: unit.from, caret: unit.to - 1 };
-    const next = units[at + 1];
-    const before = units[at - 1];
-    if (!unit.blank && !next?.blank && before?.blank) return { anchor: before.from, caret: unit.to - 1 };
     return { anchor: unit.from, caret: around_end(units, at) };
   }
   function grow(units, cursor, scope) {
@@ -138,6 +161,14 @@
     if (at < 0) return void 0;
     return { anchor: first, caret: scope === "inner" ? units[at].to - 1 : around_end(units, at) };
   }
+  function with_leading_blank(units, selected, indent_start) {
+    const first = Math.min(selected.anchor, selected.caret);
+    const last = Math.max(selected.anchor, selected.caret);
+    const end_unit = units.find((unit) => last >= unit.from && last < unit.to);
+    const before = units[units.findIndex((unit) => first >= unit.from && first < unit.to) - 1];
+    if (end_unit.blank || !before?.blank || before.from <= indent_start) return selected;
+    return { anchor: before.from, caret: last };
+  }
   function select_object(text, cursor, { object, scope }, count = 1) {
     const reach = Math.max(cursor.anchor, cursor.caret);
     if (text[cursor.caret] === "\n" || cursor.anchor !== cursor.caret && text[reach + 1] === "\n") return void 0;
@@ -145,13 +176,14 @@
     const newline = text.indexOf("\n", cursor.caret);
     const line = text.slice(start, newline < 0 ? text.length : newline);
     const units = (object === "word" ? word_units : sentence_units)(line, start);
-    let selected = cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+    const fresh = cursor.anchor === cursor.caret;
+    let selected = fresh ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
     for (let step = 1; step < count && selected; step++) {
       const grown = grow(units, selected, scope);
       if (!grown) break;
       selected = grown;
     }
-    return selected;
+    return selected && fresh && scope === "around" ? with_leading_blank(units, selected, object === "word" ? start : -1) : selected;
   }
 
   // browser_module/sources/visual_text.js
@@ -378,12 +410,12 @@
     return text[index] === "\n" && index > 0 && text[index - 1] !== "\n" ? index - 1 : index;
   }
   function cursor_of_boundaries(text, anchor, focus) {
-    if (focus > anchor) return { anchor: clamp(text, anchor), caret: clamp(text, focus - 1) };
-    if (focus < anchor) return { anchor: clamp(text, anchor - 1), caret: clamp(text, focus) };
+    if (focus > anchor) return { anchor: clamp(text, anchor), caret: base_start(text, clamp(text, focus - 1)) };
+    if (focus < anchor) return { anchor: base_start(text, clamp(text, anchor - 1)), caret: clamp(text, focus) };
     return { anchor: clamp(text, focus), caret: clamp(text, focus) };
   }
-  function boundaries_of_cursor({ anchor, caret }) {
-    return caret >= anchor ? { anchor, focus: caret + 1 } : { anchor: anchor + 1, focus: caret };
+  function boundaries_of_cursor(text, { anchor, caret }) {
+    return caret >= anchor ? { anchor, focus: after_base(text, caret) } : { anchor: after_base(text, anchor), focus: caret };
   }
 
   // browser_module/sources/visual.js
@@ -886,7 +918,7 @@
         record.anchor = record.focus = record.painted = void 0;
       }
       function selection_ends_of(page_text, anchor_caret, focus_caret) {
-        const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor({ anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
+        const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
         return ends ?? [anchor_caret, focus_caret];
       }
       function extend_to_lines(selection) {
@@ -1157,6 +1189,11 @@
         const { doc, element } = given ? { doc: given.ownerDocument, element: void 0 } : focus_of(top_doc);
         if (!given && core2.is_field(element)) return;
         leave(win, { quiet: true });
+        const asked_to_keep_selection = mode === "caret" && context.args?.keep === 1;
+        if (asked_to_keep_selection && !given) {
+          const selection = doc.defaultView.getSelection();
+          if (selection.rangeCount > 0 && !selection.isCollapsed) mode = "visual";
+        }
         const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0, pending: void 0 } };
         modes.set(win, record);
         core2.enter_mode?.(win, MODE_OWNER, () => leave(win), { holds_keys_of: browser });
@@ -1235,7 +1272,7 @@
           return { ok: true };
         }
       });
-      core2.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
+      core2.define_command("mode.caret", { args: { keep: { type: "optional_int" } }, run: (context) => run_mode(context, "caret") });
       core2.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
       core2.on_hello(() => {
         user_tables = /* @__PURE__ */ new Map();

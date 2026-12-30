@@ -55,6 +55,17 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_focus("k4");
   });
 
+  await run_case("Space on a comment, whose item is the summary itself, folds and unfolds it", async () => {
+    await open_thread("space", "k0");
+    await press_keys("2}");
+    await expect_focus("k6");
+    const is_open = () => in_active_tab(`String(document.getElementById("k6").parentElement.open)`);
+    await press_keys("-k", "space");
+    await poll_until("the comment folded", async () => (await is_open()) === "false");
+    await press_keys("-k", "space");
+    await poll_until("the comment unfolded", async () => (await is_open()) === "true");
+  });
+
   await run_case("za folds the comment and j skips its replies", async () => {
     await open_thread("fold");
     await press_keys("za");

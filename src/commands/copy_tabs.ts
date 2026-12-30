@@ -1,7 +1,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
-import { BLACK_HOLE_REGISTER } from "../shared/register_names.ts";
+import { BLACK_HOLE_REGISTER, charwise } from "../shared/register_names.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { browser_complete_items_deps, read_tabs } from "../background/complete_items.ts";
 import type { ListedTab } from "../shared/completion/tab_rows.ts";
@@ -46,7 +46,7 @@ export async function copy_listed_tabs(deps: CopyTabsDeps, ctx: CommandContext, 
   clipboard_failed = !(await refused_as(deps.write_clipboard(text).then(() => true), false));
   // Only web tabs are listed, so no title comes from another add-on's page.
   // A private window's registers stay apart from the normal ones, as for every yank.
-  await deps.store.yank(register, text, { is_private, from_addon: false });
+  await deps.store.yank(register, charwise(text), { is_private, from_addon: false });
   if (clipboard_failed) throw new RuntimeRefusal("Could not copy to the clipboard");
   const skipped = listed.length - web_tabs.length;
   await deps.toast(ctx, `Copied ${count_of(web_tabs.length)}${skipped > 0 ? `, skipped ${skipped} non-web ${skipped === 1 ? "tab" : "tabs"}` : ""}`);

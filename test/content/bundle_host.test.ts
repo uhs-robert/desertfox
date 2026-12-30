@@ -33,6 +33,9 @@ const keymap: CompiledKeymap = {
 
 type Load = { name: BundleName; finish: (loaded: boolean, register?: () => void) => void };
 
+const page_document = { hidden: false };
+Object.assign(globalThis, { document: page_document });
+
 // One simulated document: a mode state, a key flow and a host wired as main.ts wires them.
 function make_page() {
   const state = create_mode_state();
@@ -45,6 +48,7 @@ function make_page() {
   let in_field = false;
 
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     get_mode_: state.get_mode_,
@@ -78,7 +82,7 @@ function make_page() {
   host.connect({
     request_bundle_: (name) => new Promise<boolean>((resolve) => loads.push({ name, finish: (loaded, register) => (register?.(), resolve(loaded)) })),
     on_idle_: flow.release,
-    hold_first_: flow.hold_first_,
+    hold_first_: flow.hold_first_, drop_held_: flow.drop_held_,
     set_mode_: state.set_mode_,
     show_error_: (message) => errors.push(message),
     show_toast_: (message) => toasts.push(message),
@@ -89,6 +93,8 @@ function make_page() {
     for (const token of tokens) decisions.push(`${token}:${flow.handle_token_(token)}`);
   };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
+  // A failed load replays its held keys on a timer turn, which setImmediate does not wait for.
+  const settle_failed = () => new Promise((resolve) => setTimeout(resolve, 5));
   const recording_sink = (mode: Mode, handled: string[]): Sink => ({
     on_token_: (token) => {
       events.push(`${mode} sink ${token}`);
@@ -102,7 +108,7 @@ function make_page() {
     for (const mode of modes) host.api.register_sink_(mode, recording_sink(mode, handled));
     host.api.register_handler_("caret.mode", (args) => host.api.set_mode_(args.mode as Mode));
   };
-  return { state, host, flow, events, loads, errors, reports, toasts, decisions, press, settle, recording_sink, register_caret, set_in_field: (value: boolean) => (in_field = value) };
+  return { state, host, flow, events, loads, errors, reports, toasts, decisions, press, settle, settle_failed, recording_sink, register_caret, set_in_field: (value: boolean) => (in_field = value) };
 }
 
 test("keys typed while a bundle loads are held and replay in order once its sink is in", async () => {
@@ -145,7 +151,7 @@ test("a failed load shows an error, replays the held keys in the current mode an
   const page = make_page();
   page.press("f", "x", "j");
   page.loads[0]!.finish(false);
-  await page.settle();
+  await page.settle_failed();
   assert.deepEqual(page.errors, ["DesertFox could not load hints"]);
   assert.deepEqual(page.events, ["run log_x", "run log_j"]);
   assert.equal(page.host.is_loading_(), false);
@@ -155,6 +161,18 @@ test("a failed load shows an error, replays the held keys in the current mode an
   page.loads[1]!.finish(true);
   await page.settle();
   assert.deepEqual(page.errors, ["DesertFox could not load hints", "needs hints"]);
+});
+
+test("a key pressed in the turn after a failed load queues behind the held keys", async () => {
+  const page = make_page();
+  page.press("f", "x");
+  page.loads[0]!.finish(false);
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  assert.equal(page.host.is_loading_(), true, "the hold lasts until the replay");
+  page.press("j");
+  assert.equal(page.decisions.at(-1), "j:cancel");
+  await page.settle_failed();
+  assert.deepEqual(page.events, ["run log_x", "run log_j"]);
 });
 
 test("a bundle that registers no handler refuses with the reason and the held keys still replay", async () => {
@@ -183,7 +201,7 @@ test("a caret mode whose bundle fails to load stays unset, the keys replay in no
   const page = make_page();
   page.press("V", "x");
   page.loads[0]!.finish(false);
-  await page.settle();
+  await page.settle_failed();
   assert.equal(page.state.get_mode_(), "normal");
   assert.deepEqual(page.errors, ["DesertFox could not load caret"]);
   assert.deepEqual(page.events, ["run log_x"]);
@@ -282,13 +300,137 @@ test("a hold that drops on hide ends with its reply, with a failure, or when the
   hidden.press("x");
   hidden.host.page_hidden_();
   await hidden.settle();
-  assert.deepEqual(hidden.events, ["run log_x"]);
+  assert.deepEqual(hidden.events, []);
   assert.equal(hidden.host.is_loading_(), false);
-  // The lost reply arrives after the page returns: it neither replays keys nor releases a second time.
-  late(["j"]);
+  // The page is shown again and new keys run. The lost reply then arrives: it neither replays keys nor releases a second time.
+  hidden.press("j");
+  late(["x"]);
   await hidden.settle();
-  assert.deepEqual(hidden.events, ["run log_x"]);
+  assert.deepEqual(hidden.events, ["run log_j"]);
   assert.equal(hidden.host.is_loading_(), false);
+
+  // The reply comes first and the hide after it: the keys have run, and the hide changes nothing.
+  const answered = make_page();
+  answered.host.api.hold_keys_until_(Promise.resolve([]), true);
+  answered.press("x");
+  await answered.settle();
+  answered.host.page_hidden_();
+  assert.deepEqual(answered.events, ["run log_x"]);
+  assert.equal(answered.host.is_loading_(), false);
+});
+
+test("a hold behind a command that left the tab drops its keys, by its answer or by the hide, whichever comes first", async () => {
+  // A page that stays in view, as in another window, hears no hide.
+  const shown = make_page();
+  shown.host.api.hold_keys_until_(Promise.resolve(true), true);
+  shown.press("x");
+  await shown.settle();
+  assert.deepEqual(shown.events, []);
+  assert.equal(shown.host.is_loading_(), false);
+  shown.press("j");
+  assert.deepEqual(shown.events, ["run log_j"]);
+
+  // The hide ends the hold. A key held behind a new command after the return is not the late answer's to drop.
+  const hidden = make_page();
+  let left!: (answer: true) => void;
+  hidden.host.api.hold_keys_until_(new Promise((resolve) => (left = resolve)), true);
+  hidden.press("x");
+  hidden.host.page_hidden_();
+  let ran!: () => void;
+  hidden.host.api.hold_keys_until_(new Promise<void>((resolve) => (ran = resolve)), true);
+  hidden.press("j");
+  left(true);
+  await hidden.settle();
+  assert.deepEqual(hidden.events, []);
+  ran();
+  await hidden.settle();
+  assert.deepEqual(hidden.events, ["run log_j"]);
+  assert.equal(hidden.host.is_loading_(), false);
+});
+
+test("keys handed back to a hidden page never run, and the hold still ends", async () => {
+  const page = make_page();
+  let hand_back!: (tokens: readonly string[]) => void;
+  page.host.api.hold_keys_until_(new Promise((resolve) => (hand_back = resolve)));
+  page.press("x");
+  page_document.hidden = true;
+  page.host.page_hidden_();
+  hand_back(["j"]);
+  await page.settle();
+  page_document.hidden = false;
+  assert.deepEqual(page.events, []);
+  assert.equal(page.host.is_loading_(), false);
+  page.press("j");
+  assert.deepEqual(page.events, ["run log_j"]);
+});
+
+test("a load still waiting when the page hides fails with no message, holds no keys, and the next call loads again", async () => {
+  const page = make_page();
+  page.press("f", "j");
+  assert.equal(page.host.is_loading_(), true);
+  // The page enters the back-forward cache, where the answer to its load never arrives.
+  page.host.page_hidden_(new Event("pagehide"));
+  await page.settle_failed();
+  assert.equal(page.host.is_loading_(), false);
+  assert.deepEqual(page.errors, [""], "the failed outcome carries no message to show");
+  assert.deepEqual(page.events, [], "the held key is dropped, not run on the leaving page");
+
+  page.press("f");
+  assert.equal(page.loads.length, 2, "Back: the next call asks for the bundle again");
+  page.loads[1]!.finish(true, () => page.host.api.register_handler_("hint.run", () => page.state.set_mode_("hint")));
+  await page.settle();
+  assert.equal(page.state.get_mode_(), "hint");
+  assert.equal(page.host.is_loading_(), false);
+  // The lost answer, should it come after all, changes nothing.
+  page.loads[0]!.finish(true);
+  await page.settle();
+  assert.equal(page.state.get_mode_(), "hint");
+  assert.equal(page.host.is_loading_(), false);
+});
+
+test("a run with no hold shows no error for a load the page left behind", async () => {
+  const page = make_page();
+  void page.host.run_command_("page.align", "whichkey", {}, "needs page", false);
+  page.host.page_hidden_(new Event("pagehide"));
+  await page.settle_failed();
+  assert.deepEqual(page.errors, []);
+});
+
+test("a tab switch keeps a waiting load: its late answer runs the command, and a preload after it asks nothing", async () => {
+  const page = make_page();
+  page.press("f", "x");
+  page.host.page_hidden_();
+  await page.settle_failed();
+  assert.equal(page.host.is_loading_(), true, "the page is alive and its answer still comes");
+  // Shown again before the answer: this key waits for the load, and the one from before the hide is gone.
+  page.press("j");
+  page.loads[0]!.finish(true, () => page.host.api.register_handler_("hint.run", () => void page.events.push("hint.run")));
+  await page.settle();
+  assert.deepEqual(page.events, ["hint.run", "run log_j"]);
+  page.host.preload_("hints");
+  assert.equal(page.loads.length, 1, "the bundle is in, so it never runs twice");
+});
+
+test("a load that a pagehide fails runs no handler on the page that left, even one its bundle registered", async () => {
+  const page = make_page();
+  const ran: string[] = [];
+  const outcome = page.host.run_command_("hint.run", "hints", {}, "needs hints");
+  // The script ran and registered, and the answer was still on its way when the page left.
+  page.host.api.register_handler_("hint.run", () => void ran.push("hint.run"));
+  page.host.page_hidden_(new Event("pagehide"));
+  assert.deepEqual(await outcome, { ok: false, message: "" });
+  assert.deepEqual(ran, []);
+});
+
+test("a mode change that waits on caret.js does not run when a pagehide fails that load", async () => {
+  const page = make_page();
+  void page.host.set_mode_("caret");
+  page.host.set_mode_("insert");
+  page.register_caret();
+  page.host.page_hidden_(new Event("pagehide"));
+  await page.settle_failed();
+  assert.deepEqual(page.reports, []);
+  assert.equal(page.state.get_mode_(), "normal");
 });
 
 test("a hold without drop on hide survives the page going away, as the command line hand-back does", async () => {
@@ -442,7 +584,7 @@ test("a bundle shows a toast through the host, and the error path takes it when 
   assert.deepEqual(page.toasts, ["Copied x"]);
   const bare = create_bundle_host();
   const shown: string[] = [];
-  bare.connect({ request_bundle_: async () => true, on_idle_: () => {}, hold_first_: () => {}, show_error_: (message) => shown.push(message), set_mode_: () => {} });
+  bare.connect({ request_bundle_: async () => true, on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, show_error_: (message) => shown.push(message), set_mode_: () => {} });
   bare.api.show_toast_("hello");
   assert.deepEqual(shown, ["hello"]);
 });
@@ -469,6 +611,7 @@ test("run_command answers failed for a failed load and for a bundle with no hand
   const lost = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[0]!.finish(false);
   assert.deepEqual(await lost, { ok: false, message: "DesertFox could not load hints" });
+  await page.settle_failed();
   assert.equal(page.host.is_loading_(), false);
   const empty = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[1]!.finish(true);
@@ -527,7 +670,7 @@ test("a load that never answers keeps the calls made in the gap waiting, and onc
   // The script ran, so the handlers it registered answer even though the load reports a failure.
   page.loads[0]!.finish(false);
   assert.deepEqual([await queued, await in_gap], [{ ok: true }, { ok: true }]);
-  await page.settle();
+  await page.settle_failed();
   assert.deepEqual(page.events, ["run log_x"]);
   void page.host.run_command_("text.input", "text", INPUT_ARGS, "");
   assert.deepEqual(ran, ["input", "input", "input"]);
@@ -859,4 +1002,48 @@ test("with no caret load running a mode change runs at once", () => {
   void page.host.run_command_("page.align", "whichkey", {}, "needs page");
   page.host.set_mode_("normal");
   assert.equal(page.state.get_mode_(), "normal");
+});
+
+// One host whose first answer for a bundle is `first`, and whose script registers a handler on the runs listed in `registers_on`.
+function confirming_host(first: boolean | "check", registers_on: ("first" | "retry")[]) {
+  const host = create_bundle_host();
+  const asked: (true | undefined)[] = [];
+  host.connect({
+    request_bundle_: async (_name, retry) => {
+      asked.push(retry);
+      if (registers_on.includes(retry ? "retry" : "first")) host.api.register_handler_("vim.enter", () => undefined);
+      return retry ? true : first;
+    },
+    on_idle_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
+    show_error_: () => {},
+    set_mode_: () => {},
+  });
+  return { host, asked };
+}
+
+test("an answer to confirm is checked against the handler the load is for: registered runs it, missing asks again once", async () => {
+  const done = confirming_host("check", ["first"]);
+  assert.deepEqual(await done.host.run_command_("vim.enter", "vim", {}, "needs vim"), { ok: true });
+  assert.deepEqual(done.asked, [undefined], "a registered handler is no reason to ask again");
+
+  const skipped = confirming_host("check", ["retry"]);
+  assert.deepEqual(await skipped.host.run_command_("vim.enter", "vim", {}, "needs vim"), { ok: true });
+  assert.deepEqual(skipped.asked, [undefined, true], "the skipped script runs on the retry");
+  assert.deepEqual(await skipped.host.run_command_("vim.enter", "vim", {}, "needs vim"), { ok: true });
+  assert.equal(skipped.asked.length, 2, "the next call finds the handler and asks nothing");
+
+  const never = confirming_host("check", []);
+  assert.deepEqual(await never.host.run_command_("vim.enter", "vim", {}, "needs vim"), { ok: false, message: "needs vim" });
+  assert.deepEqual(never.asked, [undefined, true], "one retry, never a loop");
+});
+
+test("a plain ok is never asked twice, and a preload has no handler to check", async () => {
+  const plain = confirming_host(true, []);
+  assert.deepEqual(await plain.host.run_command_("vim.enter", "vim", {}, "needs vim"), { ok: false, message: "needs vim" });
+  assert.deepEqual(plain.asked, [undefined]);
+  const preloaded = confirming_host("check", []);
+  preloaded.host.preload_("ui");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(preloaded.asked, [undefined]);
 });

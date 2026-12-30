@@ -3,6 +3,7 @@
 
 import type { Outcome, RunResponse } from "../../shared/messages/content.ts";
 import type { BundleHostApi, ExitDestination } from "../bundle_host.ts";
+import type { ArgsOf } from "../bundle_calls.ts";
 import { find_char_hit, find_char_matches, is_screen_unit, move_once, repeated_find } from "../../shared/text_motion.ts";
 import type { CharFind, Direction, MotionUnit, ScreenMotion } from "../../shared/text_motion.ts";
 import { yank_text } from "../../shared/copy/copy_text.ts";
@@ -149,10 +150,23 @@ function move_to_find(open: Session, find: CharFind, count: number, again: boole
   paint(open);
 }
 
+// A drag the user means to keep: the page holds one and no search match stands.
+const drag_stands_without_match = (): boolean => {
+  const model = page_text.read(undefined);
+  return find.position(model) === undefined && selections_of(model).some((selection) => page_selection_cursor(model, selection));
+};
+
 const sink_for = (mode: CaretMode) => ({
   // Showing the caret on entry is what makes entering the mode draw it at once.
   enter: () => {
     find_mode.end();
+    const keep_selection = page.desertfox_host.keep_selection_;
+    page.desertfox_host.keep_selection_ = "";
+    // `v` over a drag selects the dragged text, because caret mode would clear it. Other ways into caret mode start a caret.
+    if (mode === "caret" && keep_selection && page.desertfox_pick_target === undefined && drag_stands_without_match()) {
+      page.desertfox_host.set_mode_("visual");
+      return;
+    }
     const failed = sessions.enter_(mode);
     if (failed) page.desertfox_host.show_toast_(failed);
   },
@@ -237,12 +251,18 @@ const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> |
   if (action === "search") return run_in_background("open.search", { query: text });
   if (action === "ask") return run_in_background("ai_chat.ask", { prompt: args.prompt, text });
   const run = open.generation_;
-  // Visual mode stays until the copy is done, so a refused copy leaves the selection to retry.
-  return yank_text(navigator.clipboard, text, args.register as string | undefined, {
-    is_same_session_: () => sessions.is_run_(run) && is_visual(open.mode),
-    toast: page.desertfox_host.show_toast_,
-    leave_visual_: () => page.desertfox_host.set_mode_("caret"),
-  });
+  // Visual mode stays until the copy is done, so a refused copy leaves the selection to retry. Line visual mode yanks whole lines, so a vim paste puts them as lines.
+  return yank_text(
+    navigator.clipboard,
+    text,
+    args.register as string | undefined,
+    {
+      is_same_session_: () => sessions.is_run_(run) && is_visual(open.mode),
+      toast: page.desertfox_host.show_toast_,
+      leave_visual_: () => page.desertfox_host.set_mode_("caret"),
+    },
+    open.mode === "visual_line",
+  );
 };
 
 // A refused object leaves the selection as it was. Line visual mode widens every selection to whole lines, so an object leaves it for character visual mode, as in vim.
@@ -320,14 +340,17 @@ function follow_step(started: Session | undefined, run: number | undefined, outc
   if (started && sessions.is_run_(run)) follow_search(started, found_match(outcome));
 }
 
+// The count the router put in the args of a find command that counts itself. Absent means one.
+const counted = (args: Record<string, unknown>): number => (typeof args.count === "number" && Number.isSafeInteger(args.count) && args.count > 1 ? args.count : 1);
+
 // `n` and `N`: step to the match, and an open session takes its caret there. A session searches from its caret, so it first catches up with the page. Normal mode has no session.
-async function find_step(reverse: boolean): Promise<Outcome> {
+async function find_step(reverse: boolean, count: number): Promise<Outcome> {
   find_mode.end();
   try {
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
     const run = started?.generation_;
-    const outcome = await find.step(reverse, started && started.model_.point_at_(started.cursor.caret));
+    const outcome = await find.step(reverse, started && started.model_.point_at_(started.cursor.caret), count);
     follow_step(started, run, outcome);
     return outcome;
   } finally {
@@ -337,7 +360,7 @@ async function find_step(reverse: boolean): Promise<Outcome> {
 
 // `*` and `#`: search for the word or selection at once, and let an open session follow the match.
 // A refusal releases the page text too, because `word_target` may have read it.
-async function find_word(direction: "forward" | "backward"): Promise<Outcome> {
+async function find_word(direction: "forward" | "backward", count: number): Promise<Outcome> {
   find_mode.end();
   try {
     const started = sessions.current_();
@@ -345,9 +368,18 @@ async function find_word(direction: "forward" | "backward"): Promise<Outcome> {
     const target = word_target();
     if (typeof target === "string") return { ok: false, message: target };
     const run = started?.generation_;
-    const outcome = await find.jump(target.pattern, direction, target.from);
+    const outcome = await find.jump(target.pattern, direction, target.from, count);
     follow_step(started, run, outcome);
     return outcome;
+  } finally {
+    release_if_idle();
+  }
+}
+
+// Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
+async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promise<void> {
+  try {
+    await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep), line_holds_mode_);
   } finally {
     release_if_idle();
   }
@@ -369,24 +401,20 @@ if (!page.desertfox_caret_ready) {
   page.desertfox_host.register_handler_("find.open", (args) => {
     find_mode.end();
     const direction = args.direction === "backward" ? "backward" : "forward";
-    if (args.source === "word") return find_word(direction);
+    if (args.source === "word") return find_word(direction, counted(args));
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
-    sessions.hold_for_search_();
-    find.begin(direction, started?.model_.point_at_(started.cursor.caret));
-    return page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction });
+    return sessions.open_search_(
+      () => find.begin(direction, started?.model_.point_at_(started.cursor.caret)),
+      () => page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction }),
+      () => end_search({ keep: false }),
+    );
   });
-  page.desertfox_host.register_handler_("find.next", () => find_step(false));
-  page.desertfox_host.register_handler_("find.prev", () => find_step(true));
+  page.desertfox_host.register_handler_("find.next", (args) => find_step(false, counted(args)));
+  page.desertfox_host.register_handler_("find.prev", (args) => find_step(true, counted(args)));
   // Called by the command line while it is open, and not by any key.
   page.desertfox_host.register_handler_("find.live", (args) => find.update(args.text, args.report));
   page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
-  page.desertfox_host.register_handler_("find.end", async (args) => {
-    const keep = args.keep === true;
-    await find.end(keep);
-    // The search line closed on a session. Enter takes the caret to the match, and either way the mode goes back to the session's.
-    sessions.release_search_((open) => follow_search(open, keep));
-    release_if_idle();
-  });
+  page.desertfox_host.register_handler_("find.end", end_search);
   page.desertfox_host.register_handler_("find.clear", () => find.clear());
 }

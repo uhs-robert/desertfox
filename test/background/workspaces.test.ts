@@ -147,6 +147,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
   };
   const unused = () => Promise.reject(new Error("The unload pass never calls this"));
   const discard_deps: DiscardDeps = {
+    collapsed_group_ids: unused as never,
     read_tab: async (id) => {
       await yield_now();
       const read = tab(id);
@@ -531,6 +532,50 @@ test("rename refuses a name a live workspace holds and takes one only a closed w
   fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [...read_registry(fake.local.get(WORKSPACES_STORAGE_KEY)), { id: "gone", name: "old" }] });
   assert.equal(await workspaces.rename(1, "old"), "two");
   assert.deepEqual(names(), ["1", "old"]);
+});
+
+test("rename and reorder act on the workspace they are told to, and refuse an unknown name", async () => {
+  const { fake, workspaces, settled, names } = await started([{}]);
+  await workspaces.create(1, "two");
+  await settled();
+  assert.equal(await workspaces.rename(1, "first", "1"), "1", "the shown workspace is two, and the call renamed workspace 1");
+  assert.deepEqual(names(), ["first", "two"]);
+  await assert.rejects(workspaces.rename(1, "x", "nope"), /No workspace named "nope"/);
+  const before = registry_of(fake).map((entry) => [entry.name, entry.num]);
+  await workspaces.reorder(1, { kind: "set", number: 7 }, "first");
+  const after = Object.fromEntries(registry_of(fake).map((entry) => [entry.name, entry.num]));
+  assert.equal(after.first, 7, `took the number from ${JSON.stringify(before)}`);
+  await assert.rejects(workspaces.reorder(1, { kind: "set", number: 7 }, "nope"), /No workspace named "nope"/);
+});
+
+// The validator fills an omitted optional string with "", so that is what a plain `workspace.rename Office` carries.
+test("an empty or padded workspace target acts on the shown workspace or the named one", async () => {
+  const { fake, workspaces, settled, names } = await started([{}]);
+  await workspaces.create(1, "two");
+  await settled();
+  assert.equal(await workspaces.rename(1, "second", ""), "two");
+  assert.deepEqual(names(), ["1", "second"]);
+  await workspaces.reorder(1, { kind: "set", number: 9 }, "");
+  assert.equal(registry_of(fake).find((entry) => entry.name === "second")!.num, 9);
+  assert.equal(await workspaces.rename(1, "first", "  1 "), "1");
+  assert.deepEqual(names(), ["first", "second"]);
+});
+
+test("a named target needs no shown workspace, and an omitted one still does", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }];
+  const { fake, workspaces } = await started([{ window_id: 2, value: "a" }, {}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false, value: "a" }], registry });
+  await assert.rejects(workspaces.rename(1, "x"), /no workspaces/);
+  await assert.rejects(workspaces.reorder(1, { kind: "set", number: 4 }), /no workspaces/);
+  assert.equal(await workspaces.rename(1, "b", "a"), "a");
+  await workspaces.reorder(1, { kind: "set", number: 4 }, "b");
+  assert.deepEqual(numbers_of(fake), [["b", 4]]);
+});
+
+test("a number for a target that no window holds keeps its numeric name in step and drops no other workspace", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }, { id: "b", name: "2", num: 2 }, { id: "t", name: "3", num: 3 }];
+  const { fake, workspaces } = await started([{ value: "a" }, { value: "b", hidden: true }], { windows: [{ id: 1, incognito: false, value: "a" }], registry });
+  await workspaces.reorder(1, { kind: "set", number: 2 }, "3");
+  assert.deepEqual(registry_of(fake).map((entry) => [entry.id, entry.name, entry.num]), [["a", "a", 1], ["b", "3", 3], ["t", "2", 2]]);
 });
 
 test("a tab dragged in from another window joins the shown workspace", async () => {

@@ -2,6 +2,7 @@
 // the background, and the modes. Runs in every frame. A subframe starts on its first focus.
 
 import type { BackgroundToContent, CompiledKeymap, ContentToBackground, Mode, ModeIndicator, PageKeymap, ReadKeymap, RunResponse } from "../shared/index.ts";
+import type { BadgeMode, VimBadgeMode } from "../shared/command.ts";
 import { DEFAULT_MODE_INDICATOR, is_freed } from "../shared/index.ts";
 import { KEY_TEST_BUILD } from "../shared/key_test_build.ts";
 import { create_matcher, event_to_token, physical_token } from "../shared/keys/index.ts";
@@ -11,7 +12,7 @@ import { message_of } from "./bundle_host.ts";
 import type { PageHostApi } from "./bundle_host.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { bundles } from "./bundles.ts";
-import { deepest_focused_element, is_editable_element, set_editable_rules } from "./editable.ts";
+import { deepest_focused_element, escape_enters_vim, has_own_vim, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
 import { scroll_by, set_scroll_selector } from "./handlers/scroll.ts";
 import { shadow_root_of } from "./shadow.ts";
 import { create_cancelled_keys, type HeldPress } from "./cancelled_keys.ts";
@@ -22,11 +23,11 @@ import { badge_state } from "./badge_state.ts";
 import { DEFAULT_GRAB_STEP_PX } from "../shared/default_settings.ts";
 import { set_toast_durations, show_mode_label, show_toast } from "./ui_proxy.ts";
 import { holds_own_focus, wire_mode_reports } from "./mode_report.ts";
-import { page_mode } from "./page_mode.ts";
+import { create_part_reports, page_mode, shown_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
 import { run_content_steps, run_in_order } from "./run_content.ts";
-import { holds_keys_after, run_leaf } from "./run_leaf.ts";
+import { create_leaf_order, create_leaf_release, holds_keys_after, run_leaf } from "./run_leaf.ts";
 import { leaf_for_page } from "./leaf_for_page.ts";
 import { answer_park, focus_page_content, start_content_once } from "./handlers/focus.ts";
 import { read_field_text } from "./lib/field_text.ts";
@@ -38,6 +39,8 @@ declare const browser: MessagingBrowser;
 let mode_indicator: ModeIndicator = DEFAULT_MODE_INDICATOR;
 // Set in the top frame only, from the background, while a child frame holds focus.
 let focused_frame_mode: Mode | undefined;
+// The vim part of that frame's mode (insert inside its session).
+let focused_frame_badge: VimBadgeMode | undefined;
 let focused_frame = 0;
 // A frame of another site was handed back to this page, so the hints label its targets too.
 let frame_parked = false;
@@ -54,7 +57,7 @@ function refresh_mode_indicator(): void {
   const pass_next_armed = !focused_frame_mode && page_mode.is_pass_next_armed_();
   // A subframe that holds the focus in normal mode shows FRAME, so the user sees the keys act there.
   const site_label = focused_frame_mode ? "FRAME" : site_mode.modes_?.[site_mode.name_ ?? ""]?.label;
-  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ?? page_mode.key_mode_(), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
+  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : shown_mode(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
   // Once is armed on the top frame only. A child frame's armed once shows no parentheses, as with pass-next.
   const once_armed = !focused_frame_mode && page_mode.is_once_armed_();
   bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(once_armed && { once: true as const }), ...(site_label && { site: site_label }) };
@@ -101,12 +104,12 @@ const follow_prefix = (prefix: PendingPrefix | undefined, at_once?: boolean) => 
   follow_which_key(bundles, prefix?.typed_.length ? prefix : undefined, at_once, which_key_delay_ms, which_key_skip, bar_on);
 };
 
-// While a macro records, a leaf starts after the one before it has ended and sent its step, so a stop key cannot overtake a step still running. A hint pick waits on the user and sends its step when it begins, so the next leaf, which may be the Escape that ends the pick, never waits for it. A replay can wait on a pick too, and its own hold keeps a later stop key behind it.
-let last_leaf: Promise<unknown> = Promise.resolve();
 // The leaf that ran last, hint leaves included. A bundle that holds keys behind its own pick waits for its end through `leaf_end_`.
-let leaf_ran: Promise<unknown> = Promise.resolve();
+let leaf_ran: Promise<true | void> = Promise.resolve();
 
 let escape_to_page = false;
+const leaf_release = create_leaf_release();
+const run_in_leaf_order = create_leaf_order();
 
 const key_flow = create_key_flow({
   on_prefix_: follow_prefix,
@@ -122,28 +125,34 @@ const key_flow = create_key_flow({
     // A register paste joins the open insert session, so it must not end it.
     if (leaf.steps[0]?.invocation.id !== "register.paste") flush_typed_text();
     const run = () => run_leaf(leaf, count, repeat, send_to_background, page_mode.get_mode_, run_content_steps, show_toast);
-    const ran = (leaf_ran = recording === undefined ? run() : last_leaf.then(run));
-    if (!leaf.steps.some((step) => /^(hint\.run|macro\.play)$/.test(step.invocation.id))) last_leaf = ran;
-    if (holds_keys_after(leaf, is_editable_element(document.activeElement))) bundles.api.hold_keys_until_(ran.then(() => []), true);
+    const ran = (leaf_ran = run_in_leaf_order(leaf, !!recording, run));
+    if (holds_keys_after(leaf, page_mode.get_mode_() !== "vim" && is_editable_element(document.activeElement))) bundles.api.hold_keys_until_(leaf_release.after_(ran), true);
   },
   leave_insert_: () => {
     page_mode.escape();
     blur_focused_element();
   },
+  focused_: deepest_focused_element,
   // The one-shot normal prefix reads the keys as normal ones, in a field too.
   in_editable_field_: () => !page_mode.is_once_armed_() && is_editable_element(deepest_focused_element()),
   user_input_seen_: () => user_input_seen,
   blur_window_open_: () => Date.now() < blur_ends_ms,
-  escape_to_page_: () => escape_to_page,
+  escape_to_page_: () => escape_to_page || has_own_vim(deepest_focused_element()),
   is_loading_: bundles.is_loading_,
   loading_sink_bundles_: bundles.loading_sink_bundles_,
   sink_of_: bundles.sink_of_,
+  type_text_: (text) => void document.execCommand("insertText", false, text),
 });
 
 bundles.connect({
-  request_bundle_: async (name) => (await send_to_background({ type: "load_bundle", name })).ok,
+  request_bundle_: async (name, retry) => {
+    const answer = await send_to_background({ type: "load_bundle", name, ...(retry && { retry }) });
+    // A chat answer can lack `ok` when the background answered nothing, as for a window that closed.
+    return answer?.ok === true && answer.check === true && !retry ? "check" : answer?.ok === true;
+  },
   on_idle_: key_flow.release,
   hold_first_: key_flow.hold_first_,
+  drop_held_: key_flow.drop_held_,
   set_mode_: page_mode.set_mode_,
   escape_: page_mode.escape,
   show_toast_: (message, copied_chars) => show_toast(message, undefined, copied_chars),
@@ -233,6 +242,7 @@ const on_focusin = (event: Event) => follow_focus(true, event);
 // A focus move inside one shadow root never reaches the window listener of the bundle, so this one ends the text session too. The flush is a no-op once the session is closed, so a second focusout for the same move does nothing.
 const on_focusout = (event: Event) => {
   flush_typed_text();
+  key_flow.field_left_();
   follow_focus(false, event);
 };
 
@@ -283,11 +293,17 @@ function watch_roots_around_focus(): void {
 
 function sync_mode_to_focus(): void {
   watch_roots_around_focus();
-  bundles.in_mode_order_(is_editable_element(deepest_focused_element()) ? page_mode.focus_entered_editable_ : page_mode.focus_left_editable_);
+  const focused = deepest_focused_element();
+  bundles.in_mode_order_(is_editable_element(focused) ? page_mode.focus_entered_editable_ : page_mode.focus_left_editable_);
+  // A field with no caret API needs `vim_virtual` for vim mode. Where Escape enters the mode, it loads on focus, so the first Escape need not wait for it.
+  if (escape_enters_vim() && takes_vim_mode(focused) && (focused as HTMLInputElement).selectionStart === null) bundles.preload_("vim_virtual");
 }
 
 // The field that held the focus at the last key, or null when the focused element took no typing.
 let field_at_last_key: Element | null | undefined;
+let shown_at_last_key: BadgeMode | undefined;
+// Set by `start`: draws the badge again and reports the vim part if it moved.
+let sync_badge = () => {};
 
 // A page can start or end typing in the focused element with no focus event (see `is_editable_element`), so each key looks again.
 // The mode follows only a change, as it does for a focus event. A frame whose body is the editor keeps that body focused after Escape, and a key that forced the mode to match the focus would undo the Escape.
@@ -295,7 +311,15 @@ function follow_field_change(): void {
   const focused = deepest_focused_element();
   const field = is_editable_element(focused) ? focused : null;
   if (field !== field_at_last_key) sync_mode_to_focus();
+  // The page can change the box (disable it, change its type) with no focus event, and vim mode needs a box that takes it. Insert mode stays, as on a field that never qualified.
+  else if (!takes_vim_mode(focused, true)) page_mode.leave_vim_();
   field_at_last_key = field;
+  // A field that changed what vim mode takes, or an Escape rule, moves the label with no mode change.
+  const shown = shown_mode();
+  if (shown !== shown_at_last_key) {
+    shown_at_last_key = shown;
+    sync_badge();
+  }
 }
 
 // `blur_on_load`: the time the window of about 1 s ends, opened at the first install and each time the tab is shown again.
@@ -369,9 +393,11 @@ function install_matcher(reply: PageKeymap | undefined): void {
   bar_on = keymap?.bar === true;
   which_key_delay_ms = keymap?.which_key_delay_ms;
   key_flow.set_layout_fallback_(keymap?.layout_fallback !== false);
+  key_flow.set_timeoutlen_(keymap?.timeoutlen);
   set_toast_durations(keymap);
   grab_step_px = keymap?.grab_step_px ?? DEFAULT_GRAB_STEP_PX;
   which_key_skip = keymap?.which_key_skip;
+  if (recording !== reply?.recording) leaf_release.recording_changed_();
   recording = reply?.recording;
   escape_to_page = !!reply?.site_values?.escape_to_page;
   const was_in_field = is_editable_element(deepest_focused_element());
@@ -434,7 +460,7 @@ function read_page_keymap(): Promise<PageKeymap | undefined> {
 let media_by_step = false;
 
 function start(): void {
-  (window as unknown as { desertfox_host: PageHostApi }).desertfox_host = Object.assign(bundles.api, { is_editable_: is_editable_element, grab_step_px_: () => grab_step_px, pressed_keys_: () => pressed_keys, frame_parked_: () => frame_parked, scroll_by_: scroll_by, focused_: deepest_focused_element, leaf_end_: () => keep_chain(leaf_ran), visual_count_: (count: number | undefined, frame_id = 0) => ((visual_counts[frame_id] = count), refresh_mode_indicator()) });
+  (window as unknown as { desertfox_host: PageHostApi }).desertfox_host = Object.assign(bundles.api, { is_editable_: is_editable_element, grab_step_px_: () => grab_step_px, pressed_keys_: () => pressed_keys, frame_parked_: () => frame_parked, drop_held_: key_flow.drop_held_, scroll_by_: scroll_by, focused_: deepest_focused_element, leaf_end_: () => keep_chain(leaf_ran), vim_part_: page_mode.set_vim_part_, visual_count_: (count: number | undefined, frame_id = 0) => ((visual_counts[frame_id] = count), refresh_mode_indicator()) });
   listen("keydown", on_keydown);
   listen("keypress", on_keypress);
   listen("keyup", on_keyup);
@@ -457,9 +483,12 @@ function start(): void {
   // One late report covers the several that one focus event starts, because the background reads a second claim as the frame taking the focus back from its park. The claim is the one made when the report was asked for or the one at send time: the focus can slip away in that task, and the document can get it only in that task.
   let late_claim = false;
   let late_pending = false;
+  const parts = create_part_reports(() => report_mode());
+  sync_badge = () => (refresh_mode_indicator(), parts.sync_());
   const report_mode = () => {
     setTimeout(hand_focus_to_parent);
-    const send = (focus: boolean) => void send_to_background({ type: "mode_changed", mode: page_mode.get_mode_(), focus, step: media_by_step, activated: activated(), in_field: is_editable_element(deepest_focused_element()) });
+    const reported_badge = parts.mark_();
+    const send = (focus: boolean) => void send_to_background({ type: "mode_changed", mode: page_mode.get_mode_(), ...(reported_badge && { badge: reported_badge }), focus, step: media_by_step, activated: activated(), in_field: is_editable_element(deepest_focused_element()) });
     if (window === window.top || activated()) return send(holds_own_focus(document));
     late_claim = holds_own_focus(document);
     if (!late_pending) (late_pending = true), setTimeout(() => ((late_pending = false), send(late_claim || holds_own_focus(document))));
@@ -510,15 +539,23 @@ function start(): void {
 
   page_mode.listen_display_(() => {
     refresh_mode_indicator();
+    // The session ends or starts with no mode change (its field is disabled), and the background still shows the old part.
+    parts.sync_();
     // The which-key panel lists the normal keys as soon as the one-shot normal prefix is armed.
     // Past `follow_prefix`, which drops a prefix with no keys (a bare count): the root with no keys lists the first keys.
     if (page_mode.is_once_armed_()) follow_which_key(bundles, { mode: "normal", typed_: [] }, true, which_key_delay_ms, undefined, bar_on);
   });
 
-  const ask_keymap = create_keymap_asks(read_page_keymap, install_matcher);
+  const ask_keymap = create_keymap_asks(read_page_keymap, (reply) => {
+    install_matcher(reply);
+    // The reply carries `vim_on_escape`, which the badge part of a fresh field reads.
+    parts.sync_();
+  });
 
   browser.runtime.onMessage.addListener((raw: unknown) => {
     const message = raw as BackgroundToContent;
+    // One return at the end compiles smaller than one in its branch.
+    let keymap_installed: Promise<void> | undefined;
     if (message.type === "ping") return Promise.resolve(true);
     if (message.type === "focus_page") {
       if (message.park) {
@@ -539,7 +576,7 @@ function start(): void {
     } else if (message.type === "replay_hold") {
       // The keys wait the whole replay, in the mode the macro leaves. They are dropped when the replay fails or stops, or when the background is gone.
       replaying = true;
-      bundles.api.hold_keys_until_(send_to_background({ type: "replay_end" }).then((ended) => ((replaying = false), ended.ok || key_flow.drop_held_(), [])), true);
+      bundles.api.hold_keys_until_(send_to_background({ type: "replay_end" }).then((ended) => ((replaying = false), !ended.ok)), true);
     } else if (message.type === "refusal") show_toast(message.refusal.message, message.kind, message.copied_chars);
     else if (message.type === "media" && takes_media_step(message, browser.runtime.getFrameId(window))) media_step(message.on, undefined, message.item);
     else if (message.type === "set_mode" && !(message.held && was_all_off)) {
@@ -547,6 +584,7 @@ function start(): void {
       sync_mode_to_focus();
     } else if (message.type === "frame_mode") {
       focused_frame_mode = message.mode;
+      focused_frame_badge = message.badge;
       focused_frame = message.frame_id ?? 0;
       frame_parked = message.parked === true;
       // Only the top frame hears `frame_mode`. Its watch on the focused child frame lives in the ui bundle, loaded when a child first takes the focus.
@@ -554,10 +592,15 @@ function start(): void {
       refresh_mode_indicator();
     }
     else if (message.type === "tree_updated") {
-      // A keymap update installs even an identical answer: it ends a running site mode.
-      installed_text = undefined;
-      void ask_keymap();
+      // `macro.record` and `macro.stop` wait for the keymap that the update before theirs asked for. A second ask would hold the keys for another round trip.
+      if (message.await_install) keymap_installed = ask_keymap(false);
+      else {
+        // A keymap update installs even an identical answer: it ends a running site mode.
+        installed_text = undefined;
+        void ask_keymap();
+      }
     }
+    return keymap_installed;
   });
 
   void ask_keymap();

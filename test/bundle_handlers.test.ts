@@ -13,15 +13,20 @@ const INTERNAL_IDS: Record<BundleName, string[]> = {
   whichkey: ["whichkey", "whichkey.draw", "whichkey.erase", "whichkey.media_panel"],
   cmdline: ["cmdline.token", "cmdline.headings", "cmdline.find_status", "cmdline.focus", "cmdline.end", "cmdline.find_text", "cmdline.find_end", "cmdline.headings_ask"],
   ui: ["ui.toast", "ui.frame_watch", "ui.badge_count", "ui.badge"],
-  page: ["once.start", "once.mode"],
-  text: ["text.input", "text.flush"],
+  page: ["once.start", "once.mode", "page.history_go"],
+  text: ["text.input", "text.flush", "text.settle"],
   editor: [],
   site_actions: [],
   grab: ["grab.mode"],
+  vim: ["vim.start"],
   item: ["item.start", "item.mark", "item.lists", "item.current", "item.range", "item.cursor"],
   tree: [],
   item_act: [],
   next_page: [],
+  vim_virtual: ["vim_virtual.ready"],
+  vim_rich: ["vim_rich.ready"],
+  vim_editor: ["vim_editor.ready"],
+  vim_block: ["vim_block.ready"],
 };
 
 const root = new URL("../", import.meta.url);

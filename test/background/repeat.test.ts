@@ -313,6 +313,14 @@ test("a held key's repeat reaches the recorder flagged, whether it finished or f
   assert.deepEqual(seen, [false, true, true]);
 });
 
+test("insert keys that are only a line break and a tab, as an editor's indent, pass the check of a recorded step", async () => {
+  await import("../../src/background/command_modules.ts");
+  const { registry } = await import("../../src/shared/registry/builtin.ts");
+  const record = (keys: string) => page_steps({ type: "record_step", invocations: [{ id: "vim.keys", args: { mode: "insert", keys } }] }, (id) => registry.get(id), {});
+  for (const keys of ["\n", "\t", "\n\t"]) assert.deepEqual(record(keys), [{ id: "vim.keys", args: { mode: "insert", keys } }]);
+  for (const keys of ["", " "]) assert.equal(record(keys), undefined);
+});
+
 // The recorder sends the entry and the text as one request. The real definitions decide what the page may record.
 test("typed text is recorded in the slot of the window it came from, and `.` replays the entry then the text with the count", async () => {
   await import("../../src/background/command_modules.ts");

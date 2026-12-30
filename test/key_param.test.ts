@@ -177,6 +177,7 @@ function make_flow() {
   const ran: string[] = [];
   const prefixes: (string[] | undefined)[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => false,
     user_input_seen_: () => false,
     blur_window_open_: () => false,

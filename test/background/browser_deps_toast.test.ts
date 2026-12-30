@@ -19,7 +19,7 @@ const bar = { up: false, shown: [] as unknown[] };
 };
 
 // Imported after the stub, because browser_deps reads the global when it loads.
-const { reach_bar_toasts, show_toast_on_tab } = await import("../../src/background/browser_deps.ts");
+const { make_router_deps, reach_bar_toasts, show_toast_on_tab } = await import("../../src/background/browser_deps.ts");
 reach_bar_toasts({ show_toast: async (_tab_id, _is_private, _allow_private, text) => bar.up && (bar.shown.push(text), true) });
 
 test("a toast without the desktop fallback reaches the bar when it is up, and nothing at all when it is off", async () => {
@@ -31,6 +31,19 @@ test("a toast without the desktop fallback reaches the bar when it is up, and no
   assert.deepEqual(notified, [], "no desktop notification");
   await show_toast_on_tab({ tab_id: 3 }, "copy_page", "Copied the address", "success");
   assert.equal(notified.length, 1, "a toast with the fallback still notifies");
+});
+
+test("the refusal path, which a key that came too late takes, uses the bar when it is up and a desktop notification when it is off", async () => {
+  const { show_refusal } = make_router_deps(async () => assert.fail("a refusal reads no config"), {} as never);
+  const late_key = { id: "browser_module.late_key", message: "Press it again" };
+  const before = { shown: bar.shown.length, notified: notified.length };
+  bar.up = true;
+  assert.equal(await show_refusal(3, late_key), "bar");
+  assert.deepEqual([bar.shown.length, notified.length], [before.shown + 1, before.notified]);
+  bar.up = false;
+  assert.equal(await show_refusal(3, late_key), "notification");
+  assert.equal(notified.length, before.notified + 1);
+  assert.equal((notified.at(-1) as { message: string }).message, "Press it again");
 });
 
 test("a notice for another add-on's tab page loses its text before it is sent, and one for a web page keeps it", async () => {

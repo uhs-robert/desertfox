@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkbox_in } from "../src/content/item_act/checkbox.ts";
+import { toggle_media_in } from "../src/content/item_act/media.ts";
+import { fold_control_in, toggle_control_in } from "../src/content/item_act/fold.ts";
 
 // An item of fake elements. A selector matches the elements whose `kind` it names, and `shown` stands for the visibility rule.
-type Fake = { name: string; kind: string; shown: boolean };
+type Fake = { name: string; kind: string; shown: boolean; label?: boolean };
 const shown_box = (name: string, kind: string): Fake => ({ name, kind, shown: true });
 const item_of = (elements: Fake[], own?: Fake) =>
   ({
@@ -14,7 +16,7 @@ const item_of = (elements: Fake[], own?: Fake) =>
     querySelectorAll: (selector: string) =>
       elements
         .filter((element) => selector.includes(element.kind))
-        .map((element) => ({ matches: () => true, name: element.name, checkVisibility: () => element.shown, getClientRects: () => (element.shown ? [{}] : []) })),
+        .map((element) => ({ matches: () => true, name: element.name, checkVisibility: () => element.shown, getClientRects: () => (element.shown ? [{}] : []), labels: element.label === undefined ? [] : [{ name: `${element.name} label`, checkVisibility: () => element.label, getClientRects: () => (element.label ? [{}] : []) }] })),
   }) as unknown as Element;
 const name_of = (element: Element | undefined) => (element as unknown as { name: string } | undefined)?.name;
 
@@ -28,6 +30,21 @@ test("with no native checkbox the first shown role checkbox is taken", () => {
   assert.equal(name_of(checkbox_in(item)), "aria");
 });
 
+test("a role=switch is a checkbox when no checkbox shows, and a native checkbox still comes first", () => {
+  assert.equal(name_of(checkbox_in(item_of([shown_box("switch", 'role="switch"')]))), "switch");
+  assert.equal(name_of(checkbox_in(item_of([shown_box("switch", 'role="switch"'), shown_box("native", 'type="checkbox"')]))), "native");
+});
+
+test("the role step leaves out controls with aria-pressed, and a target still replaces the search", () => {
+  const selectors: string[] = [];
+  const item = { matches: () => false, querySelectorAll: (selector: string) => (selectors.push(selector), []) } as unknown as Element;
+  checkbox_in(item);
+  assert.ok(selectors.some((selector) => selector.includes("role=\"switch\"") && selector.includes(":not([aria-pressed])")));
+  selectors.length = 0;
+  checkbox_in(item, ".star");
+  assert.deepEqual(selectors, [".star"]);
+});
+
 test("a hidden native checkbox is skipped, and an item with none shown has no checkbox", () => {
   const item = item_of([{ name: "hidden", kind: 'type="checkbox"', shown: false }]);
   assert.equal(checkbox_in(item), undefined);
@@ -37,6 +54,49 @@ test("a target selector replaces the search", () => {
   const item = item_of([shown_box("native", 'type="checkbox"'), shown_box("star", ".star")]);
   assert.equal(name_of(checkbox_in(item, ".star")), "star");
   assert.equal(checkbox_in(item, ".missing"), undefined);
+});
+
+test("with no checkbox, the first shown summary of a details is the fold control, before an aria-expanded control", () => {
+  const item = item_of([shown_box("aria", "[aria-expanded]"), { name: "hidden summary", kind: "details > summary", shown: false }, shown_box("summary", "details > summary")]);
+  assert.equal(checkbox_in(item), undefined);
+  assert.equal(name_of(fold_control_in(item)), "summary");
+});
+
+test("with no summary the first shown aria-expanded control is the fold control", () => {
+  const item = item_of([{ name: "hidden", kind: "[aria-expanded]", shown: false }, shown_box("aria", "[aria-expanded]")]);
+  assert.equal(name_of(fold_control_in(item)), "aria");
+});
+
+test("an item with no checkbox and no fold control has nothing to toggle", () => {
+  assert.equal(fold_control_in(item_of([shown_box("link", ".link")])), undefined);
+});
+
+test("the reddit shape: the item is the summary of its details, and it is the fold control", () => {
+  const item = item_of([], shown_box("comment summary", "details > summary"));
+  assert.equal(name_of(fold_control_in(item)), "comment summary");
+});
+
+test("a target that matches nothing refuses and does not fold, while no target falls back to the fold control", () => {
+  const item = item_of([shown_box("summary", "details > summary")]);
+  assert.equal(toggle_control_in(item, ".missing"), undefined);
+  assert.equal(name_of(toggle_control_in(item)), "summary");
+  assert.equal(name_of(toggle_control_in(item_of([shown_box("native", 'type="checkbox"'), shown_box("summary", "details > summary")]))), "native");
+});
+
+test("the fold fallback leaves out a pressed toggle button", () => {
+  // The fake applies the `:not([aria-pressed])` part of the selector to a flag, as the browser does to the attribute.
+  const control = (name: string, pressed: boolean) => ({ name, matches: (selector: string) => !(selector.includes("[aria-pressed]") && pressed), checkVisibility: () => true, getClientRects: () => [{}] });
+  const controls = [control("like", true), control("fold", false)];
+  const item = { matches: () => false, querySelectorAll: (selector: string) => (selector.startsWith("[aria-expanded]") ? controls : []) } as unknown as Element;
+  assert.equal(name_of(fold_control_in(item)), "fold");
+});
+
+test("the aria-expanded fallback skips menu buttons and text fields", () => {
+  // A skipped control fails the selector's `:not(...)` part, which the fake reads off the selector text.
+  const control = (name: string, skipped: boolean) => ({ name, matches: (selector: string) => !(skipped && selector.includes(":not(")), checkVisibility: () => true, getClientRects: () => [{}] });
+  const item_with = (...controls: ReturnType<typeof control>[]) => ({ matches: () => false, querySelectorAll: (selector: string) => (selector.startsWith("[aria-expanded]") ? controls : []) }) as unknown as Element;
+  assert.equal(name_of(fold_control_in(item_with(control("menu", true), control("combo", true), control("fold", false)))), "fold");
+  assert.equal(fold_control_in(item_with(control("menu", true))), undefined);
 });
 
 test("the item_act bundle registers page.item_action and page.item_focus, and registers once", async () => {
@@ -251,4 +311,107 @@ test("a row link with no href (a role=button element) counts as no link", async 
   assert.deepEqual(buttons.sent, []);
   const mixed = await run_open("open_background", "item_visual", { addresses: ["", "https://b/"], from: 0, to: 1 });
   assert.deepEqual(mixed.sent, [{ url: "https://b/", where: "background" }]);
+});
+
+test("a hidden native checkbox with a shown label is taken last, and Space clicks the label", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(checkbox_in(item_of([hidden]))), "switch");
+  assert.equal(name_of(toggle_control_in(item_of([hidden]))), "switch label");
+  assert.equal(name_of(checkbox_in(item_of([hidden, shown_box("aria", 'role="switch"')]))), "aria");
+});
+
+test("a hidden native checkbox with no shown label is not clicked", () => {
+  assert.equal(checkbox_in(item_of([{ name: "bare", kind: 'type="checkbox"', shown: false }])), undefined);
+  assert.equal(toggle_control_in(item_of([{ name: "dim", kind: 'type="checkbox"', shown: false, label: false }])), undefined);
+});
+
+test("a site target replaces the hidden-label search", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(checkbox_in(item_of([hidden]), ".missing"), undefined);
+  assert.equal(name_of(checkbox_in(item_of([hidden, shown_box("star", ".star")]), ".star")), "star");
+  assert.equal(toggle_control_in(item_of([hidden]), ".star"), undefined);
+});
+
+test("a hidden checkbox with a shown label comes before a fold control", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("summary", "details > summary")]))), "switch label");
+});
+
+test("a hidden checkbox with a shown label comes before the media step", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("video", "video")]))), "switch label");
+});
+
+// A fake media element. `play_result` is what play() returns, so a test can make it reject.
+const media_item = (players: { name: string; shown: boolean; paused?: boolean; ended?: boolean; play_result?: Promise<void>; shadow?: unknown[] }[], log: string[]) =>
+  ({
+    querySelectorAll: () =>
+      players.map((player) => ({
+        localName: "video",
+        openOrClosedShadowRoot: null,
+        checkVisibility: () => player.shown,
+        getClientRects: () => (player.shown ? [{}] : []),
+        paused: player.paused ?? true,
+        ended: player.ended ?? false,
+        play: () => (log.push(`play ${player.name}`), player.play_result ?? Promise.resolve()),
+        pause: () => void log.push(`pause ${player.name}`),
+      })),
+  }) as unknown as Element;
+
+test("Space on an item with media and nothing to click plays a paused video and pauses a playing one", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true }], log)), true);
+  assert.equal(toggle_media_in(media_item([{ name: "b", shown: true, paused: false }], log)), true);
+  assert.equal(toggle_media_in(media_item([{ name: "c", shown: true, ended: true, paused: false }], log)), true);
+  assert.deepEqual(log, ["play a", "pause b", "play c"]);
+});
+
+test("the media step is last: a checkbox or a fold control comes first, and the toggle control leaves media alone", () => {
+  const item = item_of([shown_box("native", 'type="checkbox"'), shown_box("summary", "details > summary")]);
+  assert.equal(name_of(toggle_control_in(item)), "native");
+  assert.equal(toggle_control_in(item_of([shown_box("video", "video")])), undefined);
+});
+
+test("with several players the first shown one is taken, and an item with none shown has no media step", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "hidden", shown: false }, { name: "first", shown: true }, { name: "second", shown: true }], log)), true);
+  assert.deepEqual(log, ["play first"]);
+  assert.equal(toggle_media_in(media_item([{ name: "hidden", shown: false }], log)), false);
+  assert.equal(toggle_media_in(media_item([], log)), false);
+});
+
+test("a play() the browser refuses is dropped and raises nothing", async () => {
+  const log: string[] = [];
+  const rejected = Promise.reject(new Error("NotAllowedError"));
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true, play_result: rejected }], log)), true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(log, ["play a"]);
+});
+
+test("a video inside a closed shadow root is found", () => {
+  const log: string[] = [];
+  const inner = { localName: "video", checkVisibility: () => true, getClientRects: () => [{}], paused: true, ended: false, play: () => (log.push("play inner"), Promise.resolve()), pause: () => {}, openOrClosedShadowRoot: null };
+  const host = { localName: "x-player", openOrClosedShadowRoot: { querySelectorAll: () => [inner] }, shadowRoot: null };
+  assert.equal(toggle_media_in({ querySelectorAll: () => [host] } as unknown as Element), true);
+  assert.deepEqual(log, ["play inner"]);
+});
+
+test("with several players, a playing one is paused even when a paused one comes first", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "first", shown: true }, { name: "second", shown: true, paused: false }, { name: "third", shown: true, paused: false }], log)), true);
+  assert.deepEqual(log, ["pause second"]);
+});
+
+test("a row with a target skips the media step", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true }], log), ".star"), false);
+  assert.deepEqual(log, []);
+});
+
+test("an item that is itself a custom-player host finds the video in its own shadow root", () => {
+  const log: string[] = [];
+  const inner = { localName: "video", checkVisibility: () => true, getClientRects: () => [{}], paused: true, ended: false, play: () => (log.push("play inner"), Promise.resolve()), pause: () => {}, openOrClosedShadowRoot: null };
+  const item = { querySelectorAll: () => [], openOrClosedShadowRoot: { querySelectorAll: () => [inner] }, shadowRoot: null };
+  assert.equal(toggle_media_in(item as unknown as Element), true);
+  assert.deepEqual(log, ["play inner"]);
 });

@@ -4,7 +4,8 @@
 // The top frame only: an iframe of the page runs in its own document, which a top frame script does not reach.
 
 import { choose_frames } from "../../src/background/media_actions.ts";
-import { apply_in_frame, media_in, scan_frame, visible_area } from "../../src/content/media/frame_media.ts";
+import { media_in } from "../../src/content/lib/media_in.ts";
+import { apply_in_frame, scan_frame, visible_area } from "../../src/content/media/frame_media.ts";
 import { find_player } from "../../src/content/player_box.ts";
 
 const MESSAGE_PREFIX = "desertfox-browser-module:media-";

@@ -23,15 +23,21 @@ export type Sink = { on_token_: (token: string, physical?: string | null) => "ha
 export type HandlerResult = void | Outcome | Promise<void | Outcome>;
 export type BundleHandler = (args: Record<string, unknown>) => HandlerResult;
 
+// What ends a hold: the keys to run ahead of the held ones, none, or true to drop the held keys.
+export type HandBack = readonly string[] | boolean | void;
+
 // What a bundle sees of the host.
 export type BundleHostApi = {
-  register_sink_: (mode: Mode, sink: Sink) => void;
+  // Without a sink the mode has none any more.
+  register_sink_: (mode: Mode, sink: Sink | undefined) => void;
   // The args of an id in `bundle_calls.ts` are typed there. Any other id takes a record.
   register_handler_: <Id extends string>(command_id: Id, handler: (args: ArgsOf<Id>) => HandlerResult) => void;
   // Any mode, the same path as a key that changes mode. A bundle uses it to enter its own mode.
   set_mode_: (mode: Mode) => void;
   // No `_` suffix: the key test reads `desertfox_host.get_mode()` through the debugger.
   get_mode: () => Mode;
+  // Raised by the `v` and `gV` bindings before they enter caret mode, and read once by the caret sink on entry. Every `mode.set` writes it.
+  keep_selection_?: string;
   // Leaves hint or command line mode for the mode it was opened from, and any other mode for normal.
   escape_: () => void;
   // Runs a handler of another bundle, loading that bundle first if needed. The id need not be a registry command: a bundle may offer handlers only its sibling calls. The args are bundle-internal and unchecked by the validator, and may hold functions.
@@ -45,21 +51,22 @@ export type BundleHostApi = {
   scroll_box_: () => Element;
   // Holds the keys that can bind until `handed_back` settles, then replays its keys ahead of them. The command line hands back this way the keys its frame got after the line ended.
   // `drop_on_hide` ends the hold, with no keys handed back, when the page goes away, so a reply lost to the page cache cannot leave the keys held.
-  hold_keys_until_: (handed_back: Promise<readonly string[]>, drop_on_hide?: boolean) => void;
+  hold_keys_until_: (handed_back: Promise<HandBack>, drop_on_hide?: boolean) => void;
   // In another add-on's panel: the which-key bundle asked the module for the key list over the page, which the next key closes.
   root_listed_?: boolean;
 };
 
 // What main.ts adds to the host a bundle sees: the frame's own answer to `is_editable_element`, which holds the per-site rules (a bundle's copy of editable.ts has none), and the `grab_step_px` the compiled keymap carries.
-export type PageHostApi = BundleHostApi & { is_editable_: (element: Element | null) => boolean; grab_step_px_: () => number; pressed_keys_: () => number; frame_parked_: () => boolean; scroll_by_: (dx: number, dy: number) => void; focused_: () => Element | null; leaf_end_: () => Promise<void>; visual_count_: (count: number | undefined, frame_id?: number) => void };
+export type PageHostApi = BundleHostApi & { is_editable_: (element: Element | null) => boolean; grab_step_px_: () => number; pressed_keys_: () => number; frame_parked_: () => boolean; drop_held_: () => void; scroll_by_: (dx: number, dy: number) => void; focused_: () => Element | null; leaf_end_: () => Promise<void>; visual_count_: (count: number | undefined, frame_id?: number) => void; vim_part_: (part: "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace" | undefined) => void };
 
 export type BundleHostDeps = {
-  // Never rejects: a failure answers false.
-  request_bundle_: (name: BundleName) => Promise<boolean>;
+  // Never rejects: a failure answers false. "check" is an ok that the page must confirm (`RunResponse.check`): the host asks again with `retry` when the handler that the load is for has not registered. Firefox skips the script of a page that entered the back-forward cache while it compiled, and still resolves the injection.
+  request_bundle_: (name: BundleName, retry?: true) => Promise<boolean | "check">;
   // Runs after a load and everything that waited on it is done, so held keys can replay.
   on_idle_: () => void;
   // Puts keys typed in another document ahead of the held ones, for the next `on_idle_` to replay.
   hold_first_: (tokens: readonly string[]) => void;
+  drop_held_: () => void;
   show_error_: (message: string) => void;
   // Without it a bundle's toast goes to show_error_.
   show_toast_?: (message: string, copied_chars?: number) => void;
@@ -79,9 +86,10 @@ export function settle(call: () => HandlerResult): Promise<Outcome> {
 }
 
 export function create_bundle_host() {
-  const sinks = new Map<Mode, Sink>();
+  const sinks = new Map<Mode, Sink | undefined>();
   const handlers = new Map<string, BundleHandler>();
-  const loads = new Map<BundleName, Promise<boolean>>();
+  // "hidden": the page went into the back-forward cache before the answer came, which then never comes.
+  const loads = new Map<BundleName, Promise<boolean | "hidden">>();
   // A bundle registers its handlers as its script runs, a little before its load answers. Calls queued on the load run when it answers, so until then a new call queues behind them.
   const unanswered = new Set<BundleName>();
   let deps: BundleHostDeps;
@@ -89,32 +97,48 @@ export function create_bundle_host() {
   const waiting_on_sink_bundle = new Map<BundleName, number>();
   let current_mode: Mode = "normal";
   // The holds that `page_hidden_` ends: a lost reply must not leave the keys held after the page returns from the page cache.
-  const ending_on_hide = new Set<(tokens: readonly string[]) => void>();
+  const ending_on_hide = new Set<() => void>();
+  // The loads still waiting for an answer, which a pagehide ends.
+  const loads_ending_on_hide = new Set<() => void>();
 
   // A second call joins the first load. A failed load is forgotten, so the next call tries again.
   // Keys stay held until `after` has run, because `after` may change the mode they replay in.
   // `hold` false is for work that does not decide how keys replay, such as drawing, so keys do not wait for it.
-  function after_load(name: BundleName, after: (loaded: boolean) => void, hold = true): void {
+  // `expects` is a handler the bundle must register, for the load to confirm against.
+  function after_load(name: BundleName, after: (loaded: boolean, hidden: boolean) => void, hold = true, expects?: string): void {
     let started = loads.get(name);
     if (!started) {
-      started = deps.request_bundle_(name);
+      let end_on_hide!: () => void;
+      const asked = (async () => {
+        const answer = await deps.request_bundle_(name);
+        if (answer !== "check") return answer;
+        return expects === undefined || handlers.has(expects) ? true : (await deps.request_bundle_(name, true)) !== false;
+      })();
+      // A page in the back-forward cache never gets the answer, and a page that unloads needs none, so a load that a pagehide failed meets no late answer.
+      started = Promise.race([asked, new Promise<"hidden">((resolve) => loads_ending_on_hide.add((end_on_hide = () => resolve("hidden"))))]);
       loads.set(name, started);
       unanswered.add(name);
       // Registered ahead of every `after`, so the calls queued on the load run before a new call can take the fast path.
-      void started.then((loaded) => (unanswered.delete(name), loaded || loads.delete(name)));
+      void started.then((loaded) => (loads_ending_on_hide.delete(end_on_hide), unanswered.delete(name), loaded === true || loads.delete(name)));
     }
     const sink_bundle = hold && Object.values(BUNDLE_FOR_MODE).includes(name);
     if (hold) waiting++;
     if (sink_bundle) waiting_on_sink_bundle.set(name, (waiting_on_sink_bundle.get(name) ?? 0) + 1);
-    void started.then((loaded) => {
+    void started.then((answer) => {
+      const loaded = answer === true;
       try {
-        after(loaded);
+        after(loaded, answer === "hidden");
       } catch (error) {
         deps.show_error_((error as Error).message);
       }
-      if (hold) waiting--;
-      if (sink_bundle) waiting_on_sink_bundle.set(name, waiting_on_sink_bundle.get(name)! - 1);
-      deps.on_idle_();
+      const done = () => {
+        if (hold) waiting--;
+        if (sink_bundle) waiting_on_sink_bundle.set(name, waiting_on_sink_bundle.get(name)! - 1);
+        deps.on_idle_();
+      };
+      // A failed load answers its callers first and keeps its hold a turn longer: the held keys replay once they have left the mode that waited on it, and a key pressed meanwhile queues behind them.
+      if (loaded) done();
+      else setTimeout(done);
     });
   }
 
@@ -130,25 +154,28 @@ export function create_bundle_host() {
       : new Promise<Outcome>((resolve) =>
           after_load(
             name,
-            (loaded) =>
+            (loaded, hidden) =>
               resolve(
                 settle(() => {
+                  // A load the page left behind fails with no message, since it is no fault to show, and runs nothing on the page that left, even when the bundle registered.
+                  if (hidden) throw new RuntimeRefusal("");
                   const registered = handlers.get(command_id);
                   if (!registered) throw new RuntimeRefusal(loaded ? missing : `DesertFox could not load ${name}`);
                   return registered(args);
                 }),
               ),
             hold,
+            command_id,
           ),
         );
-    if (!hold) void answer.then((outcome) => outcome.ok || deps.show_error_(outcome.message));
+    if (!hold) void answer.then((outcome) => outcome.ok || !outcome.message || deps.show_error_(outcome.message));
     return answer;
   }
 
   // Runs a mode change now, or after caret.js has loaded if it is loading: a caret mode set meanwhile waits on that load, and a later change must not overtake it. A load for a caret command such as a search holds the changes too, for a few ms at most.
   // Keys need no such wait, because key_flow holds them while a sink bundle loads.
   function in_mode_order_(change: () => void): void {
-    if (unanswered.has("caret")) after_load("caret", change);
+    if (unanswered.has("caret")) after_load("caret", (_loaded, hidden) => hidden || change());
     else change();
   }
 
@@ -161,6 +188,8 @@ export function create_bundle_host() {
     connect: (next: BundleHostDeps) => {
       deps = next;
     },
+    // Loads a bundle ahead of its first call. Keys do not wait for it, and a failed load is forgotten, so the call that needs the bundle tries again and reports the failure.
+    preload_: (name: BundleName): void => after_load(name, () => {}, false),
     // A new key in a hint pick skips the captured-key holds, because a macro replay holds keys while its pick waits for its labels. Held keys still wait, so none drains into the pick.
     is_loading_: (taking?: boolean) => waiting > (taking && current_mode == "hint" ? ending_on_hide.size : 0),
     // The bundles loading now that register a sink, so their mode may take keys once the load is done.
@@ -179,9 +208,13 @@ export function create_bundle_host() {
       // The page bundle takes the frame back to the mode a one-shot normal command came from. Only a loaded bundle hears, so its start reads the mode it missed.
       void handlers.get("once.mode")?.({ mode_: next });
     },
-    // The tab or page went away. A mode with a sink ends and the page returns to normal mode.
-    page_hidden_: (): void => {
-      for (const release of [...ending_on_hide]) release([]);
+    // The tab or page went away. Held keys are dropped, so none acts out of sight. A mode with a sink ends and the page returns to normal mode.
+    // `left` is the pagehide of a document that leaves. A load still waiting then fails, so it holds no keys and the next call loads again: the answer never reaches a page in the back-forward cache. A tab switch keeps the load, whose answer still comes.
+    page_hidden_: (left?: Event): void => {
+      // Ahead of the releases, which replay what is left.
+      deps.drop_held_();
+      for (const release of [...ending_on_hide]) release();
+      if (left) for (const end of [...loads_ending_on_hide]) end();
       const sink = sinks.get(current_mode);
       if (!sink) return;
       current_mode = "normal";
@@ -201,15 +234,17 @@ export function create_bundle_host() {
       scroll_box_: () => (end_flight(), scroll_target("y")),
       hold_keys_until_: (handed_back, drop_on_hide?: boolean) => {
         waiting++;
-        const release = (tokens: readonly string[]) => {
+        const release = (answer?: HandBack) => {
           // A hold ends once, by its reply or by the page going away, whichever comes first.
           if (!ending_on_hide.delete(release) && drop_on_hide) return;
-          deps.hold_first_(tokens);
+          // Another frame's or the command line's keys can arrive after the hide emptied the queue.
+          if (answer === true || document.hidden) deps.drop_held_();
+          else if (answer) deps.hold_first_(answer);
           waiting--;
           deps.on_idle_();
         };
         if (drop_on_hide) ending_on_hide.add(release);
-        void refused_as(handed_back, []).then(release);
+        void refused_as(handed_back, undefined).then(release);
       },
       root_listed_: false,
     } satisfies BundleHostApi,

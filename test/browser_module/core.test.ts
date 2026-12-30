@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { BUNDLE_NAMES } from "../../src/shared/bundles.ts";
 import { ABOUT_PATTERN } from "../../src/shared/match_pattern.ts";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, MODULE_COMMAND_ARGS } from "../../src/shared/browser_module_protocol.ts";
@@ -59,7 +60,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "FROM_EXTENSION_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY));
   assert.equal(constant_in(source, "FROM_MODULE_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
   assert.equal(constant_in(source, "PROTOCOL_VERSION"), String(BROWSER_MODULE_PROTOCOL_VERSION));
-  for (const name of ["MAX_KEY_ROWS", "MAX_TAB_RANGE_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
+  for (const name of ["MAX_KEY_ROWS", "MAX_TAB_RANGE_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS", "MAX_INSERT_SEQUENCE_KEYS", "MAX_INSERT_TIMEOUT_MS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const SIDEBAR_PANELS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.SIDEBAR_PANELS);
@@ -68,6 +69,8 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(Number(/const MAX_ADDON_ID_CHARS = (\d+);/.exec(source_of("desertfox-panes.js"))![1]), protocol.MAX_ADDON_ID_CHARS, "the panes part keeps its own copy of the id cap");
   assert.deepEqual(plain(vm.runInNewContext([...source_of("desertfox-panes.js").matchAll(/^\s*const ((?:CHAT_|NO_CHAT_|NOT_SUPPORTED)[A-Z_]*) = .*;$/gm)].map((line) => line[0]).join("\n") + "\nCHAT_REFUSALS")), protocol.CHAT_REFUSAL_TEXTS, "the panes part keeps the words of its refusals in the order of the protocol");
   assert.deepEqual(plain(vm.runInNewContext(/const CHAT_PROMPTS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.CHAT_PROMPTS);
+  assert.equal(vm.runInNewContext(/const DOCUMENT_UUID_PATTERN = ("[^"]*");/.exec(source)![1]!), protocol.DOCUMENT_UUID_PATTERN);
+  assert.deepEqual(plain(vm.runInNewContext(/const BUNDLE_NAMES = (\[[^\]]*\]);/.exec(source)![1]!)), [...BUNDLE_NAMES]);
   assert.equal(Number(/const MAX_CHAT_TEXT_CHARS = (\d+);/.exec(source)![1]), protocol.MAX_CHAT_TEXT_CHARS);
   for (const [name, value] of [["MAX_ADDON_PANELS", MAX_ADDON_PANELS], ["MAX_ADDON_PANEL_TITLE_CHARS", MAX_ADDON_PANEL_TITLE_CHARS]] as const) assert.equal(Number(new RegExp(`const ${name} = (\\d+);`).exec(source_of("desertfox-panes.js"))![1]), value, `the panes part keeps its own copy of ${name}`);
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
@@ -83,6 +86,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const MODULE_NOTICE_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.MODULE_NOTICE_IDS);
   assert.deepEqual(plain(vm.runInNewContext(/const ZOOM_STEPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.ZOOM_STEPS);
   assert.equal(Number(/const MAX_ZOOM_TIMES = (\d+);/.exec(source)![1]), protocol.MAX_ZOOM_TIMES);
+  assert.equal(Number(/const MAX_HISTORY_STEPS = (\d+);/.exec(source)![1]), protocol.MAX_HISTORY_STEPS);
   assert.equal(Number(/const MAX_NOTICE_COUNT = (\d+);/.exec(source)![1]), protocol.MAX_NOTICE_COUNT);
   assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);

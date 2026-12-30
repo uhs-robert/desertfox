@@ -1,7 +1,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
-import { REGISTER_NAME_PATTERN } from "../shared/register_names.ts";
+import { REGISTER_NAME_PATTERN, register_text } from "../shared/register_names.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { browser_register_store, describe_value, is_private_context } from "../background/register_store.ts";
 import type { RegisterStore } from "../background/register_store.ts";
@@ -27,8 +27,8 @@ export function make_register_handlers(deps: RegisterCommandDeps) {
         return deps.toast(ctx, "info", rows.map((row) => `${row.name} ${row.description}`).join("   "));
       }
       const value = await deps.store.read(name, is_private);
-      if (value === undefined || value === "") throw new RuntimeRefusal(`Register ${name} is empty`);
-      const line = typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, LONG_PREVIEW_CHARS) : describe_value(value);
+      if (value === undefined || (!Array.isArray(value) && register_text(value) === "")) throw new RuntimeRefusal(`Register ${name} is empty`);
+      const line = Array.isArray(value) ? describe_value(value) : value.text.replace(/\s+/g, " ").trim().slice(0, LONG_PREVIEW_CHARS);
       return deps.toast(ctx, "info", `${name} ${line}`);
     },
   };

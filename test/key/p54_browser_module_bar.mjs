@@ -1,6 +1,7 @@
 // The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, its ignore text reads against the real bar background, and the focus edge marks real sidebars, split views and TextFox borders.
 // Set DESERTFOX_SHOT_DIR to also save screenshots of the bar.
 import { createServer } from "node:http";
+import { ALT, CTRL } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -39,8 +40,33 @@ export async function run_cases(context) {
     chrome(`(async () => {
       const bar = ${W}.document.getElementById("desertfox-statusbar");
       if (!bar || !bar.hasAttribute("data-on")) return null;
-      const side = (name) => [...bar.querySelector(".dfx-" + name).children].map((node) => node.textContent);
-      return { left: side("left"), right: side("right"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
+      const points_right = (node) => node.parentElement.classList.contains("dfx-left");
+      const label = (node) => (node.classList.contains("dfx-sep") ? (points_right(node) ? "arrow-right" : "arrow-left") : node.textContent);
+      const side = (name) => [...bar.querySelector(".dfx-" + name).children].map(label);
+      // The box height of each arrow beside the box height of the section that it joins, in device-independent pixels.
+      const arrows = [...bar.querySelectorAll(".dfx-sep")].map((node) => {
+        const section = points_right(node) ? node.previousElementSibling : node.nextElementSibling;
+        // The height that the arrow draws: the line box of a glyph arrow, or the triangle's own box.
+        const drawn = node.textContent !== "" ? (() => { const range = ${W}.document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().height; })() : parseFloat(${W}.getComputedStyle(node, "::before").height);
+        // The drawn slope at the section's visible edge: the vertical extent of the clip-path polygon on the line x = edge. A slope that starts under the section is already short there.
+        const tip = ${W}.getComputedStyle(node, "::before");
+        const width = parseFloat(tip.width);
+        const height = parseFloat(tip.height);
+        const coord = (text, whole) => (text.startsWith("calc(") ? whole - parseFloat(text.split("-")[1]) : text.endsWith("%") ? (parseFloat(text) / 100) * whole : parseFloat(text));
+        // A pair is "x y" and either part may be a calc() with spaces, so split on the space that sits outside parentheses.
+        const split_outside = (text, separator) => { const parts = []; let depth = 0; let current = ""; for (const char of text) { if (char === "(") depth++; if (char === ")") depth--; if (char === separator && depth === 0) { parts.push(current.trim()); current = ""; } else current += char; } parts.push(current.trim()); return parts.filter((part) => part !== ""); };
+        const inside = tip.clipPath.slice(tip.clipPath.indexOf("(") + 1, tip.clipPath.lastIndexOf(")"));
+        const points = split_outside(inside, ",").map((pair) => { const [x, y] = split_outside(pair, " "); return [coord(x, width), coord(y, height)]; });
+        const edge_x = points_right(node) ? 1 : width - 1;
+        const ys = [];
+        points.forEach(([x1, y1], at) => {
+          const [x2, y2] = points[(at + 1) % points.length];
+          if ((x1 - edge_x) * (x2 - edge_x) <= 0) ys.push(x1 === x2 ? y1 : y1 + ((y2 - y1) * (edge_x - x1)) / (x2 - x1), x1 === x2 ? y2 : y1 + ((y2 - y1) * (edge_x - x1)) / (x2 - x1));
+        });
+        const edge = ys.length ? { top: Math.min(...ys), bottom: Math.max(...ys), height } : { top: NaN, bottom: NaN, height, clip: tip.clipPath };
+        return { edge, drawn, arrow: node.getBoundingClientRect().height, section: section.getBoundingClientRect().height, bar: bar.getBoundingClientRect().height, width: node.getBoundingClientRect().width, glyph: node.textContent };
+      });
+      return { left: side("left"), right: side("right"), arrows, look: bar.getAttribute("data-look"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
     })()`);
   const left_is = (first) => async () => (await bar_now())?.left[0] === first;
   // The corner badge lives in the page. The key-test build marks its host.
@@ -76,6 +102,66 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));
     expect(!(await badge_present()), "the corner badge is still on the page while the bar is up");
+  });
+
+  await run_case("the strip look joins the sections with arrows, follows the mode, and the flat bar returns when it is unset", async () => {
+    await home("bm_bar_strip");
+    await poll_until("the bar to show NORMAL", left_is("NORMAL"), { timeout_ms: 8000 });
+    await line(":set browser_bar_look strip");
+    on_teardown(async () => {
+      await steps.wait_main_window_focus();
+      await line(":unset browser_bar_look");
+    });
+    await poll_until("the strip look", async () => (await bar_now())?.look === "strip", { timeout_ms: 8000 });
+    const strip = await bar_now();
+    expect(strip.arrows.length >= 2, `the strip draws ${strip.arrows.length} arrows`);
+    for (const arrow of strip.arrows) {
+      expect(Math.abs(arrow.arrow - arrow.section) < 0.01 && arrow.arrow >= 24, `an arrow is ${arrow.arrow}px high beside a section of ${arrow.section}px in a bar of ${arrow.bar}px`);
+      expect(Math.abs(arrow.drawn - arrow.section) < 0.01, `an arrow draws ${arrow.drawn}px high in a section of ${arrow.section}px`);
+      expect(Math.abs(arrow.section - arrow.bar) < 0.01, `a section is ${arrow.section}px high in a bar of ${arrow.bar}px`);
+      expect(Math.abs(arrow.edge.top) < 0.01 && Math.abs(arrow.edge.bottom - arrow.edge.height) < 0.01, `an arrow's slope spans ${JSON.stringify(arrow.edge)} at its section's edge, not the full height`);
+      expect(arrow.glyph === "", `an arrow draws text: ${JSON.stringify(arrow.glyph)}`);
+    }
+    expect(strip.left[0] === "NORMAL" && strip.left[1] === "arrow-right", `the strip's left side is ${JSON.stringify(strip.left)}`);
+    expect(strip.right[0] === "arrow-left" && /^\[\d+\/\d+\]$/.test(strip.right.at(-1)), `the strip's right side is ${JSON.stringify(strip.right)}`);
+    await shot("strip-normal");
+    await focus_page();
+    await press_keys("i");
+    await poll_until("INSERT in the strip", left_is("INSERT"));
+    await shot("strip-insert");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL again", left_is("NORMAL"));
+    await press_keys("g");
+    await poll_until("the pending g in its own section", async () => (await bar_now())?.left.includes("g"));
+    expect((await bar_now()).left.at(-1) === "arrow-right", "the inner section ends in an arrow into the bar");
+    await shot("strip-pending");
+    await press_keys("-k", "Escape");
+    await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));
+    await line(":unset browser_bar_look");
+    await poll_until("the flat bar again", async () => (await bar_now())?.look === "bar", { timeout_ms: 8000 });
+  });
+
+  await run_case("the bar names the parts of a vim session: VIM [N], VIM [I] in its insert, VIM [N] again, then NORMAL on leaving", async () => {
+    await home("bm_bar_vim");
+    await poll_until("the bar to show NORMAL", left_is("NORMAL"), { timeout_ms: 8000 });
+    await in_selected_page(`(win) => { const box = win.document.createElement("textarea"); box.id = "bar_vim_box"; win.document.body.append(box); box.focus(); return true; }`);
+    await poll_until("INSERT in the bar with the box focused", left_is("INSERT"));
+    await press_keys(...ALT("n"));
+    await poll_until("VIM [N] in the bar", left_is("VIM [N]"));
+    await press_keys("i");
+    await poll_until("VIM [I] in the bar", left_is("VIM [I]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] again", left_is("VIM [N]"));
+    await press_keys("R");
+    await poll_until("VIM [R] in the bar", left_is("VIM [R]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] after Replace", left_is("VIM [N]"));
+    await press_keys(...CTRL("v"));
+    await poll_until("VIM [VB] in the bar", left_is("VIM [VB]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] after block visual", left_is("VIM [N]"));
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL after leaving", left_is("NORMAL"));
   });
 
   await run_case("a locked page shows its scroll place, which moves with j", async () => {

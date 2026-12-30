@@ -283,16 +283,19 @@ test("the pane feature loads with the module on, registers every pane kind and r
   assert.deepEqual(status.errors, []);
 });
 
-test("an older core with no register_kind leaves the module on and logs one line", () => {
-  const firefox = create_firefox({
-    extra_files: { [PANES_FILE]: source_of(PANES_FILE) },
-    patch_source: (name, source) => (name === "desertfox-browser.js" ? source.replace("register_kind(kind, handler) {", "register_kind_gone(kind, handler) {") : source),
-  });
-  firefox.start_extension();
-  firefox.make_window().load();
-  const core = (firefox.Services as Record<string, unknown>).desertfox_browser_module as { status(): { active: boolean; errors: string[] } };
-  assert.equal(core.status().active, true);
-  assert.deepEqual(plain(core.status().errors.filter((line) => line.includes("pane feature"))), ["the core has no register_kind, so the pane feature stays off"]);
+test("an older core with no register_kind or no end_focus_turn leaves the module on and logs one line", () => {
+  for (const [name, text] of [["register_kind", "      register_kind(kind, handler) {"], ["end_focus_turn", "      end_focus_turn,"]] as const) {
+    assert.ok(source_of("desertfox-browser.js").includes(text), name);
+    const firefox = create_firefox({
+      extra_files: { [PANES_FILE]: source_of(PANES_FILE) },
+      patch_source: (file, source) => (file === "desertfox-browser.js" ? source.replace(text, name === "register_kind" ? text.replace("register_kind", "register_kind_gone") : "") : source),
+    });
+    firefox.start_extension();
+    firefox.make_window().load();
+    const core = (firefox.Services as Record<string, unknown>).desertfox_browser_module as { status(): { active: boolean; errors: string[] } };
+    assert.equal(core.status().active, true);
+    assert.deepEqual(plain(core.status().errors.filter((line) => line.includes("pane feature"))), [`the core has no ${name}, so the pane feature stays off`]);
+  }
 });
 
 test("pane.split_new_tab runs Firefox's own flow: a picker tab split beside the tab and selected", async () => {
@@ -444,7 +447,7 @@ test("a focus of a page ends an add-on panel's wait to take the focus back, befo
   const world = pane_world();
   world.split_first_two();
   Object.assign(world.tab(1), { ownerDocument: { defaultView: "its window" } });
-  (world.firefox.Services.desertfox_browser_module as { share_locked_page_rule(rule: unknown): void }).share_locked_page_rule({ leave_panel: (win: unknown) => void world.calls.push(`leave panel of ${String(win)}`) });
+  Object.assign(world.firefox.Services.desertfox_browser_module as object, { end_focus_turn: (win: unknown) => void world.calls.push(`leave panel of ${String(win)}`) });
   assert.deepEqual(await world.ask("pane.focus_region", { region: "split" }), OK);
   assert.deepEqual(world.calls, ["select b", "leave panel of its window", "focus page b"]);
 });

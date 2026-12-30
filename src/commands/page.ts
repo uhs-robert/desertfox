@@ -2,31 +2,93 @@ import { get_config } from "../background/config_main.ts";
 import { NEW_TAB_PAGE_FILE } from "../shared/config.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { open_in, require_tab_id, typed_url_target, WHERE_PARAM } from "./open_target.ts";
+import { has_content_script, is_locked_page, send_to_tab } from "../background/browser_deps.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
+import type { CommandContext } from "../shared/command.ts";
+import type { Outcome } from "../shared/index.ts";
+import { PAGE_HISTORY_GO, type HistoryDirection } from "../shared/page_history.ts";
+import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
+import { has_hello_feature, MAX_COUNT } from "../shared/browser_module_protocol.ts";
+import { refused_as } from "../shared/swallow.ts";
 import { SEND_KEY_MAX_TIMES } from "../shared/send_key_limit.ts";
 import { home_page_url, own_pages } from "../shared/url_build.ts";
 import { browser_reload_clear_deps, make_reload_clear } from "./reload_clear.ts";
 
 const reload_clear = make_reload_clear(browser_reload_clear_deps);
 
+// Firefox keeps 50 session history entries by default, so a longer stepping count cannot go further.
+export const MAX_STEPPED_HISTORY = 50;
+const PAGE_HISTORY_KIND = "page_history.go";
+export const MODULE_HISTORY_UNANSWERED = "The browser module did not answer, so the history was not stepped another way. Check the page and run the count again if it did not move.";
+
+export type PageHistoryDeps = {
+  // True when the module's hello says it jumps the history (`history_jump`).
+  module_can_jump: () => Promise<boolean>;
+  // Asks the module to jump `steps` entries (negative is back), clamped at either end. A refusal means nothing moved, because the module checks before it jumps, so the extension falls back to its other routes. With no answer the jump may have happened, so nothing else may move the tab.
+  module_jump: (tab_id: number, steps: number) => Promise<"done" | "refused" | "unanswered">;
+  step: (tab_id: number, direction: HistoryDirection) => Promise<void>;
+  // True only where the top frame runs DesertFox's own page code that can jump. A locked page keeps stepping.
+  can_jump: (tab_id: number) => Promise<boolean>;
+  // The reply of the top frame, or nothing when the page left before it answered.
+  jump: (tab_id: number, direction: HistoryDirection, steps: number) => Promise<Outcome | undefined>;
+};
+
+export function make_page_history_handlers(deps: PageHistoryDeps) {
+  const go = (direction: HistoryDirection) => async (ctx: CommandContext) => {
+    const tab_id = require_tab_id(ctx);
+    const count = ctx.count ?? 1;
+    if (count === 1) return deps.step(tab_id, direction);
+    // Only the module clamps exactly, and on every page, so it goes first. The page route does nothing past the end.
+    if (await deps.module_can_jump()) {
+      const jumped = await deps.module_jump(tab_id, direction === "back" ? -Math.min(count, MAX_COUNT) : Math.min(count, MAX_COUNT));
+      if (jumped === "done") return;
+      if (jumped === "unanswered") throw new RuntimeRefusal(MODULE_HISTORY_UNANSWERED);
+    }
+    if (await deps.can_jump(tab_id)) {
+      // No reply means the page already left, so the jump may have happened. Stepping now could go further than asked.
+      const reply = await deps.jump(tab_id, direction, count);
+      if (reply?.ok === false) throw new RuntimeRefusal(reply.message);
+      return;
+    }
+    for (let step = 0; step < Math.min(count, MAX_STEPPED_HISTORY); step++) await deps.step(tab_id, direction);
+  };
+  return { back: go("back"), forward: go("forward") };
+}
+
+export const browser_page_history_deps: PageHistoryDeps = {
+  module_can_jump: async () => has_hello_feature(await read_module_hello(), "history_jump"),
+  module_jump: async (tab_id, steps) => {
+    const result = await browser_module_call.call(PAGE_HISTORY_KIND, { tab_id, steps });
+    return result.ok ? "done" : result.unanswered === true ? "unanswered" : "refused";
+  },
+  step: async (tab_id, direction) => void (await (direction === "back" ? browser.tabs.goBack(tab_id) : browser.tabs.goForward(tab_id))),
+  can_jump: async (tab_id) => !(await is_locked_page(tab_id)) && (await has_content_script(tab_id, 0)),
+  // Frame 0 whatever frame the key came from: the history belongs to the tab.
+  jump: (tab_id, direction, steps) => refused_as(send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: PAGE_HISTORY_GO, args: { direction, steps }, bundle: "page" }] }, 0), undefined),
+};
+
+const history_handlers = make_page_history_handlers(browser_page_history_deps);
+
 define("page.back", {
   label: "Back",
-  intent: "Go back one page in the tab history. A count prefix goes back that many pages.",
+  intent: "Go back one page in the tab history. A count prefix goes back that many pages in one jump, as far as the history reaches.",
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item"],
-  run: async (ctx) => browser.tabs.goBack(require_tab_id(ctx)),
+  run: (ctx) => history_handlers.back(ctx),
 });
 
 define("page.forward", {
   label: "Forward",
-  intent: "Go forward one page in the tab history. A count prefix goes forward that many pages.",
+  intent: "Go forward one page in the tab history. A count prefix goes forward that many pages in one jump, as far as the history reaches.",
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item"],
-  run: async (ctx) => browser.tabs.goForward(require_tab_id(ctx)),
+  run: (ctx) => history_handlers.forward(ctx),
 });
 
 define("page.reload", {
@@ -190,7 +252,7 @@ define("page.send_key", {
   ],
   bridge: false,
   runs_in: "content",
-  modes: ["normal", "insert", "item", "media"],
+  modes: ["normal", "insert", "vim", "item", "media"],
   // The handler sends the repeats itself, so a quick second key cannot land between them.
   count: { param: "times" },
   bundle: "site_actions",
@@ -234,9 +296,9 @@ define("page.item", {
 define("page.item_action", {
   name: "item_action",
   label: "Act on the current item",
-  intent: "Toggle or open the current item of item mode. Open clicks the element that has the focus inside the item, else the item's link. Toggle clicks the first native checkbox or element with role checkbox that shows in the item, or the element a CSS selector finds when a site row names one. Both send the pointer and mouse events of a hint click. Toggle range, in visual item mode, sets every checkbox of the range to the opposite of the anchor item's, skips the items with none, and says how many it changed. Open range, in visual item mode, opens the first item of the range in this tab and the others in background tabs, then ends the selection. Open background does the same with every item in background tabs, and with the current item outside visual item mode. They open the first link of an item, skip the items with none, and refuse when no item has one. The others refuse when there is no current item, no checkbox or no link.",
+  intent: "Toggle or open the current item of item mode. Open clicks the element that has the focus inside the item, else the item's link. Toggle clicks the first native checkbox or element with role checkbox or switch (without aria-pressed) that shows in the item, or the element a CSS selector finds when a site row names one. With no checkbox, toggle clicks the first shown summary of a details (which folds or unfolds it), else the first shown element with aria-expanded. With neither, and with no site target, it pauses the first shown video or audio of the item that plays, else plays the first shown one. The clicks send the pointer and mouse events of a hint click. The media step calls play() or pause() on the element. Toggle range, in visual item mode, sets every checkbox of the range to the opposite of the anchor item's, skips the items with none, and says how many it changed. Open range, in visual item mode, opens the first item of the range in this tab and the others in background tabs, then ends the selection. Open background does the same with every item in background tabs, and with the current item outside visual item mode. They open the first link of an item, skip the items with none, and refuse when no item has one. Toggle refuses when the item has no checkbox, no fold control and no media. The others refuse when there is no current item or no link.",
   params: [
-    { name: "action", type: "enum", values: ["toggle", "toggle_range", "open", "open_range", "open_background"], value_labels: { toggle: "to toggle the checkbox", toggle_range: "to set the checkboxes of the range", open: "to open the link", open_range: "to open the range", open_background: "to open in background tabs" }, description: { toggle: "Toggle the checkbox of the current item.", toggle_range: "Set the range to the opposite of the anchor box.", open: "Open the link of the current item.", open_range: "Open the first here, the rest in background tabs.", open_background: "Open the range or the item in background tabs." } },
+    { name: "action", type: "enum", values: ["toggle", "toggle_range", "open", "open_range", "open_background"], value_labels: { toggle: "to toggle the checkbox, fold or media", toggle_range: "to set the checkboxes of the range", open: "to open the link", open_range: "to open the range", open_background: "to open in background tabs" }, description: { toggle: "Toggle the checkbox, else fold, else play or pause media.", toggle_range: "Set the range to the opposite of the anchor box.", open: "Open the link of the current item.", open_range: "Open the first here, the rest in background tabs.", open_background: "Open the range or the item in background tabs." } },
     { name: "target", type: "string", default: "", when: { action: ["toggle"] }, description: "Click what this selector finds in the item instead." },
   ],
   bridge: false,

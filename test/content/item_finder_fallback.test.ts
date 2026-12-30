@@ -12,7 +12,7 @@ function with_page(load: () => Promise<boolean>, body: (scrolls: Scroll[]) => Pr
   const root = { scrollTop: 0, scrollWidth: 800, clientWidth: 800, scrollHeight: 4000, clientHeight: 800, scrollBy: (options: Scroll) => void scrolls.push(options) };
   const saved = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: { scrollingElement: root, documentElement: root, body: {}, activeElement: null, querySelectorAll: () => [] } });
-  bundles.connect({ request_bundle_: load, on_idle_: () => {}, hold_first_: () => {}, set_mode_: () => {}, show_error_: () => {} });
+  bundles.connect({ request_bundle_: load, on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, set_mode_: () => {}, show_error_: () => {} });
   return body(scrolls).finally(() => {
     if (saved) Object.defineProperty(globalThis, "document", saved);
     else delete (globalThis as { document?: unknown }).document;

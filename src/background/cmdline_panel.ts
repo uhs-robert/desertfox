@@ -1,12 +1,15 @@
 // The command line on a locked page: DesertFox's own `cmdline.html` in a panel the browser module opens over the tab (see docs/design/browser_module.md, "The command line panel").
 // The panel's page has no tab of its own, so the background records the panel the module opened, and every message of that page reads the tab from the record.
 
+import { LINE_KEYS_TAKE_KIND, line_keys_of } from "../shared/browser_module_protocol.ts";
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { cleaned_find_text, find_direction_of, find_mode_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { CmdlineOpened, Outcome, PanelCmdlineOpened } from "../shared/messages/content.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { keep_chain, warn_and_go } from "../shared/swallow.ts";
+import { keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { is_placement } from "../shared/ui_style_placement.ts";
+import type { Placement } from "../shared/ui_style_placement.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { Asker } from "./complete_items.ts";
 import { cleaned_line } from "./selection_ask.ts";
@@ -17,8 +20,8 @@ export const PANEL_FRAME_ID = -1;
 // A line opened for the keys of another add-on's panel (`surfaces.ts`): the panel's frame id and the id of the line there. The line's find steps and its end go to that frame alone, named by that id.
 export type SurfaceLine = { frame: number; line: string };
 
-// `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `from_addon` says `text` came from a page of another add-on: the caller says so, or the tab showed one when the panel was asked for. `opened` is set once the page took its data.
-type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; from_addon?: true; surface_line?: SurfaceLine };
+// `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `from_addon` says `text` came from a page of another add-on: the caller says so, or the tab showed one when the panel was asked for. `addon` is that add-on's origin, the key of its private unnamed register, when the page it came from named one. `opened` is set once the page took its data.
+type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; place?: Placement; from_addon?: true; addon?: string; surface_line?: SurfaceLine };
 
 export type PanelTab = { tab_id: number; window_id: number; incognito: boolean; url?: string | undefined; index?: number | undefined; cookieStoreId?: string | undefined };
 
@@ -31,7 +34,17 @@ export type CmdlinePanelDeps = {
   page_url: string;
   get_tab: (tab_id: number) => Promise<PanelTab | undefined>;
   is_other_addon_page: (address: string | undefined) => boolean;
+  // The origin (`moz-extension://<uuid>`) of the other add-on that an address is a page of.
+  addon_origin_of: (address: string | undefined) => string | undefined;
   call: (kind: string, args: ModuleArgs) => Promise<CallResult>;
+  // Where the style and the `cmdline_position` setting put a line now.
+  read_place: () => Promise<Placement>;
+  // Whether the module's hello says `cmdline_place`. A module that does not refuses a `place` arg, so the line would fall to the address bar.
+  module_takes_place: () => Promise<boolean>;
+  // Whether the module's hello says `cmdline_escape`: it keeps Firefox from closing the panel on Escape, so the page sees the key. Without it vim mode stays off in the panel.
+  module_keeps_escape: () => Promise<boolean>;
+  // Whether the module's hello says `cmdline_keys`: it holds the keys typed while the panel opens until the page asks for them.
+  module_holds_keys: () => Promise<boolean>;
   // The command line service's data for a line of this tab, after a ticket it issues and redeems itself.
   open_line: (tab: PanelTab, frame_id: number, mode: string) => Promise<CmdlineOpened | undefined>;
   // Runs a handler of the `cmdline` bundle in the frame of a surface.
@@ -44,9 +57,11 @@ export type LinePort = { sender?: PanelSender | undefined; disconnect: () => voi
 // The surface holds its keys until the line's page holds its port, so a line that never loads must not hold them longer than this.
 export const SURFACE_LINE_CONNECT_MS = 3000;
 const MAX_LINE_ID_CHARS = 64;
+export const NO_VIM_NEEDS_MODULE = "Vim editing here needs a newer browser module";
+export const NO_VIM_IN_FIND_LINE = "Vim editing does not work in the search of a panel or the tab strip";
 const MAX_PREFILL_CHARS = 1024;
 
-// The module's reply to `cmdline_panel.open`, foreign input: the key of the page it loads and the keys typed while the line opened.
+// The module's reply to `cmdline_panel.open`, foreign input: the key of the page it loads and, from a module without `cmdline_keys`, the text typed while the line opened.
 const PANEL_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_TYPED_CHARS = 64;
 function panel_reply_of(value: string | undefined): { key: string; typed: string } | undefined {
@@ -64,7 +79,7 @@ function panel_reply_of(value: string | undefined): { key: string; typed: string
 const is_surface_line = (line: unknown): line is SurfaceLine => Number.isInteger((line as SurfaceLine | null)?.frame) && typeof (line as SurfaceLine).line === "string";
 const is_record = (value: unknown): value is PanelRecord => {
   const record = value as Partial<PanelRecord> | null | undefined;
-  return typeof record === "object" && record !== null && Number.isInteger(record.tab_id) && Number.isInteger(record.window_id) && typeof record.incognito === "boolean" && typeof record.mode === "string" && typeof record.text === "string" && typeof record.url === "string" && typeof record.opened === "boolean" && (record.surface_line === undefined || is_surface_line(record.surface_line));
+  return typeof record === "object" && record !== null && Number.isInteger(record.tab_id) && Number.isInteger(record.window_id) && typeof record.incognito === "boolean" && typeof record.mode === "string" && typeof record.text === "string" && typeof record.url === "string" && typeof record.opened === "boolean" && (record.place === undefined || is_placement(record.place)) && (record.surface_line === undefined || is_surface_line(record.surface_line)) && (record.addon === undefined || typeof record.addon === "string");
 };
 
 // A frame of a tab, by its sender.
@@ -99,15 +114,20 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
   const is_panel_page = (sender: PanelSender, record: PanelRecord): boolean => sender.id === deps.extension_id && sender.tab === undefined && sender.url === record.url;
 
   // Asks the module, then records the panel it opened. False when the module refused or did not answer, so the caller falls back to the address bar. A refusal leaves the record as it was.
-  const open = (tab_id: number, text: string, mode = "normal", from_addon = false, from_strip = mode === STRIP_FIND_MODE, surface_line?: SurfaceLine): Promise<boolean> =>
+  const open = (tab_id: number, text: string, mode = "normal", from_addon = false, from_strip = mode === STRIP_FIND_MODE, surface_line?: SurfaceLine, surface_addon?: string): Promise<boolean> =>
     in_turn(async () => {
       const tab = await deps.get_tab(tab_id);
       if (!tab) return false;
+      // A find line stays at the bottom, as on a web page. So does every line for a module that cannot place it, and the page draws the same place the module used.
+      const wanted: Placement = find_direction_of(mode) ? "bottom" : await refused_as(deps.read_place(), "bottom");
+      const place = wanted !== "bottom" && (await refused_as(deps.module_takes_place(), false)) ? wanted : "bottom";
       // A line of the strip asks the module to give the focus back to the strip, not to the page.
-      const answer = await deps.call("cmdline_panel.open", from_strip ? { tab_id, strip: 1 } : { tab_id });
+      const answer = await deps.call("cmdline_panel.open", { tab_id, ...(from_strip && { strip: 1 }), ...(place !== "bottom" && { place }) });
       const reply = answer.ok ? panel_reply_of(answer.value) : undefined;
       if (!reply) return false;
-      await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }), ...(surface_line && { surface_line }) });
+      // A surface line names its own add-on, or none: the context tab may show another one. Any other line is the tab's.
+      const addon = surface_line ? surface_addon : deps.addon_origin_of(tab.url);
+      await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, place, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }), ...(addon !== undefined && { addon }), ...(surface_line && { surface_line }) });
       return true;
     });
 
@@ -124,7 +144,7 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
     open,
     // `cmdline.open` relayed by a surface's page code: the line over its context tab, as from the strip, so the focus goes back to the surface. Its text comes from another add-on's place.
     // The answer waits for the line page's port, as the surface holds its keys until then.
-    open_for_surface: async (tab_id: number, frame: number, args: Record<string, unknown>): Promise<Outcome> => {
+    open_for_surface: async (tab_id: number, frame: number, args: Record<string, unknown>, addon?: string): Promise<Outcome> => {
       const { remote_id, search, text } = args;
       const failed: Outcome = { ok: false, message: "The command line did not open" };
       if (typeof remote_id !== "string" || remote_id.length > MAX_LINE_ID_CHARS) return failed;
@@ -133,7 +153,7 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       const waited = new Promise<boolean>((resolve) => (connected = resolve));
       const timer = setTimeout(connected, SURFACE_LINE_CONNECT_MS, false);
       port_waits.set(remote_id, connected);
-      const opening = open(tab_id, typeof text === "string" ? cleaned_line(text, MAX_PREFILL_CHARS) : "", mode, true, true, { frame, line: remote_id });
+      const opening = open(tab_id, typeof text === "string" ? cleaned_line(text, MAX_PREFILL_CHARS) : "", mode, true, true, { frame, line: remote_id }, addon);
       if (!(await opening.catch(warn_and_go("surface line", false)))) connected(false);
       const opened = await waited;
       clearTimeout(timer);
@@ -172,13 +192,24 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       const tab = await deps.get_tab(record.tab_id);
       if (!tab || tab.window_id !== record.window_id) return undefined;
       const opened = await deps.open_line(tab, PANEL_FRAME_ID, record.mode);
-      return opened && { ...opened, text: record.text, mode: record.mode, ...(record.surface_line && { surface: true as const }) };
+      if (!opened) return undefined;
+      // Escape reaches the page only through a module that says so, and not in a find line that Escape ends.
+      const no_vim = !(await refused_as(deps.module_keeps_escape(), false)) ? NO_VIM_NEEDS_MODULE : record.mode === STRIP_FIND_MODE || (record.surface_line && find_direction_of(record.mode)) ? NO_VIM_IN_FIND_LINE : undefined;
+      const holds_keys = await refused_as(deps.module_holds_keys(), false);
+      return { ...opened, text: record.text, mode: record.mode, place: record.place ?? "bottom", ...(holds_keys && { holds_keys: true as const }), ...(record.surface_line && { surface: true as const }), ...(no_vim !== undefined && { no_vim, vim_on_escape: false }) };
+    },
+    // The answer to `take_panel_keys`: the keys typed while the panel of this page opened, as tokens. None for any other page, and none the second time.
+    take_keys: async (sender: PanelSender): Promise<string[]> => {
+      const record = await read();
+      if (!record?.opened || !is_panel_page(sender, record)) return [];
+      const answer = await deps.call(LINE_KEYS_TAKE_KIND, { panel: record.url.slice(`${deps.page_url}?panel=`.length) });
+      return answer.ok ? line_keys_of(answer.value) : [];
     },
     // Who asks: a frame of a tab, or the panel page for the tab it was opened over. Undefined for anyone else.
-    asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true }) | undefined> => {
+    asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true; addon?: string }) | undefined> => {
       if (sender.tab) return frame_asker_of(sender);
       const record = await read();
-      return record?.opened && is_panel_page(sender, record) ? { tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito, ...(record.from_addon && { from_addon: true as const }) } : undefined;
+      return record?.opened && is_panel_page(sender, record) ? { tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito, ...(record.from_addon && { from_addon: true as const }), ...(record.addon !== undefined && { addon: record.addon }) } : undefined;
     },
     // The panel page ended its line (Enter or Escape).
     closed: (sender: PanelSender): Promise<void> => forget_if((record) => is_panel_page(sender, record)),

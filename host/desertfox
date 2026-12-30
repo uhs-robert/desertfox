@@ -25,24 +25,68 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
   desertfox --app thunderbird mail list <folder id> [--limit N] [--unread] [--json]
                                                                          needs bridge_share_headers and bridge_share_folders
   desertfox --app thunderbird mail read <id> [--json]                    needs bridge_share_headers and bridge_share_bodies
+                                       also the count of links and of pictures (none is fetched), and inside the envelope,
+                                       before the body, one row per link: kind, ref, host, text and address. `not reported` means
+                                       unknown, never none, here and in `mail attachments`
   desertfox --app thunderbird mail attachments <id> [--json]             needs bridge_share_attachments
+                                       part, size, content type, name, `inline` or `attached`, and the ref that save-attachment
+                                       takes (empty from an older DesertBird). `linked_documents:` counts the documents the
+                                       message links to and does not hold, which `mail read` lists
+  desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
+                                       save one listed attachment, of at most 25 MiB, as a new private file (mode 0600) in a folder
+                                       that exists. Needs bridge_share_attachments and bridge_share_attachment_files. It prints
+                                       `saved_file:` with the path and `size:`, then the sender's file name and content type inside
+                                       the envelope. The file is called attachment-<id>-<part>.<ext>, with only the extension from
+                                       the sender, or NAME. It never overwrites a file, never makes the folder and never opens the file.
+  desertfox --app thunderbird mail download <id> <ref> <folder> [--name NAME]
+                                       fetch one document that the message links to, with the ref `mail read` printed on its row, and
+                                       save it as save-attachment does. Needs bridge_share_headers, bridge_share_bodies and
+                                       bridge_allow_link_downloads. This command makes the
+                                       request itself, so the sender's server learns that the mail was opened, when, and from which
+                                       IP address. It takes no address, only follows https to public addresses, and stops at 25 MiB
+                                       or 60 s. The file is called linked-<id>-<first 8 of ref>.<ext>, with the extension from the
+                                       content, or NAME. It prints `saved_file:` and `size:`, then the document's name, the content
+                                       type and host the server gave inside the envelope. A failure says whether the sender's server
+                                       was contacted. It never tries again by itself.
+  desertfox --app thunderbird mail compose                                needs bridge_share_bodies and bridge_allow_drafts
+                                       print the one open compose window: identity, format, a revision token, your own text,
+                                       and inside the envelope the recipients, subject and quoted text
   desertfox --app thunderbird mail contacts <query> [--limit N] [--json] needs bridge_share_contacts and the addressBooks permission
                                        name and email only. Each word of the query has 2 characters or more, at most 5 words
                                        and 100 characters. The limit is 1 to 20 (20 without it).
 
-The mail writes need --app thunderbird and `bridge`. They print a short line and never any mail text:
+The mail writes need --app thunderbird and `bridge`. They print short lines and never any mail text:
 
-  desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] --body-file PATH|-
-                                       save a draft, never send it. Needs bridge_allow_drafts. The body comes from the file
+  desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
+                                       save a draft; it never sends. Needs bridge_allow_drafts. The body comes from the file
                                        or, with -, from stdin, never from the arguments, so the shell and `ps` never hold it.
-                                       --to may be left out with --reply-to. --from must name one of your identities exactly
+                                       --to may be left out with --reply-to. --from must name one of your identities exactly.
+                                       --markdown sends the body as Markdown for DesertBird to render as HTML (default: plain text)
+                                       It prints the saved draft's `id:` and `revision:` when DesertBird reports them.
+  desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
+                                       replace your own text in the open compose window, only while the revision from `mail compose`
+                                       still matches. Needs bridge_allow_drafts. A --to, --cc or --subject you leave out stays as the
+                                       window has it, and one you give replaces it. The text it replaces is saved to a private file
+                                       (mode 0600, under the bridge's runtime folder). It prints that path and the new `revision:`
+                                       line. Feed the file to --body-file to undo (it holds the text as `mail compose` printed it).
+                                       One empty --to or --cc ('' or --to=) clears that field.
   desertfox --app thunderbird mail archive <id>...             archive the messages
   desertfox --app thunderbird mail trash <id>...               move the messages to their account's Trash
   desertfox --app thunderbird mail move <folder id> <id>...    move the messages, also needs bridge_share_folders
-                                       Each act needs bridge_allow_actions and waits up to 70 s for a person to press y or n
-                                       in Thunderbird. A second act while one waits is refused as busy.
+                                       Each act needs bridge_allow_actions. DesertBird may ask a person to press y or n in
+                                       Thunderbird first, and the act then waits up to 70 s for the answer. With DesertBird's
+                                       setting bridge_confirm_actions off, it asks only for a message with no Message-ID or a
+                                       move to another account. A second act while one waits is refused as busy.
+  desertfox --app thunderbird mail draft-show <id> [--json]     needs bridge_allow_send, bridge_share_headers and bridge_share_bodies
+                                       print a saved draft for review: id, revision and whether it can be sent, then inside the
+                                       envelope the sender, every recipient, subject, attachment names and sizes and the body
+  desertfox --app thunderbird mail send <id> --revision R       needs bridge_allow_send
+                                       send the draft that `mail draft-show` printed at that revision, after a y in Thunderbird,
+                                       which it waits up to 110 s for. It prints `sent`, or `sent, but no copy in Sent was
+                                       confirmed: ...`, or `not sent: <reason>` (exit 1), or `may have been sent: ...` (exit 4). It
+                                       never tries again. After exit 4, look in Sent and Outbox before anything else.
 
-Outside text (folder names and paths, from, to, subject, content type, the body, attachment names and types) prints only between
+Outside text (folder names and paths, from, to, subject, content type, the body, link text, hosts and addresses, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
 `<<<UNTRUSTED mail <what> nonce=<n>>>>` and `<<<END <n>>>>`, with a new random nonce for each print, so a reader can
 tell where text from outside starts and ends. With --json the envelope lines wrap the JSON. A reply that dropped rows or cut the body says `truncated`.
 
@@ -52,32 +96,49 @@ keeps the space.
 
 It speaks to $XDG_RUNTIME_DIR/desertfox/bridge.sock for Firefox or $XDG_RUNTIME_DIR/desertbird/bridge.sock for
 Thunderbird, one JSON line out and one line back, or for `events` the lines of the stream. Without --app it talks to
-Firefox. `theme` is Firefox's alone. It prints plain text, errors to stderr. Exit codes: 0 done, 1 refused or failed, 2 bad usage, 3 the bridge is not running (`theme` instead keeps the name in theme.json and exits 0).
+Firefox. `theme` is Firefox's alone. It prints plain text, errors to stderr. Exit codes: 0 done, 1 refused or failed, 2 bad usage, 3 the bridge is not running (`theme` instead keeps the name in theme.json and exits 0), 4 a mail may have been sent.
 `-h` or `--help` after a verb prints the usage and sends nothing. `events` exits 0 when the bridge ends the stream, which it also does to a reader that falls
 behind, so a caller that wants the stream for good runs it again.
 """
+import base64
 import fcntl
+import http.client
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shlex
+import signal
 import socket
+import ssl
+import stat
+import string
 import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
+from collections import namedtuple
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_NO_BRIDGE = 3
+# A send whose outcome nobody can tell, so a caller does not take it for a refusal and send again.
+EXIT_SENT_UNKNOWN = 4
 # The host gives up on the extension after 10 s, so a reply always comes before this.
 TIMEOUT_S = 15
 # The host waits DRAFT_TIMEOUT_S, 40 s, for the add-on to save a draft.
 DRAFT_TIMEOUT_S = 45
-# The host waits ACT_TIMEOUT_S, 70 s, for the person who answers an act.
+# The host waits COMPOSE_SET_TIMEOUT_S, 20 s, for the add-on to set the compose window.
+COMPOSE_SET_TIMEOUT_S = 25
+# The host waits ATTACHMENT_TIMEOUT_S, 40 s, for the add-on to read an attachment or a draft to review.
+ATTACHMENT_TIMEOUT_S = 45
+# The host waits ACT_TIMEOUT_S, 70 s, for an act, which a person may have to answer.
 ACT_TIMEOUT_S = 75
+# The host waits SEND_TIMEOUT_S, 110 s, for a send: a person answers it, then Thunderbird sends.
+SEND_TIMEOUT_S = 115
 # The host waits 10 s for the tab list, then up to 5 s for each of 64 tabs.
 CAPTURE_TIMEOUT_S = 345
 # The same range as MAX_MESSAGES_LIMIT in desertfox-bridge, checked here too so a bad value is a usage error.
@@ -85,6 +146,12 @@ MAX_MESSAGES_LIMIT = 200
 # The same caps as MAX_BODY_BYTES and MAX_ACT_IDS in desertfox-bridge, checked here so the body is read no further than the cap.
 MAX_BODY_BYTES = 64 * 1024
 MAX_ACT_IDS = 50
+# The largest attachment, decoded, the same as MAX_ATTACHMENT_BYTES in desertfox-bridge.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENT_BASE64_CHARS = (MAX_ATTACHMENT_BYTES + 2) // 3 * 4
+# No line of the bridge is longer: an attachment is the largest reply, and the rest is room for the fields beside it,
+# which the host escapes to at most three times their size in the add-on's frame.
+MAX_LINE_BYTES = MAX_ATTACHMENT_BASE64_CHARS + 256 * 1024
 # The same characters as BODY_CONTROL_PATTERN in desertfox-bridge, which refuses a body that holds one.
 BODY_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Longer than the 3 s a starting host waits for the lock, so a host that is starting has bound its socket before this gives up.
@@ -106,23 +173,41 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
        desertfox --app thunderbird mail folders [--json]           needs bridge_share_folders
        desertfox --app thunderbird mail list <folder id> [--limit N] [--unread] [--json]
                                                                    needs bridge_share_headers and bridge_share_folders
-       desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies
+       desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies;
+                                                                   also lists the links and counts the pictures
        desertfox --app thunderbird mail attachments <id> [--json]  needs bridge_share_attachments
+       desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
+                                                                   needs bridge_share_attachments and bridge_share_attachment_files;
+                                                                   takes the part and ref that mail attachments printed
+       desertfox --app thunderbird mail download <id> <ref> <folder> [--name NAME]
+                                                                   needs bridge_share_headers, bridge_share_bodies and
+                                                                   bridge_allow_link_downloads; contacts the sender's server;
+                                                                   takes the ref that mail read printed for a linked document
+       desertfox --app thunderbird mail compose                    needs bridge_share_bodies and bridge_allow_drafts
        desertfox --app thunderbird mail contacts <query> [--limit N] [--json]
                                                                    needs bridge_share_contacts and the addressBooks permission
-       desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] --body-file PATH|-
+       desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
                                                                    needs bridge_allow_drafts; the body comes from the file or stdin (-)
+       desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
+                                                                   needs bridge_allow_drafts; replaces your own text in the compose window
+       desertfox --app thunderbird mail draft-show <id> [--json]   needs bridge_allow_send, bridge_share_headers and bridge_share_bodies
+       desertfox --app thunderbird mail send <id> --revision R     needs bridge_allow_send; sends a saved draft after y in Thunderbird;
+                                                                   exit 4 when it may have been sent
        desertfox --app thunderbird mail archive <id>...            needs bridge_allow_actions
        desertfox --app thunderbird mail trash <id>...              needs bridge_allow_actions
        desertfox --app thunderbird mail move <folder id> <id>...   needs bridge_allow_actions and bridge_share_folders
-       Every mail verb also needs bridge. An act waits up to 70 s for y or n in Thunderbird."""
+       Every mail verb also needs bridge. An act may wait up to 70 s, and a send up to 110 s, for Thunderbird."""
 
 
 class BridgeDown(Exception):
     pass
 
 
-class NoListener(BridgeDown):
+class NotConnected(BridgeDown):
+    """No connection was made, so nothing of the request left."""
+
+
+class NoListener(NotConnected):
     """Nothing listens at the socket: the host is not running, or is about to start."""
 
 
@@ -169,31 +254,46 @@ def request_line(request):
 
 
 def connected(request, timeout_s):
-    """A new connection that has sent the request. Raises BridgeDown when nothing listens."""
+    """A new connection that has sent the request. Raises NotConnected when there is no connection, and a plain
+    BridgeDown when part of the request may have left."""
     path = socket_path()
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         connection.settimeout(timeout_s)
         connection.connect(path)
-        connection.sendall(request_line(request))
-        return connection
     except (FileNotFoundError, ConnectionRefusedError):
         connection.close()
         raise NoListener("the bridge is not running (no listener at %s). Turn on the bridge setting in %s." % (path, "DesertBird" if app == "thunderbird" else "DesertFox"))
     except OSError as error:
         connection.close()
+        raise NotConnected("cannot talk to the bridge: %s" % error)
+    try:
+        connection.sendall(request_line(request))
+    except OSError as error:
+        connection.close()
         raise BridgeDown("cannot talk to the bridge: %s" % error)
+    return connection
 
 
 def read_line(connection, data):
-    """(the next line, what follows it). The line is empty when the bridge closed the connection first."""
-    while b"\n" not in data:
+    """(the next line, what follows it). The line is empty when the bridge closed the connection first. Raises OSError
+    for a line over MAX_LINE_BYTES. Only the new chunk is searched and the chunks are joined once, because a line can
+    hold a whole attachment."""
+    chunks = []
+    held = 0
+    chunk = data
+    while b"\n" not in chunk:
+        chunks.append(chunk)
+        held += len(chunk)
+        if held > MAX_LINE_BYTES:
+            raise OSError("its answer is over %d bytes" % MAX_LINE_BYTES)
         chunk = connection.recv(65536)
         if not chunk:
             return b"", b""
-        data += chunk
-    line, _, rest = data.partition(b"\n")
-    return line, rest
+    end, _, rest = chunk.partition(b"\n")
+    if held + len(end) > MAX_LINE_BYTES:
+        raise OSError("its answer is over %d bytes" % MAX_LINE_BYTES)
+    return b"".join(chunks) + end, rest
 
 
 def decoded(line):
@@ -380,7 +480,10 @@ def do_capture(words):
 
 def print_untrusted(what, text):
     """Prints text from outside between nonce lines. The nonce is drawn after the text is known and drawn again while
-    the text holds it, so no line of the text can close the envelope, a guessed or an old END line included."""
+    the text holds it, so no line of the text can close the envelope, a guessed or an old END line included. A character
+    that stdout cannot encode prints as a backslash escape."""
+    encoding = sys.stdout.encoding or "utf-8"
+    text = text.encode(encoding, "backslashreplace").decode(encoding)
     nonce = secrets.token_hex(16)
     while nonce in text:
         nonce = secrets.token_hex(16)
@@ -393,6 +496,60 @@ def one_line(value):
     """A field for a tab separated row. The add-on strips control characters already, so this only keeps a row whole if
     one gets through."""
     return "".join(" " if ord(char) < 32 or 127 <= ord(char) < 160 else char for char in str(value))
+
+
+# Unknown, never none: DesertBird is too old to send the field, could not read the message's links, or has only its headers.
+NOT_REPORTED = "not reported"
+NOT_VALID = "not valid in this reply"
+PICTURE_KINDS = ("remote", "remote_tiny", "data", "embedded")
+LINK_COLUMNS = ("kind", "ref", "host", "text", "url")
+
+
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def link_field(value):
+    """one_line, and also without the characters that reorder, hide or break a line in a link's text or address."""
+    return "".join(" " if unicodedata.category(char) in ("Cf", "Zl", "Zp") else char for char in one_line(value))
+
+
+def link_row(link):
+    """The row of one link, or None for a link that is not the agreed shape."""
+    if not (isinstance(link, dict) and link.get("kind") in ("document", "other")):
+        return None
+    if not all(isinstance(link.get(name, ""), str) for name in LINK_COLUMNS):
+        return None
+    return "\t".join(link_field(link.get(name, "")) for name in LINK_COLUMNS) + "\n"
+
+
+def link_summary_and_rows(message):
+    """(the `links:` line, which holds no sender text, and the rows, which hold nothing else)."""
+    if "links" not in message:
+        return NOT_REPORTED, []
+    links = message["links"]
+    if not isinstance(links, list):
+        return NOT_VALID, []
+    rows = [row for row in map(link_row, links) if row is not None]
+    notes = []
+    if len(rows) < len(links):
+        notes.append("%d left out as not valid" % (len(links) - len(rows)))
+    truncated = message.get("links_truncated")
+    if truncated is True:
+        notes.append("truncated")
+    elif truncated is not False:
+        notes.append("unknown if complete")
+    return ", ".join([str(len(rows)), *notes]), rows
+
+
+def picture_summary(message):
+    if "pictures" not in message:
+        return NOT_REPORTED
+    pictures = message["pictures"]
+    if not (isinstance(pictures, dict) and all(is_count(pictures.get(kind)) for kind in PICTURE_KINDS)):
+        return NOT_VALID
+    # remote counts the tiny ones too, so they print as a share of it and not as a count beside it.
+    return "remote %(remote)d (%(remote_tiny)d of them tiny), data %(data)d, embedded %(embedded)d" % pictures
 
 
 def note_truncated(reply):
@@ -469,6 +626,9 @@ def mail_read(words):
     for name in ("id", "date", "html_stripped", "truncated"):
         value = message.get(name, "")
         print("%s: %s" % (name, json.dumps(value) if isinstance(value, bool) else one_line(value)))
+    # The count outside tells a reader how many rows are links, so a body that imitates a row is not taken for one.
+    link_summary, link_rows = link_summary_and_rows(message)
+    print("links: %s\npictures: %s" % (link_summary, picture_summary(message)))
     # content_type is the sender's own header, so it goes inside with the other sender text.
     to = message.get("to")
     headers = "".join("%s: %s\n" % (name, one_line(value)) for name, value in (
@@ -477,8 +637,71 @@ def mail_read(words):
         ("subject", message.get("subject", "")),
         ("content_type", message.get("content_type", "")),
     ))
-    print_untrusted("body id=%d" % message_id, headers + "\n" + str(message.get("body", "")))
+    links = "links:\n" + "".join(link_rows) if link_rows else ""
+    print_untrusted("body id=%d" % message_id, headers + links + "\n" + str(message.get("body", "")))
+    if message.get("links_truncated") is True:
+        sys.stderr.write("desertfox: truncated: the message has more links than this reply holds\n")
     return EXIT_DONE
+
+
+COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+DRAFT_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+
+
+def compose_problem(compose):
+    """Why a compose reply is not the agreed shape, or None. Anything else is refused whole, so no field prints on trust."""
+    if not isinstance(compose, dict):
+        return "no compose window in the reply"
+    for name in ("identity", "subject", "own_text", "quoted_text"):
+        if not isinstance(compose.get(name), str):
+            return "%s is not text" % name
+    for name in ("to", "cc"):
+        if not (isinstance(compose.get(name), list) and all(isinstance(item, str) for item in compose[name])):
+            return "%s is not a list of text" % name
+    if compose.get("format") not in ("plain", "html"):
+        return "format is not plain or html"
+    if not (isinstance(compose.get("untrusted_fields"), list) and all(isinstance(item, str) for item in compose["untrusted_fields"])):
+        return "untrusted_fields is not a list of text"
+    if not isinstance(compose.get("truncated"), bool):
+        return "truncated is not true or false"
+    revision = compose.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    return None
+
+
+def mail_compose(words):
+    if words:
+        raise Usage("mail compose takes no arguments")
+    reply = ask({"verb": "compose"})
+    if reply.get("ok") is not True:
+        return fail(reply.get("message") or "the bridge did not read the compose window")
+    compose = reply.get("compose")
+    problem = compose_problem(compose)
+    if problem:
+        return fail("the bridge sent a compose reply that is not valid: %s" % problem)
+    # The contract names to, cc, subject and quoted_text as untrusted. They stay inside even when a reply leaves one
+    # off its list; the list is checked for shape only.
+    print("identity: %s\nformat: %s\ntruncated: %s\nrevision: %s\nown_text:" % (
+        one_line(compose["identity"]), compose["format"], json.dumps(compose["truncated"]), compose["revision"]))
+    own_text = compose["own_text"]
+    sys.stdout.write(own_text if own_text.endswith("\n") or not own_text else own_text + "\n")
+    if compose["truncated"]:
+        sys.stderr.write("desertfox: truncated: the compose text was cut; what prints is not all of it\n")
+    rows = "".join("%s: %s\n" % (name, ", ".join(one_line(item) for item in compose[name]) if isinstance(compose[name], list) else one_line(compose[name]))
+                   for name in ("to", "cc", "subject"))
+    print_untrusted("compose", rows + "\nquoted_text:\n" + compose["quoted_text"])
+    return EXIT_DONE
+
+
+def attachment_row(part):
+    """The ref stays last on the row."""
+    if "inline" not in part:
+        inline = "inline not reported"
+    else:
+        inline = {True: "inline", False: "attached"}[part["inline"]] if isinstance(part["inline"], bool) else "inline not valid"
+    fields = [one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name")]
+    return "\t".join((*fields, inline, one_line(part.get("ref", "")))) + "\n"
 
 
 def mail_attachments(words):
@@ -489,9 +712,534 @@ def mail_attachments(words):
     if as_json:
         print_untrusted("attachments id=%d" % message_id, json.dumps(without_ok(reply), indent=2))
         return EXIT_DONE
-    rows = ("\t".join(one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name")) + "\n" for part in reply.get("attachments", []))
+    linked = reply.get("linked_documents")
+    if "linked_documents" not in reply:
+        linked = NOT_REPORTED
+    elif not is_count(linked):
+        linked = NOT_VALID
+    print("linked_documents: %s" % linked)
+    rows = (attachment_row(part) for part in reply.get("attachments", []))
     print_untrusted("attachments id=%d" % message_id, "".join(rows))
     note_truncated(reply)
+    return EXIT_DONE
+
+
+# The same shapes as PART_PATTERN, MAX_PART_CHARS and ATTACHMENT_REF_PATTERN in desertfox-bridge.
+PART_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+MAX_PART_CHARS = 64
+ATTACHMENT_REF_PATTERN = re.compile(r"[0-9a-f]{32}")
+# Safe as one path segment and as a bare word in a shell command: no separator, space or quote, and no leading dot or dash.
+FILE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+EXTENSION_PATTERN = re.compile(r"[A-Za-z0-9]{1,10}")
+# The signals that end a run and would leave half a file. SIGKILL cannot be caught.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class SaveRefused(Exception):
+    pass
+
+
+class NewFile:
+    """The file a save creates and what of it is on disk now, so a failed or interrupted save can say what it left."""
+
+    def __init__(self):
+        self.path = None
+        self.on_disk = None
+
+    def left_behind(self):
+        return {
+            None: "no partial file is left",
+            "partial": "an incomplete file could not be removed and is still at %s" % self.path,
+            "complete": "the complete file was already saved at %s" % self.path,
+        }[self.on_disk]
+
+
+def open_folder(folder):
+    try:
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise SaveRefused("the folder does not exist and is not created: %s" % folder)
+    except OSError as error:
+        raise SaveRefused("cannot open the folder %s: %s" % (folder, error.strerror))
+
+
+def printable_real_path(folder):
+    folder_path = os.path.realpath(folder)
+    if one_line(folder_path) != folder_path:
+        raise SaveRefused("the folder's real path holds a control character, so the saved path could not be printed on one line")
+    return folder_path
+
+
+def already_exists(name):
+    return SaveRefused("%s already exists in the folder and is not overwritten; choose another name with --name" % name)
+
+
+def refuse_taken_name(folder_fd, chosen_name, default_stem):
+    """Refuses before the add-on reads anything when the file could not be saved. Without --name the extension is known
+    only from the reply, so a default name with any extension counts as taken. A file that appears later is still
+    safe, because the create itself never overwrites."""
+    try:
+        if chosen_name is None:
+            default_name = re.compile(re.escape(default_stem + ".") + EXTENSION_PATTERN.pattern)
+            taken = next((name for name in sorted(os.listdir(folder_fd)) if default_name.fullmatch(name)), None)
+        else:
+            os.stat(chosen_name, dir_fd=folder_fd, follow_symlinks=False)
+            taken = chosen_name
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise SaveRefused("cannot look in the folder: %s" % error.strerror)
+    if taken is not None:
+        raise already_exists(taken)
+
+
+def attachment_content(reply):
+    """The decoded bytes of an attachment reply. Raises SaveRefused unless the reply has the agreed shape and its size is right."""
+    size, data = reply.get("size"), reply.get("data")
+    if not (isinstance(reply.get("name"), str) and isinstance(reply.get("content_type"), str) and isinstance(data, str) and type(size) is int and size >= 0):
+        raise SaveRefused("the bridge sent an attachment reply that is not valid, so nothing was saved")
+    if size > MAX_ATTACHMENT_BYTES or len(data) > MAX_ATTACHMENT_BASE64_CHARS:
+        raise SaveRefused("the attachment is too large: the limit is %d bytes" % MAX_ATTACHMENT_BYTES)
+    try:
+        content = base64.b64decode(data, validate=True)
+    except ValueError:
+        content = None
+    # How strict `validate` is about padding differs between Python versions, so the text must also encode back to itself.
+    if content is None or base64.b64encode(content) != data.encode("ascii"):
+        raise SaveRefused("the attachment content is not valid base64, so nothing was saved")
+    if len(content) != size:
+        raise SaveRefused("the attachment has %d bytes but was announced with %d, so nothing was saved" % (len(content), size))
+    return content
+
+
+def extension_from(sender_name):
+    _, dot, extension = sender_name.rpartition(".")
+    return extension if dot and EXTENSION_PATTERN.fullmatch(extension) else "bin"
+
+
+def raise_interrupt(_signal_number, _frame):
+    raise KeyboardInterrupt()
+
+
+def unlink_own_file(folder_fd, name, descriptor):
+    """Removes the file behind `descriptor` and says whether its name is free of it. A file seen to have taken the name since is left alone."""
+    try:
+        if os.path.samestat(os.fstat(descriptor), os.stat(name, dir_fd=folder_fd, follow_symlinks=False)):
+            os.unlink(name, dir_fd=folder_fd)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
+def write_fully(descriptor, content):
+    left = memoryview(content)
+    while left:
+        written = os.write(descriptor, left)
+        if written == 0:
+            raise OSError("the disk took no more data")
+        left = left[written:]
+
+
+def save_new_file(folder_fd, name, content, new_file):
+    """Writes `content` to a new file in the folder and removes it again when that fails. `new_file` says what is on disk
+    afterwards. O_EXCL refuses any existing name, a symlink included. The stop signals are held back while the file
+    exists outside the `try` that removes it."""
+    handlers = {number: signal.signal(number, raise_interrupt) for number in STOP_SIGNALS if signal.getsignal(number) is not signal.SIG_IGN}
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder_fd)
+        new_file.on_disk = "partial"
+        try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+            write_fully(descriptor, content)
+            os.fsync(descriptor)
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+            new_file.on_disk = "complete"
+        except BaseException:
+            try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+            finally:
+                if unlink_own_file(folder_fd, name, descriptor):
+                    new_file.on_disk = None
+            raise
+        finally:
+            os.close(descriptor)
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+
+
+def save_in_folder(folder_fd, folder_path, name, content, new_file):
+    new_file.path = os.path.join(folder_path, name)
+    try:
+        save_new_file(folder_fd, name, content, new_file)
+    except FileExistsError:
+        raise already_exists(name)
+    except OSError as error:
+        raise SaveRefused("could not save %s: %s; %s" % (name, error.strerror or error, new_file.left_behind()))
+
+
+def print_saved_file(new_file, size):
+    # As bytes, because a folder name need not be UTF-8.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(new_file.path) + b"\nsize: %d\n" % size)
+    sys.stdout.buffer.flush()
+
+
+def attachment_refusal(reply):
+    message = reply.get("message")
+    message = one_line(message) if isinstance(message, str) and message else "the bridge did not read the attachment"
+    if message == "unknown verb":
+        return "the installed bridge host is too old to save attachments; update it with host/install.sh or :native.update, then restart Thunderbird"
+    if message == "the extension did not answer in time":
+        return message + "; Thunderbird may still be fetching the message from the mail server, as it does for one not stored offline. Try again in a moment"
+    return message
+
+
+def save_attachment(message_id, part, ref, folder, chosen_name, new_file):
+    default_stem = "attachment-%d-%s" % (message_id, part)
+    folder_fd = open_folder(folder)
+    try:
+        folder_path = printable_real_path(folder)
+        refuse_taken_name(folder_fd, chosen_name, default_stem)
+        reply = ask({"verb": "attachment", "id": message_id, "part": part, "ref": ref}, ATTACHMENT_TIMEOUT_S)
+        if reply.get("ok") is not True:
+            raise SaveRefused(attachment_refusal(reply))
+        content = attachment_content(reply)
+        name = chosen_name or "%s.%s" % (default_stem, extension_from(reply["name"]))
+        save_in_folder(folder_fd, folder_path, name, content, new_file)
+    finally:
+        os.close(folder_fd)
+    print_saved_file(new_file, len(content))
+    print_untrusted("attachment id=%d part=%s" % (message_id, part), "name: %s\ncontent_type: %s\n" % (one_line(reply["name"]), one_line(reply["content_type"])))
+
+
+def check_target_words(folder, chosen_name):
+    if chosen_name is not None and not FILE_NAME_PATTERN.fullmatch(chosen_name):
+        raise Usage("--name takes 1 to 100 of the characters A-Z a-z 0-9 . _ and -, and does not start with a dot or a dash")
+    if one_line(folder) != folder:
+        raise Usage("the folder path holds a control character, so the saved path could not be printed on one line")
+
+
+def mail_save_attachment(words):
+    chosen_name, words = take_single_option(words, "--name")
+    unknown = [word for word in words if word.startswith("--")]
+    if unknown or len(words) != 4:
+        raise Usage("mail save-attachment takes a message id, a part, a ref and a folder, then --name NAME")
+    message_id, part, ref, folder = whole_number(words[0], "the message id"), *words[1:]
+    if len(part) > MAX_PART_CHARS or not PART_PATTERN.fullmatch(part):
+        raise Usage("the part is numbers joined by dots, as mail attachments printed it")
+    if not ref:
+        raise Usage("the ref is empty. When mail attachments prints none, DesertBird is too old to save attachments and needs an update")
+    if not ATTACHMENT_REF_PATTERN.fullmatch(ref):
+        raise Usage("the ref is the 32 lowercase hex digits that mail attachments printed last on the row")
+    check_target_words(folder, chosen_name)
+    new_file = NewFile()
+    try:
+        save_attachment(message_id, part, ref, folder, chosen_name, new_file)
+    except SaveRefused as error:
+        return fail(str(error))
+    except KeyboardInterrupt:
+        return fail("interrupted; %s" % new_file.left_behind())
+    return EXIT_DONE
+
+
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+DOWNLOAD_TIMEOUT_S = 60
+# One address that swallows packets must not use up the time of the others.
+CONNECT_TIMEOUT_S = 10
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+DOWNLOAD_HEADERS = {"User-Agent": "desertfox", "Accept": "*/*", "Accept-Encoding": "identity", "Connection": "close"}
+# OpenSSL and ssl read these to replace the trusted roots and to write down the session keys.
+TLS_ENVIRONMENT = ("SSL_CERT_FILE", "SSL_CERT_DIR", "SSLKEYLOGFILE")
+URL_PATTERN = re.compile(r"[!-~]+")
+# A name, an IPv4 address or an IPv6 address without its brackets. An IPv6 zone does not match.
+URL_HOST_PATTERN = re.compile(r"[0-9a-z._:-]+")
+NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+# The types that share a signature are told apart by the extension the link claimed.
+DOCUMENT_SIGNATURES = (
+    (b"%PDF-", ("pdf",)),
+    (b"{\\rtf", ("rtf",)),
+    (b"PK\x03\x04", ("docx", "xlsx", "pptx", "odt", "ods")),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", ("doc", "xls", "ppt")),
+)
+WEB_PAGE_OPENING = re.compile(rb"(?:\xef\xbb\xbf)?\s*<(?:!doctype\s+html|!--|html|head|body|title|meta|script)", re.IGNORECASE)
+
+UrlTarget = namedtuple("UrlTarget", "host port path_and_query")
+LinkedDocument = namedtuple("LinkedDocument", "content content_type host")
+
+
+class SenderContact:
+    """Whether the sender's server may know of this download. It counts from the first connection attempt, not from the request."""
+
+    def __init__(self):
+        self.made = False
+
+    def __str__(self):
+        return "the sender's server was contacted" if self.made else "no request was sent"
+
+
+def is_public_address(text):
+    """An IPv6 address that carries an IPv4 one is as public as that one, because a gateway or the kernel connects to it."""
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if address.version == 6:
+        carried = address.ipv4_mapped or address.sixtofour
+        if address in NAT64_NETWORK:
+            carried = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        if carried is not None:
+            return is_public_address(str(carried))
+        # is_global alone also accepts old forms such as ::127.0.0.1 and fec0::/10.
+        if address not in IPV6_GLOBAL_UNICAST:
+            return False
+    return address.is_global and not address.is_multicast
+
+
+def url_target(url):
+    """What to connect to and ask for. No refusal names any part of the address, because the sender wrote it."""
+    not_valid = SaveRefused("the link or a redirect has an address that is not valid")
+    if not URL_PATTERN.fullmatch(url):
+        raise not_valid
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise not_valid from None
+    if parts.scheme != "https":
+        raise SaveRefused("the link or a redirect does not use https")
+    if "@" in parts.netloc:
+        raise SaveRefused("the link or a redirect has a user name in its address")
+    if not host or not URL_HOST_PATTERN.fullmatch(host) or port == 0:
+        raise not_valid
+    return UrlTarget(host, port or 443, (parts.path or "/") + ("?" + parts.query if parts.query else ""))
+
+
+def redirect_url(url, response):
+    location = response.getheader("Location")
+    if not location:
+        raise SaveRefused("the server sent a redirect without an address")
+    # Servers put raw spaces and UTF-8 in Location. http.client decoded it as Latin-1, so this gives back its bytes.
+    escaped = urllib.parse.quote(location.encode("latin-1"), safe=string.punctuation)
+    try:
+        return urllib.parse.urljoin(url, escaped)
+    except ValueError:
+        raise SaveRefused("the link or a redirect has an address that is not valid") from None
+
+
+def public_addresses(target, resolve, is_public):
+    """The (family, socket address) pairs of the host. One address that is not public refuses them all."""
+    try:
+        found = resolve(target.host, target.port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        found = []
+    if not found:
+        raise SaveRefused("the server's name could not be looked up")
+    if not all(is_public(socket_address[0]) for *_, socket_address in found):
+        raise SaveRefused("the link or a redirect leads to an address that is not public")
+    return [(family, socket_address) for family, _, _, _, socket_address in found]
+
+
+def connect_to_one_of(addresses, contact):
+    for family, socket_address in addresses:
+        try:
+            connection = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:
+            continue
+        try:
+            connection.settimeout(CONNECT_TIMEOUT_S)
+            contact.made = True
+            connection.connect(socket_address)
+            connection.settimeout(DOWNLOAD_TIMEOUT_S)
+            return connection
+        except OSError:
+            connection.close()
+        except BaseException:
+            connection.close()
+            raise
+    raise SaveRefused("could not connect to the server")
+
+
+def checked_connection(target, contact, resolve, is_public, context):
+    """An HTTPS connection to an address that passed the check. http.client gets the open socket, because by itself it
+    would look the name up again and could get another address."""
+    plain = connect_to_one_of(public_addresses(target, resolve, is_public), contact)
+    try:
+        encrypted = context.wrap_socket(plain, server_hostname=target.host)
+    except BaseException:
+        plain.close()
+        raise
+    connection = http.client.HTTPSConnection(target.host, target.port, context=context)
+    connection.sock = encrypted
+    connection.auto_open = 0
+    return connection
+
+
+def document_content(response):
+    """The whole body of a 200 answer, held to the size limit and to the length the server announced."""
+    if response.status != 200:
+        raise SaveRefused("the server answered with status %d and no document" % response.status)
+    if response.getheader("Content-Encoding", "identity").strip().lower() not in ("", "identity"):
+        raise SaveRefused("the server sent a compressed answer, which is not accepted")
+    if not response.chunked and (response.getheader("Transfer-Encoding") or (response.getheader("Content-Length") and response.length is None)):
+        raise SaveRefused("the server's answer is not valid HTTP")
+    too_large = SaveRefused("the document is too large: the limit is %d bytes" % MAX_DOCUMENT_BYTES)
+    announced = response.length
+    if announced is not None and announced > MAX_DOCUMENT_BYTES:
+        raise too_large
+    # One buffer, because a server can send tiny chunks, and an object for each takes far more memory than its bytes.
+    content = bytearray()
+    while announced is None or len(content) < announced:
+        # Not read(), which for a chunk of size -1 reads to the end of the stream without a limit.
+        chunk = response.read1(65536)
+        if not chunk:
+            break
+        content += chunk
+        if len(content) > MAX_DOCUMENT_BYTES:
+            raise too_large
+    # http.client ends a short body like a whole one.
+    if announced is not None and len(content) != announced:
+        raise SaveRefused("the document was cut short")
+    return bytes(content)
+
+
+def follow_to_document(url, contact, resolve, is_public, context):
+    for _ in range(MAX_REDIRECTS + 1):
+        target = url_target(url)
+        connection = checked_connection(target, contact, resolve, is_public, context)
+        try:
+            connection.request("GET", target.path_and_query, headers=DOWNLOAD_HEADERS)
+            with connection.getresponse() as response:
+                if response.status not in REDIRECT_STATUSES:
+                    return LinkedDocument(document_content(response), response.getheader("Content-Type", ""), target.host)
+                url = redirect_url(url, response)
+        finally:
+            connection.close()
+    raise SaveRefused("the link has more than %d redirects" % MAX_REDIRECTS)
+
+
+def system_tls_context():
+    """Trusts the system's roots whatever the environment says."""
+    for name in TLS_ENVIRONMENT:
+        os.environ.pop(name, None)
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
+def raise_out_of_time(_signal_number, _frame):
+    raise SaveRefused("the download took longer than %d s" % DOWNLOAD_TIMEOUT_S)
+
+
+def fetch_linked_document(url, contact, resolve=socket.getaddrinfo, is_public=is_public_address, context=None):
+    """The document behind the link. Every failure is a SaveRefused with a fixed text, because the exceptions of ssl and
+    http.client quote the host and what the server sent. Only tests pass the last three arguments.
+
+    A timer signal limits the whole download, because a socket timeout starts again with each byte. Python acts on the
+    signal only when a name lookup returns, so a slow lookup can overrun it."""
+    previous_handler = signal.signal(signal.SIGALRM, raise_out_of_time)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, DOWNLOAD_TIMEOUT_S)
+        try:
+            return follow_to_document(url, contact, resolve, is_public, context or system_tls_context())
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except ssl.SSLCertVerificationError:
+        raise SaveRefused("the server's certificate could not be verified") from None
+    except ssl.SSLError:
+        raise SaveRefused("the encrypted connection to the server failed") from None
+    except OSError:
+        raise SaveRefused("the connection to the server failed") from None
+    except (http.client.HTTPException, ValueError, OverflowError):
+        # http.client passes a chunk size on to the read unchecked, and a huge negative one overflows there.
+        raise SaveRefused("the server's answer is not valid HTTP") from None
+    finally:
+        signal.signal(signal.SIGALRM, previous_handler)
+
+
+def claimed_extension(name):
+    """The add-on ends the name in the document extension the link claims, so a name without one is refused before the request."""
+    extension = extension_from(name).lower()
+    if not any(extension in extensions for _, extensions in DOCUMENT_SIGNATURES):
+        raise SaveRefused("the link names no document type that can be saved")
+    return extension
+
+
+def document_extension(document, claimed):
+    """The extension for the saved file, from the content. The Content-Type header never makes a file acceptable."""
+    for signature, extensions in DOCUMENT_SIGNATURES:
+        if document.content.startswith(signature):
+            if len(extensions) == 1:
+                return extensions[0]
+            if claimed in extensions:
+                return claimed
+            raise SaveRefused("the content of the file does not fit the type that the link names")
+    is_web_page_type = document.content_type.partition(";")[0].strip().lower() in ("text/html", "application/xhtml+xml")
+    if is_web_page_type or WEB_PAGE_OPENING.match(document.content):
+        raise SaveRefused("the server returned a web page, not a document; open the link in a browser")
+    raise SaveRefused("the file is not a PDF, RTF, Word, Excel, PowerPoint or OpenDocument document")
+
+
+def linked_document_refusal(reply):
+    message = reply.get("message")
+    message = one_line(message) if isinstance(message, str) and message else "the bridge did not find the linked document"
+    if message == "unknown verb":
+        return "the installed bridge host is too old to download linked documents; update it with host/install.sh or :native.update, then restart Thunderbird"
+    if message == "the extension did not answer in time":
+        return message + "; DesertBird may be too old to download linked documents and need an update, or Thunderbird may still be fetching the message from the mail server"
+    return message
+
+
+def download_document(message_id, ref, folder, chosen_name, new_file, contact, fetch):
+    """The folder and the name are checked first, because a request tells the sender that the mail was opened, and a link may work only once."""
+    default_stem = "linked-%d-%s" % (message_id, ref[:8])
+    folder_fd = open_folder(folder)
+    try:
+        folder_path = printable_real_path(folder)
+        if not os.access(".", os.W_OK | os.X_OK, dir_fd=folder_fd):
+            raise SaveRefused("cannot write in the folder %s" % folder_path)
+        refuse_taken_name(folder_fd, chosen_name, default_stem)
+        reply = ask({"verb": "linked_document", "id": message_id, "ref": ref})
+        if reply.get("ok") is not True:
+            raise SaveRefused(linked_document_refusal(reply))
+        url, claimed_name = reply.get("url"), reply.get("name")
+        if not (isinstance(url, str) and isinstance(claimed_name, str)):
+            raise SaveRefused("the bridge sent a linked document reply that is not valid")
+        claimed = claimed_extension(claimed_name)
+        document = fetch(url, contact)
+        name = "%s.%s" % (default_stem, document_extension(document, claimed))
+        save_in_folder(folder_fd, folder_path, chosen_name or name, document.content, new_file)
+    finally:
+        os.close(folder_fd)
+    print_saved_file(new_file, len(document.content))
+    print_untrusted("download id=%d" % message_id, "".join("%s: %s\n" % (label, link_field(value)) for label, value in (
+        ("name", claimed_name), ("content_type", document.content_type), ("host", document.host))))
+
+
+def mail_download(words, fetch=fetch_linked_document):
+    chosen_name, words = take_single_option(words, "--name")
+    unknown = [word for word in words if word.startswith("--")]
+    if unknown or len(words) != 3:
+        raise Usage("mail download takes a message id, a ref and a folder, then --name NAME")
+    message_id, ref, folder = whole_number(words[0], "the message id"), *words[1:]
+    if not ATTACHMENT_REF_PATTERN.fullmatch(ref):
+        raise Usage("the ref is the 32 lowercase hex digits that mail read printed on the row of a linked document. A row without one cannot be downloaded")
+    check_target_words(folder, chosen_name)
+    new_file, contact = NewFile(), SenderContact()
+    try:
+        download_document(message_id, ref, folder, chosen_name, new_file, contact, fetch)
+    except SaveRefused as error:
+        return fail("%s; %s" % (error, contact))
+    except BridgeDown as error:
+        return fail("%s; %s" % (error, contact), EXIT_NO_BRIDGE)
+    except KeyboardInterrupt:
+        return fail("interrupted; %s; %s" % (new_file.left_behind(), contact))
     return EXIT_DONE
 
 
@@ -600,6 +1348,10 @@ def mail_draft(words):
     sender, words = take_single_option(words, "--from")
     reply_to, words = take_single_option(words, "--reply-to")
     body_path, words = take_single_option(words, "--body-file")
+    markdown = words.count("--markdown")
+    if markdown > 1:
+        raise Usage("--markdown is given once")
+    words = [word for word in words if word != "--markdown"]
     if words:
         raise Usage("mail draft takes no '%s'; the body comes from --body-file PATH or --body-file -" % words[0])
     if subject is None or body_path is None:
@@ -613,6 +1365,8 @@ def mail_draft(words):
         request["from"] = sender
     if reply_to is not None:
         request["reply_to_id"] = whole_number(reply_to, "the message id after --reply-to")
+    if markdown:
+        request["format"] = "markdown"
     try:
         request["body"] = read_body(body_path)
     except OSError as error:
@@ -621,7 +1375,308 @@ def mail_draft(words):
     if reply.get("ok") is not True:
         return fail(reply.get("message") or "the bridge did not save the draft")
     print("draft saved")
+    draft_id, revision = reply.get("id"), reply.get("revision")
+    if type(draft_id) is int and isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision):
+        print("id: %d\nrevision: %s" % (draft_id, revision))
     return EXIT_DONE
+
+
+# What the host answers when the add-on stays silent, which one too old for a verb does.
+NO_ANSWER = "the extension did not answer in time"
+UPDATE_HINT = "is DesertBird up to date?"
+# The label of each address list of a draft, in the order it is shown.
+DRAFT_ADDRESS_LABELS = (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc"), ("reply_to", "Reply-To"))
+
+
+def draft_problem(draft):
+    """Why a draft_show reply is not the agreed shape, or None. Anything else is refused whole, because a draft shown
+    with a part left out would be approved unseen."""
+    if not isinstance(draft, dict):
+        return "no draft in the reply"
+    if type(draft.get("id")) is not int:
+        return "id is not a whole number"
+    revision = draft.get("revision")
+    if not (isinstance(revision, str) and DRAFT_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    for name in ("from", "subject", "body"):
+        if not isinstance(draft.get(name), str):
+            return "%s is not text" % name
+    for name, _ in DRAFT_ADDRESS_LABELS:
+        if not (isinstance(draft.get(name), list) and all(isinstance(item, str) for item in draft[name])):
+            return "%s is not a list of text" % name
+    attachments = draft.get("attachments")
+    if not (isinstance(attachments, list) and all(isinstance(part, dict) and isinstance(part.get("name"), str) and is_count(part.get("size")) for part in attachments)):
+        return "attachments is not a list of names and sizes"
+    if not isinstance(draft.get("truncated"), bool):
+        return "truncated is not true or false"
+    if not isinstance(draft.get("blocker", ""), str):
+        return "blocker is not text"
+    return None
+
+
+def size_text(size):
+    if size < 1024:
+        return "%d B" % size
+    if size < 1024 * 1024:
+        return "%d KB" % round(size / 1024)
+    return "%.1f MB" % (size / (1024 * 1024))
+
+
+def draft_text(draft):
+    """The draft as shown for review. Each header keeps to one line, so no header value can add a line that reads as
+    another, and each address has a line of its own, as in the prompt Thunderbird shows."""
+    lines = ["From: " + link_field(draft["from"])]
+    for name, label in DRAFT_ADDRESS_LABELS:
+        lines += ["%s: %s" % (label, link_field(address)) for address in draft[name]]
+    lines.append("Subject: " + link_field(draft["subject"]))
+    lines += ["Attachment: %s (%s)" % (link_field(part["name"]), size_text(part["size"])) for part in draft["attachments"]]
+    return "\n".join(lines) + "\n\n" + draft["body"]
+
+
+def mail_draft_show(words):
+    message_id, as_json = taken_message_id(words, "draft-show")
+    reply = ask({"verb": "draft_show", "id": message_id}, ATTACHMENT_TIMEOUT_S)
+    if reply.get("ok") is not True:
+        message = reply.get("message")
+        if message == NO_ANSWER:
+            return fail("no answer, %s" % UPDATE_HINT)
+        return fail(message or "the bridge did not read the draft")
+    draft = reply.get("draft")
+    problem = draft_problem(draft)
+    if problem:
+        return fail("the bridge sent a draft that is not valid: %s" % problem)
+    if as_json:
+        print_untrusted("draft", json.dumps(draft, indent=2))
+    else:
+        blocker = draft.get("blocker")
+        print("id: %d\nrevision: %s\nsendable: %s" % (draft["id"], draft["revision"], "yes" if blocker is None else "no: " + link_field(blocker)))
+        print_untrusted("draft", draft_text(draft))
+    if draft["truncated"]:
+        sys.stderr.write("desertfox: truncated: the draft text was cut; what prints is not all of it\n")
+    return EXIT_DONE
+
+
+def sent_unknown(detail):
+    fail("may have been sent: check Sent and Outbox in Thunderbird before doing anything else", EXIT_SENT_UNKNOWN)
+    if detail:
+        fail(detail)
+    return EXIT_SENT_UNKNOWN
+
+
+def mail_send(words):
+    revision, words = take_single_option(words, "--revision")
+    if len(words) != 1 or revision is None:
+        raise Usage("mail send takes one message id and --revision")
+    if not DRAFT_REVISION_PATTERN.fullmatch(revision):
+        raise Usage("--revision is the 32 lowercase hex digits that mail draft-show printed")
+    request = {"verb": "send", "id": whole_number(words[0], "the message id"), "revision": revision}
+    try:
+        reply = sent_once(request, SEND_TIMEOUT_S, unsent=NotConnected)
+    except SentUnknown as error:
+        return sent_unknown("%s; %s" % (error, UPDATE_HINT))
+    except KeyboardInterrupt:
+        return sent_unknown("interrupted while waiting for the answer")
+    ok, outcome, message = reply.get("ok"), reply.get("outcome"), reply.get("message")
+    message = one_line(message) if isinstance(message, str) else ""
+    if ok is True and outcome == "sent":
+        print("sent")
+    elif ok is True and outcome == "sent_no_copy":
+        print("sent, but no copy in Sent was confirmed: look at the window Thunderbird shows, and do not send it again")
+    elif ok is False and outcome == "not_sent":
+        return fail("not sent: %s" % (message or "the bridge did not say why"))
+    elif ok is False and outcome is None and message == "unknown verb":
+        # A host from before send refuses the verb and forwards nothing.
+        return fail("not sent: the running bridge host is too old to send, restart Thunderbird after updating it")
+    else:
+        return sent_unknown("%s; %s" % (message, UPDATE_HINT) if message == NO_ANSWER else message)
+    return EXIT_DONE
+
+
+# What the host answers when it lost the extension after it sent the request: the window may already have changed.
+COMPOSE_SET_UNKNOWN_OUTCOME = ("the extension did not answer in time", "the extension disconnected", "the client left", "the extension sent a reply that is not valid")
+COMPOSE_SET_CHANGED_NOTE = "the text in the compose window may have been replaced. Run `mail compose` to read what it holds now"
+
+
+# The replaced texts that stay on disk. The pattern matches only the names save_previous_text makes, so nothing else in
+# the folder is ever deleted.
+KEPT_PREVIOUS_TEXTS = 20
+PREVIOUS_TEXT_PATTERN = re.compile(r"compose-previous-[0-9]{8}T[0-9]{6}-[0-9a-f]{8}\.txt")
+
+
+def save_previous_text(text):
+    """The path of a new file that holds `text` exactly. Its name is unique and never reuses an earlier one: the
+    descriptor opens with O_EXCL and mode 0600, so no other user can read it even for a moment. It sits in the bridge's
+    runtime folder, which the host creates with mode 0700 for its socket and state files."""
+    folder = bridge_folder()
+    data = text.encode("utf-8")
+    for _ in range(100):
+        path = os.path.join(folder, "compose-previous-%s-%s.txt" % (time.strftime("%Y%m%dT%H%M%S"), secrets.token_hex(4)))
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(descriptor, "wb") as saved:
+                saved.write(data)
+        except BaseException:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return path
+    raise OSError("no unused file name in %s" % folder)
+
+
+def prune_previous_texts(saved_path):
+    """Deletes the older files of replaced text beside `saved_path`, which always stays, whatever its time says. A file
+    system error is ignored, because the new text is saved by now. Calls that run at once need no lock: each deletes a
+    file only after it saw enough newer ones."""
+    folder, saved_name = os.path.split(saved_path)
+    others = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name == saved_name or not PREVIOUS_TEXT_PATTERN.fullmatch(entry.name):
+                    continue
+                try:
+                    status = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(status.st_mode):
+                    others.append((status.st_mtime_ns, entry.name, entry.path))
+    except OSError:
+        return
+    for _, _, path in sorted(others, reverse=True)[KEPT_PREVIOUS_TEXTS - 1:]:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def compose_set_reply_problem(reply):
+    """Why a successful compose_set reply is not the agreed shape, or None."""
+    revision = reply.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    if not isinstance(reply.get("previous_own_text"), str):
+        return "previous_own_text is not text"
+    return None
+
+
+def sent_once(request, timeout_s, unsent=NoListener):
+    """The decoded reply to a request that changes something for good. Any failure after the request left raises
+    SentUnknown, because the change may have happened, and the caller must not say that nothing did. A failure of the
+    `unsent` kind is raised as it is. Never retried."""
+    socket_path()
+    try:
+        connection = connected(request, timeout_s)
+    except unsent:
+        raise
+    except BridgeDown as error:
+        raise SentUnknown(str(error))
+    try:
+        with connection:
+            line, _ = read_line(connection, b"")
+        return decoded(line)
+    except socket.timeout:
+        raise SentUnknown("the bridge did not answer in time")
+    except OSError as error:
+        raise SentUnknown("cannot talk to the bridge: %s" % error)
+    except BridgeDown as error:
+        raise SentUnknown(str(error))
+    except Exception as error:
+        # JSON nested too deep raises RecursionError, and a traceback would exit 1, which reads as a refusal.
+        raise SentUnknown("the bridge's answer could not be read: %s" % type(error).__name__)
+
+
+class SentUnknown(Exception):
+    pass
+
+
+def take_address_list(words, name):
+    """(None for an omitted flag, else the addresses, with [] for one empty value, which clears the field; the other words)."""
+    values, words = take_repeated_option(words, name)
+    if not values:
+        return None, words
+    if "" in values:
+        if len(values) > 1:
+            raise Usage("%s takes addresses, or one empty value to clear the field, not both" % name)
+        return [], words
+    return values, words
+
+
+def mail_compose_set(words):
+    revision, words = take_single_option(words, "--revision")
+    to, words = take_address_list(words, "--to")
+    cc, words = take_address_list(words, "--cc")
+    subject, words = take_single_option(words, "--subject")
+    body_path, words = take_single_option(words, "--body-file")
+    markdown = words.count("--markdown")
+    if markdown > 1:
+        raise Usage("--markdown is given once")
+    words = [word for word in words if word != "--markdown"]
+    if words:
+        raise Usage("mail compose-set takes no '%s'; the body comes from --body-file PATH or --body-file -" % words[0])
+    if revision is None or body_path is None:
+        raise Usage("mail compose-set needs --revision and --body-file")
+    if not COMPOSE_REVISION_PATTERN.fullmatch(revision):
+        raise Usage("--revision is the 32 lowercase hex digits that mail compose printed")
+    # A field left out stays out of the frame: a field that is present replaces the one in the compose window.
+    request = {"verb": "compose_set", "revision": revision}
+    if to is not None:
+        request["to"] = to
+    if cc is not None:
+        request["cc"] = cc
+    if subject is not None:
+        request["subject"] = subject
+    if markdown:
+        request["format"] = "markdown"
+    try:
+        request["body"] = read_body(body_path)
+    except OSError as error:
+        return fail("cannot read the body: %s" % error.strerror)
+    try:
+        reply = sent_once(request, COMPOSE_SET_TIMEOUT_S)
+    except SentUnknown as error:
+        return fail("%s. The request was sent and is not repeated; %s" % (error, COMPOSE_SET_CHANGED_NOTE))
+    if reply.get("ok") is not True:
+        message = reply.get("message")
+        message = one_line(message) if isinstance(message, str) and message else "the bridge did not set the text"
+        if message == "the text was set, but the window could not be read again":
+            return fail("%s. The previous text was not returned. Run `mail compose` to read what the window holds now" % message)
+        if message in COMPOSE_SET_UNKNOWN_OUTCOME:
+            return fail("%s. The request was sent and is not repeated; %s" % (message, COMPOSE_SET_CHANGED_NOTE))
+        return fail(message)
+    problem = compose_set_reply_problem(reply)
+    previous = reply.get("previous_own_text")
+    saved_path = None
+    save_error = None
+    if isinstance(previous, str):
+        try:
+            saved_path = save_previous_text(previous)
+        except (OSError, UnicodeEncodeError, BridgeDown) as error:
+            save_error = getattr(error, "strerror", None) or str(error)
+    if saved_path:
+        prune_previous_texts(saved_path)
+    if problem:
+        sys.stderr.write("desertfox: the bridge sent a reply that is not valid: %s. The request was sent and is not repeated; %s\n" % (problem, COMPOSE_SET_CHANGED_NOTE))
+    elif saved_path:
+        print("previous_text_file: %s\nrevision: %s" % (saved_path, reply["revision"]))
+        return EXIT_DONE
+    else:
+        print("revision: %s" % reply["revision"])
+    if saved_path:
+        print("previous_text_file: %s" % saved_path)
+    elif isinstance(previous, str):
+        # The window holds the new text already and the file is gone, so the replaced text goes to stdout, the way
+        # `mail compose` prints own text outside the envelope.
+        sys.stderr.write("desertfox: the text was replaced, but the previous text could not be saved (%s). It follows on stdout after previous_own_text:, up to the end of the output\n" % save_error)
+        sys.stdout.write("previous_own_text:\n")
+        sys.stdout.flush()
+        sys.stdout.buffer.write(previous.encode("utf-8", "backslashreplace"))
+        sys.stdout.buffer.flush()
+    return EXIT_FAILED
 
 
 # The confirmation line of each act, filled with the count and "message" or "messages".
@@ -655,9 +1710,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "download": mail_download, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set, "draft-show": mail_draft_show, "send": mail_send}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, save-attachment, download, compose, compose-set, contacts, draft, draft-show, send, archive, trash or move")
     return handler(words[1:])
 
 

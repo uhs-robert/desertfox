@@ -54,7 +54,8 @@ const fake_link = (doc: unknown, top: number, reads: string[]) => ({
   children: [],
   matches: (selector: string) => {
     if (selector.includes("[[")) throw new SyntaxError("bad selector");
-    return true;
+    // Every selector but the hidden input of a code editor.
+    return !selector.includes(".inputarea");
   },
   getBoundingClientRect: () => ({ left: 0, top, width: 10, height: 10, right: 10, bottom: top + 10 }),
   getClientRects: () => (reads.push("client_rects"), []),

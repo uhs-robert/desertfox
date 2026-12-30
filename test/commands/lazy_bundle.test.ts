@@ -10,6 +10,7 @@ import { run_content_invocation, run_content_steps } from "../../src/content/run
 import { create_matcher } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/index.ts";
 import { is_bundle_name } from "../../src/shared/bundles.ts";
+import { COMMAND_KEYS } from "../../src/shared/vim_session/key_loop.ts";
 import type { BundleName, CompiledKeymap, LeafStep } from "../../src/shared/index.ts";
 import "../../src/background/command_modules.ts";
 import { shipped_sources } from "../support/metafile.ts";
@@ -24,7 +25,7 @@ function connect(asked: string[], shown: string[], on_idle_ = () => {}, load: ()
       return load();
     },
     on_idle_,
-    hold_first_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
     set_mode_: () => {},
     show_error_: (message) => shown.push(message),
   });
@@ -65,6 +66,8 @@ async function registered_ids(entry: string): Promise<Set<string>> {
     assert.ok(defined, `${name} is not defined as a string constant in the bundle of ${entry}`);
     ids.add(defined[1]!);
   }
+  // The `vim` bundle registers the whole table in one loop.
+  if (text.includes("for (const id in COMMAND_KEYS) host.register_handler_(id, ")) for (const id of Object.keys(COMMAND_KEYS)) ids.add(id);
   return ids;
 }
 
@@ -134,6 +137,7 @@ test("the first key of a lazy command waits one bundle load, holds the keys type
   };
   content_handlers["t.plain"] = { run: () => void events.push("plain x") };
   const flow = create_key_flow({
+    focused_: () => ({}),
     get_mode_: state.get_mode_,
     take_pass_next_: state.take_pass_next_, take_once_: state.take_once_,
     in_editable_field_: () => false,
@@ -173,6 +177,7 @@ test("a bound chord typed during a bundle load waits and runs after it, and an u
   const jump = { kind: "leaf" as const, steps: [{ invocation: { id: "page.jump", args: { direction: "older" }, bundle: "page" as const }, runs_in: "content" as const, count_rule: "ignore" as const, bundle: "page" as const }] };
   const keymap: CompiledKeymap = { format_version: COMPILED_KEYMAP_VERSION, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 3000, toast_error_ms: 6000, modes: { normal: { kind: "branch", children: { "<C-o>": jump } } } };
   const flow = create_key_flow({
+    focused_: () => ({}),
     get_mode_: state.get_mode_,
     take_pass_next_: state.take_pass_next_, take_once_: state.take_once_,
     in_editable_field_: () => false,

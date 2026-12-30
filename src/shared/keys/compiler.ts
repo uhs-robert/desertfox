@@ -575,6 +575,7 @@ export function compile_keymap(keymap: KeymapConfig, settings: Partial<Settings>
     grab_step_px: settings.grab_step_px ?? DEFAULT_SETTINGS.grab_step_px,
     ...(which_key_skip.length > 0 ? { which_key_skip } : {}),
     ...(settings.layout_fallback === false ? { layout_fallback: false as const } : {}),
+    ...(settings.timeout !== false ? { timeoutlen: settings.timeoutlen ?? DEFAULT_SETTINGS.timeoutlen } : {}),
   };
   return { compiled, warnings };
 }

@@ -19,7 +19,7 @@ async function make_page() {
   host.connect({
     request_bundle_: () => (loads++, new Promise<boolean>((resolve) => (finish_load = resolve))),
     on_idle_: () => {},
-    hold_first_: () => {},
+    hold_first_: () => {}, drop_held_: () => {},
     set_mode_: () => {},
     show_error_: (message) => assert.fail(message),
   });

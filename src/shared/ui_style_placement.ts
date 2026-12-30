@@ -21,3 +21,6 @@ export function resolve_placement(position: unknown, style_name: unknown): Place
   const style_default = STYLE_PLACEMENTS[style_name as UiStyleName];
   return is_placement(style_default) ? style_default : "bottom";
 }
+
+// The center card, in the units CSS takes. The in-page host (`src/cmdline/host.ts`) and the module's panel (`browser_module/desertfox-cmdline-panel.js`, plain JS that cannot import this) each write them out, and a test keeps all three equal.
+export const CENTER_CARD = { top_vh: 20, width_px: 720, width_vw: 92 } as const;

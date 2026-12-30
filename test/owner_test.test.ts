@@ -251,10 +251,10 @@ test("debug port comes from the Firefox command line", () => {
   assert.equal(parse_debug_port("firefox\0-no-remote"), null);
 });
 
-test("seed drops the two page prefs and the notification line, keeps the rest", () => {
+test("seed drops the two page prefs, the notification line and the password line, keeps the rest", () => {
   const base = readFileSync(join(import.meta.dirname, "key", "user.js"), "utf8");
   const seeded = seed_user_js(base);
-  for (const name of ["browser.newtabpage.enabled", "alerts.useSystemBackend"]) assert.ok(!seeded.includes(`"${name}"`), name);
+  for (const name of ["browser.newtabpage.enabled", "alerts.useSystemBackend", "signon.rememberSignons"]) assert.ok(!seeded.includes(`"${name}"`), name);
   assert.ok(seeded.includes('"extensions.autoDisableScopes", 0'));
   assert.ok(seeded.includes('"browser.aboutwelcome.enabled"'));
   assert.ok(seeded.includes('"browser.cache.disk.enable", false'));
@@ -262,6 +262,15 @@ test("seed drops the two page prefs and the notification line, keeps the rest", 
   assert.ok(!seeded.includes("//"));
   // A reordered file seeds the same.
   assert.ok(!seed_user_js('user_pref("browser.startup.page", 0);').includes("startup.page\", 0"));
+});
+
+test("seed adds the browser module pref only when asked", () => {
+  const base = readFileSync(join(import.meta.dirname, "key", "user.js"), "utf8");
+  const line = 'user_pref("desertfox.browser_module.enabled", true);';
+  assert.ok(!seed_user_js(base).includes("browser_module"));
+  const lines = seed_user_js(base, true).split("\n").filter((entry) => entry !== "");
+  assert.equal(lines.filter((entry) => entry === line).length, 1);
+  assert.equal(lines.at(-1), line);
 });
 
 test("hints: accept a valid set, reject unknown names, bad values and non-set lines", () => {

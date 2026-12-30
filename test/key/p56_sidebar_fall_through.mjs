@@ -1,5 +1,5 @@
-// A key the sidebar table does not bind falls through to the locked-page tree with the focus in Firefox's sidebar: J changes the tab, : and tt open their lines in the page, and the focus stays in the panel.
-import { module_steps } from "./browser_module_steps.mjs";
+// A key the sidebar table does not bind falls through to the locked-page tree with the focus in Firefox's sidebar: J changes the tab, : and tt open their lines in the page, and the focus stays in the panel, also when the tab is slow, still rendered or Firefox's own page.
+import { module_steps, TARGET_STATES } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
 
@@ -97,4 +97,38 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  for (const state of TARGET_STATES) {
+    await run_case(`in the history list J onto a ${state} tab keeps the focus on the same row`, async () => {
+      await hide_panel();
+      await steps.leave_tab_in_state(state, { target: 1 });
+      await show_history();
+      await into_list();
+      const row = (await focus()).panel;
+      await steps.press_to_tab(state, 1, ["J"]);
+      await stays_on(row, `J onto a ${state} tab`);
+      await hide_panel();
+    });
+  }
+
+  await run_case("in the history list J onto about:preferences keeps the focus on the same row, also when its search box had the focus", async () => {
+    const PREFERENCES = `${W}.gBrowser.tabs[2].linkedBrowser`;
+    await hide_panel();
+    await chrome(`(async () => { ${W}.gBrowser.addTrustedTab("about:preferences"); })()`);
+    try {
+      await poll_until("about:preferences to load", () => chrome(`(async () => { const b = ${PREFERENCES}; return b.currentURI.spec.startsWith("about:preferences") && !b.webProgress.isLoadingDocument; })()`), { timeout_ms: 8000 });
+      await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs[2]; })()`);
+      await poll_until("the search box of about:preferences to take the focus", () => chrome(`(async () => { const b = ${PREFERENCES}; b.focus(); b.contentDocument.querySelector("#searchInput")?.focus(); return Services.desertfox_browser_module.is_field(Services.desertfox_browser_module.focused_element(${W})); })()`), { timeout_ms: 5000 });
+      await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs[1]; })()`);
+      await poll_until("the switch to the second tab to finish", () => chrome(`(async () => !${W}.gBrowser._switcher)()`), { timeout_ms: 5000 });
+      await show_history();
+      await into_list();
+      const row = (await focus()).panel;
+      await press_keys("J");
+      await tab_becomes(2, "J in the list to select about:preferences");
+      await stays_on(row, "J onto about:preferences");
+    } finally {
+      await hide_panel();
+      await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs[0]; if (g.tabs[2]) g.removeTab(g.tabs[2]); })()`);
+    }
+  });
 }

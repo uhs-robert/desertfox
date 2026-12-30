@@ -17,7 +17,7 @@ function fake_page(record: unknown) {
   const links: FakeLink[] = [];
   const placed: FakeLink[] = [];
   const listeners: Listener[] = [];
-  const style = { visibility: "" };
+  const style = { opacity: "" };
   const create = (tag: string) => {
     if (tag !== "link") return { textContent: "", before: (link: FakeLink) => void placed.push(link) };
     const link: FakeLink = { rel: "", attrs: {}, removed: false, setAttribute: (name, value) => void (link.attrs[name] = value), getAttribute: (name) => link.attrs[name], remove: () => void (link.removed = true) };
@@ -33,16 +33,16 @@ function fake_page(record: unknown) {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test("the command line page links the file of the stored name before the theme sheet and stays hidden until it loads", async () => {
+test("the command line page links the file of the stored name before the theme sheet and stays transparent until it loads", async () => {
   const page = fake_page({ dark: {}, light: {}, ui_style: { name: "reticle", panels: "" } });
   follow_ui_style_file("cmdline.css", false, follow_theme(".x"));
   await settle();
   assert.equal(page.links.length, 1);
   assert.equal(page.links[0]!.attrs.href, "ui_styles/reticle/cmdline.css");
   assert.equal(page.placed[0], page.links[0]);
-  assert.equal(page.style.visibility, "hidden");
+  assert.equal(page.style.opacity, "0");
   page.links[0]!.onload!();
-  assert.equal(page.style.visibility, "");
+  assert.equal(page.style.opacity, "");
 });
 
 test("a failed link load shows the page", async () => {
@@ -50,7 +50,7 @@ test("a failed link load shows the page", async () => {
   follow_ui_style_file("cmdline.css", false, follow_theme(".x"));
   await settle();
   page.links[0]!.onerror!();
-  assert.equal(page.style.visibility, "");
+  assert.equal(page.style.opacity, "");
 });
 
 for (const [what, record] of [["an unknown name", { dark: {}, light: {}, ui_style: { name: "../evil", panels: "" } }], ["a record with no style", { dark: {}, light: {} }], ["no record", undefined], ["a name that is not text", { dark: {}, light: {}, ui_style: { name: 7, panels: "" } }]] as const) {

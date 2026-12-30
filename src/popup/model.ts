@@ -1,6 +1,7 @@
 // The rows of the toolbar popup. No DOM, so tests read the rows.
 
-import type { SiteState } from "../shared/site/site_state.ts";
+import { columns_at, type SiteState } from "../shared/site/site_state.ts";
+import type { SiteRuleRow } from "../shared/match_pattern.ts";
 import { PAGES } from "../shared/page/help_route.ts";
 import { BUILT_IN_THEME_NAMES } from "../shared/theme_names.ts";
 import { REPO } from "../shared/native_host.ts";
@@ -30,6 +31,11 @@ export function release_url(version: string): string {
 // `desktop` (follow the desktop's pushed theme), the built-in, local and imported themes, once each and sorted, plus the one in force so the list never lacks it.
 export function theme_options(current: string, extra_names: readonly string[]): string[] {
   return [...new Set([current, DESKTOP_THEME, ...BUILT_IN_THEME_NAMES, ...extra_names])].sort();
+}
+
+// Read from the address and not from `SiteState`, because a rule can reach a page that has no site to disable, such as a file.
+export function site_rule_sets_vim_on_escape(url: string | undefined, rules: readonly SiteRuleRow[]): boolean {
+  return url !== undefined && columns_at(rules, url).values.vim_on_escape !== undefined;
 }
 
 export type HostDot = { connected: boolean; label: string };
@@ -92,16 +98,19 @@ export type PopupInputs = {
   // Names of the local and imported themes, and the theme in force.
   extra_theme_names: readonly string[];
   theme: string;
+  // The global value, and whether a site rule overrides it on the active page.
+  vim_on_escape: boolean;
+  site_rule_sets_vim_on_escape: boolean;
 };
 
 export type PopupRow = {
-  id: "power" | "settings" | "home" | "support" | "site" | "keys_for_site" | "rule" | "reload_config" | "warnings" | "keys";
+  id: "power" | "settings" | "home" | "support" | "site" | "keys_for_site" | "rule" | "reload_config" | "warnings" | "keys" | "vim_on_escape";
   kind: "switch" | "link" | "action";
   label: string;
   // A greyed row says why in `detail`.
   detail?: string;
   enabled: boolean;
-  // The switch row only.
+  // The switch rows only.
   on?: boolean;
   // The site row only: what a click asks for.
   site_action?: "disable" | "enable";
@@ -151,6 +160,8 @@ export function build_rows(inputs: PopupInputs): PopupRow[] {
   if (inputs.site.kind !== "unavailable" && inputs.site.rule !== undefined) rows.push({ id: "rule", kind: "link", label: "Rule on this page", detail: sentence_case(inputs.site.rule), enabled: true });
   // Warnings is a problem list, so it shows only when there is something in it. It is status, so it sits under the site card and not with the page links.
   if (inputs.warning_count > 0) rows.push({ id: "warnings", kind: "link", label: `Warnings (${inputs.warning_count})`, enabled: true });
+  // It writes a file, not the keymap, so it stays live while DesertFox is off, as the style and theme rows do.
+  rows.push({ id: "vim_on_escape", kind: "switch", label: "Escape starts Vim editing", enabled: true, on: inputs.vim_on_escape, ...(inputs.site_rule_sets_vim_on_escape ? { detail: "A site rule decides it here" } : {}) });
   rows.push(
     inputs.has_native_host
       ? { id: "reload_config", kind: "action", label: "Reload config", enabled: true }

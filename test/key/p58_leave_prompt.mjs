@@ -11,14 +11,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, poll_until
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const chrome = (code) => evaluate_in_chrome(rdp, code);
 
-  // Runs `code` with `dialog`, the open question in the window that holds the tab, and answers null with none. No case opens two in a window.
+  // Runs `code` with `dialog`, the open question in the window that holds the tab, and answers null with none. A question still loading counts as none: it has no buttons yet, and `getButton` would throw. No case opens two in a window.
   const question_of = (tag, code) =>
     chrome(`(async () => {
       for (const w of Services.wm.getEnumerator("navigator:browser")) {
         const tab = w.gBrowser.tabs.find((each) => each.linkedBrowser.currentURI.spec.includes(${JSON.stringify(`id=${tag}`)}));
         if (!tab) continue;
         const dialogs = [...w.document.querySelectorAll("browser.dialogFrame")].map((frame) => frame.contentDocument?.getElementById("commonDialog"));
-        const dialog = dialogs.find((each) => each?.getButton);
+        const dialog = dialogs.find((each) => each?.getButton && each.ownerDocument.readyState === "complete");
         if (dialog) { ${code} }
       }
       return null;

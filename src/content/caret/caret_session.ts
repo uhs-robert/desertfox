@@ -6,6 +6,7 @@ import type { PageText } from "./page_text.ts";
 import { is_visual } from "./selection_state.ts";
 import type { CaretMode, Cursor, Span } from "./selection_state.ts";
 import type { TextModel } from "./text_model.ts";
+import type { Outcome } from "../../shared/messages/content.ts";
 
 // `span_` is the text the last paint drew, which `y`, `p`, `*` and `#` act on.
 export type Session = { model_: TextModel; cursor: Cursor; mode: CaretMode; goal_x_: number | undefined; span_: Span; generation_: number };
@@ -30,10 +31,12 @@ export const SESSION_MODES: readonly ExitDestination[] = ["caret", "visual", "vi
 export function create_sessions({ host, page_text, start_, foreign_move_, first_visible_, paint_, set_mode_colors_, ended_ }: SessionDeps) {
   let session: Session | undefined;
   let generation = 0;
-  // The generation of the session a `/` or `?` started from. The command line takes the mode while it is open, and the session waits for the end of the search.
-  let searching_from: number | undefined;
+  // Held by the latest `/` or `?` that a session started, with the generation it started from. The command line takes the mode while it is open, and the session waits for the end of the search.
+  // A new object for each search, because two searches of one session share its generation.
+  let search_hold: { run_: number } | undefined;
 
   const is_run = (run: number | undefined) => run !== undefined && session?.generation_ === run;
+  const is_line_mode = () => host.get_mode() === "cmdline";
 
   const end = () => {
     session = undefined;
@@ -96,7 +99,7 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
     },
     // Between caret and the visual modes the session stays, and so does it for the search line it opened. Every other way out ends it.
     exit_(destination: ExitDestination): void {
-      const is_search_line = destination === "cmdline" && is_run(searching_from);
+      const is_search_line = destination === "cmdline" && is_run(search_hold?.run_);
       if (!SESSION_MODES.includes(destination) && !is_search_line) end();
     },
     take_click_,
@@ -114,16 +117,45 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
       return current();
     },
     is_run_: is_run,
-    hold_for_search_(): void {
-      searching_from = session?.generation_;
+    // `/` or `?`: the session is held for the search line before `open_line` gives the line the mode, so that mode keeps the session. `begin` starts the search.
+    // Another line that holds the mode refuses this one, so nothing begins and the hold stays with that line's search.
+    // A line that never opened never ends its search, which would leave the session held under normal mode, so `end_refused` ends it as Escape would. A subframe's refused line holds the mode until its end, which ends the search.
+    async open_search_(begin: () => void, open_line: () => Promise<Outcome>, end_refused: () => unknown): Promise<Outcome> {
+      if (is_line_mode()) return open_line();
+      const hold = (search_hold = session && { run_: session.generation_ });
+      begin();
+      const opened = await open_line();
+      if (!opened.ok && search_hold === hold && !is_line_mode()) void end_refused();
+      return opened;
     },
-    // The search line closed. The held session takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
-    release_search_(follow: (open: Session) => void): void {
-      const from = searching_from;
-      searching_from = undefined;
-      if (!is_run(from)) return;
-      follow(session!);
-      if (is_run(from)) host.set_mode_(session!.mode);
+    // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
+    // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
+    // Any other mode change meanwhile (a `:` line, hints, `i`) is newer too, so the mode comes back only while the page is still in the mode the search left it in.
+    // A search that could not be stored still gives the mode back.
+    async end_search_(search_ended: Promise<void>, follow: (open: Session) => void, line_holds_mode?: () => boolean): Promise<void> {
+      const ending = search_hold;
+      const mode_at_end = host.get_mode();
+      // The line's own end leaves normal mode. A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode. A `:` line opened after that end takes the same mode, so only `line_holds_mode` tells the two apart.
+      // Any other mode here took the line's place itself, as a command from outside the keys can, so it is newer.
+      const is_mode_as_search_left_it = () => {
+        const now = host.get_mode();
+        return mode_at_end === "cmdline" ? now === "normal" || (now === mode_at_end && line_holds_mode?.()) : now === mode_at_end && now === "normal";
+      };
+      try {
+        await search_ended;
+      } finally {
+        if (ending && search_hold === ending) {
+          search_hold = undefined;
+          if (is_run(ending.run_)) {
+            if (is_mode_as_search_left_it()) {
+              follow(session!);
+              if (is_run(ending.run_)) host.set_mode_(session!.mode);
+            }
+            // The newer mode left the session modes, and that ends the session as any other way out does. A `v` meanwhile kept the session in its new mode.
+            else if (!SESSION_MODES.includes(host.get_mode())) end();
+          }
+        }
+      }
     },
     // No caret can show on a page that lost all its text, so the session ends, as an entry on such a page does.
     end_empty_(): void {

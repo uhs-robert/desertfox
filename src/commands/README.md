@@ -33,13 +33,14 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `hint.ts`: `hint.run`. The code sits in the `hints` bundle.
 - `hint_text.ts`: `hint.key`, the binding that holds Tab, Enter, Space and Slash while the hints bundle loads.
 - `hint_browser.ts`: `hint.browser`, hints over Firefox's own buttons through the browser module, and the background instance of `chrome_hints.ts`.
-- `history.ts`: `history.open`.
+- `history.ts`: `history.open` and `history.delete`.
 - `issue.ts`: `help.issue` (`:issue`): opens the prefilled GitHub new-issue form, or with `--copy` copies the report.
 - `jump.ts`: `page.jump` (`<C-o>`, `<C-i>`), in the `page` bundle.
 - `macro.ts`: `macro.record`, `macro.stop` and `macro.play`, over the recorder and replay in `src/background/`.
 - `mark.ts`: `mark.add`, `mark.jump` and `mark.step`, in the `page` bundle.
 - `mark_list.ts`: `mark.list`, `mark.delete` and `mark.clear`. Typing the command is the confirmation, and `.` never replays `all`.
 - `media.ts`: `media.act` (`media`), which runs the frame fan-out in `src/background/media_actions.ts`.
+- `vim.ts`: the `vim.*` commands of vim mode.
 - `mode.ts`: the mode commands (`mode.set`, `mode.site`, `mode.insert`, `mode.escape`, `mode.pass_next`, `mode.normal_once`) and `page.focus_input` and `page.blur`.
 - `native.ts`: `native.install`, `native.update`, `permissions.grant`, `browser_module.install`, `browser_module.update` and `browser.open_firefox_page`.
 - `open.ts`: `open.url`, `open.search`, `open.clipboard` and `open.anything`.

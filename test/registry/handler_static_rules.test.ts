@@ -109,7 +109,8 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "tabgroup.prev": [/no tab groups/],
   "bookmark.open": [/no bookmark matches/, /no folder matches/],
   "history.open": [/no history entry matches/],
-  "bookmark.remove": [/no bookmark matches/, /No bookmark for this page/, /no folder matches/],
+  "history.delete": [/no history entry for/],
+  "bookmark.remove": [/no bookmark matches/, /No bookmark for this page/, /no folder matches/, /No bookmark with that id/],
   "bookmark.add": [/Already bookmarked/, /no folder matches/],
   "bookmark.move": [/no folder matches/],
   "bookmark.open_folder": [/no folder matches/],
@@ -130,14 +131,14 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // A switch or move looks the name up first, and the stub registry holds none.
   "workspace.switch": [/No workspace named/],
   "workspace.move": [/No workspace named/],
-  "workspace.rename": [/has no workspaces/],
+  "workspace.rename": [/has no workspaces/, /No workspace named/],
   "workspace.close": [/has no workspaces/],
   "workspace.close_others": [/has no workspaces/],
   "workspace.open": [/has no workspaces/],
   "workspace.slot": [/No workspace with number/],
   "workspace.last": [/has no workspaces/],
   "workspace.shift": [/has no workspaces/],
-  "workspace.number": [/has no workspaces/],
+  "workspace.number": [/has no workspaces/, /No workspace named/],
   "tabgroup.workspace": [/the tab is in no group/],
   // The stub window has no range to keep.
   "tab.visual": [/The tab range has ended/],
@@ -195,6 +196,7 @@ const STUB_ANSWERS: Record<string, unknown> = {
   "bookmarks.getTree": [{ id: "root", title: "", children: [STUB_MARK] }],
   "bookmarks.create": STUB_MARK,
   "history.search": [],
+  "history.getVisits": [],
   "contextualIdentities.query": [{ name: "stub_container", cookieStoreId: "firefox-container-1", color: "blue", icon: "circle" }],
   "permissions.contains": true,
   "storage.session.get": {},
@@ -230,6 +232,8 @@ function candidates(param: ParamDef): readonly unknown[] {
       if (param.name === "register") return [""];
       // The panel param takes a panel word or an add-on id, and the schema rejects the other texts.
       if (param.name === "panel") return ["bookmarks", "x@y"];
+      // The id param takes a bookmark id of 12 characters. The blank last candidate keeps the all-params set on the typed-text path.
+      if (param.name === "id") return ["abcdefghijkl", "", " "];
       // An address param refuses the other texts in the schema, so it needs one address to reach the handler.
       return ["", " ", "1", "x", "1 x", ...(param.format === "url" ? ["https://example.org/m"] : []), ...(static_values(param) ?? [])];
   }
@@ -297,7 +301,9 @@ const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/chrome_hints.ts": { count: 3, why: "a refused or superseded hint start from the browser module, turned into the module's error reply so it gives the keys back, not a command handler" },
   "src/content/locked_shim.ts": { count: 11, why: "the extension API stand-in on a locked page, rejecting as runtime.sendMessage and storage.local.get reject, not a command handler" },
-  "src/background/browser_deps.ts": { count: 2, why: "the page's refusal to add a bundle tag, turned into the could-not-load refusal by the bundle loader, and a rejected tabs.sendMessage stand-in for a panel or popup while no module is wired, not a command handler" },
+  "src/background/browser_deps.ts": { count: 3, why: "the page's refusal to add a bundle tag, turned into the could-not-load refusal by the bundle loader, a rejected tabs.sendMessage stand-in for a panel or popup while no module is wired, and a chatbot page load with no chatbot support wired, not a command handler" },
+  "src/background/bundle_loader.ts": { count: 1, why: "a chatbot page load with no module route, turned into the could-not-load refusal by the loader, not a command handler" },
+  "src/background/chat_page.ts": { count: 4, why: "a send to a chatbot page that is gone, a load of an unknown bundle or one the module refused, turned into the loader's could-not-load refusal or a failed send of a reply, not a command handler" },
   "src/background/favicon_saver.ts": { count: 1, why: "a redrawn icon that is too large, turned into a skipped save by the saver, not a command handler" },
   "src/background/rank_index.ts": { count: 1, why: "a question to the background that failed, which the history cache turns into a fill to try again, not a command handler" },
   "src/background/native_client.ts": { count: 1, why: "a write of a path the host's kind table has no row for: a caller bug, never a state of the folder" },

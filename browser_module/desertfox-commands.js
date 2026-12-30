@@ -41,11 +41,14 @@
   // src/shared/media.ts
   var FRAME_RULE = { step: 1 / 30, min: 0, max: Infinity, reset: 0 };
 
+  // src/shared/bundles.ts
+  var BUNDLE_NAMES = ["hints", "caret", "whichkey", "cmdline", "ui", "page", "text", "editor", "site_actions", "grab", "vim", "item", "item_act", "tree", "next_page", "vim_virtual", "vim_rich", "vim_block", "vim_editor"];
+
   // src/shared/keys/token.ts
   var MODIFIER_KEY_NAMES = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
   var is_letter = (char) => char.toLowerCase() !== char.toUpperCase();
   function format_token(mods, name) {
-    return mods === "" && name.length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
+    return mods === "" && [...name].length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
   }
   function event_to_token(event) {
     let key = event.key;
@@ -82,6 +85,7 @@
   var MAX_ADDON_ID_CHARS = 128;
   var ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
   var is_addon_id = (value) => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+  var DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
   var CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
   var MAX_CHAT_TEXT_CHARS = 8192;
   var is_chat_text = (value) => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
@@ -152,7 +156,7 @@
     // ROOT_LIST_COMMAND_ID. A computed key here keeps the whole table in every bundle that reads this file, the locked page shim too.
     "help.whichkey": {},
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
-    "mode.caret": {},
+    "mode.caret": { keep: "optional_int" },
     "mode.visual": { line: "optional_int" },
     // The one-shot media keys (`ap`, `a>`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
     "media.act": { action: "media_action", value: "media_value", times: "optional_int" }
@@ -164,9 +168,11 @@
   var JUMP_DIRECTIONS = ["older", "newer"];
   var ZOOM_STEPS = ["in", "out", "reset"];
   var MAX_ZOOM_TIMES = 10;
+  var MAX_HISTORY_STEPS = MAX_COUNT;
   var MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
   var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
+  var START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"];
   var MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"];
   var MAX_REPLAY_TABS = 32;
   function replay_of(value) {
@@ -179,6 +185,12 @@
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var is_module_command_id = (id) => typeof id === "string" && Object.hasOwn(MODULE_COMMAND_ARGS, id);
   var is_key_token = (key) => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
+  var VIM_FIELD_PLACES = ["history", "bookmarks"];
+  var VIM_FIELD_OPS = ["keys", "back"];
+  var MAX_VIM_FIELD_TEXT = 1e3;
+  var MAX_VIM_FIELD_KEYS = 16;
+  var is_vim_field_keys = (value) => typeof value === "string" && (value === "" || value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every(is_key_token));
+  var is_vim_field_text = (value) => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
   function is_every_count(list) {
     for (let index = 0; index < list.length; index++) if (typeof list[index] !== "number" || arg_problem("notice_count", list[index]) !== void 0) return false;
     return true;
@@ -192,6 +204,8 @@
     if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? void 0 : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
     if (kind === "addon_id") return is_addon_id(value) ? void 0 : "must be an add-on id";
     if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? void 0 : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+    if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value) ? void 0 : "must be a document id";
+    if (kind === "bundle") return BUNDLE_NAMES.some((name) => name === value) ? void 0 : "must be a bundle of DesertFox";
     if (kind === "chat_text") return is_chat_text(value) ? void 0 : "must be plain text of at most 8192 characters";
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
@@ -206,6 +220,7 @@
     if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? void 0 : "must be one letter or a previous-position key";
     if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
     if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? void 0 : `must be one of ${POSITION_OPS.join(", ")}`;
+    if (kind === "start_mode") return START_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${START_MODES.join(", ")}`;
     if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MODULE_MODES.join(", ")}`;
     if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? void 0 : "must be a page from the list";
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -215,7 +230,12 @@
     if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
     if (kind === "media_value") return value === void 0 || MODULE_MEDIA_VALUES.some((each) => each === value) ? void 0 : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
     if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? void 0 : `must be one of ${ZOOM_STEPS.join(", ")}`;
+    if (kind === "vim_field_place") return VIM_FIELD_PLACES.some((place) => place === value) ? void 0 : `must be one of ${VIM_FIELD_PLACES.join(", ")}`;
+    if (kind === "vim_field_op") return VIM_FIELD_OPS.some((op) => op === value) ? void 0 : `must be one of ${VIM_FIELD_OPS.join(", ")}`;
+    if (kind === "vim_field_keys") return is_vim_field_keys(value) ? void 0 : `must be at most ${MAX_VIM_FIELD_KEYS} key tokens`;
+    if (kind === "vim_field_text") return is_vim_field_text(value) ? void 0 : `must be one line of at most ${MAX_VIM_FIELD_TEXT} characters`;
     if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES ? void 0 : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
+    if (kind === "history_steps") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_HISTORY_STEPS ? void 0 : `must be a whole number that is not 0, at most ${MAX_HISTORY_STEPS} either way`;
     if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "notice_counts") return value === void 0 || Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value) ? void 0 : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
@@ -289,6 +309,8 @@
   var MAX_KIND_BYTES = 64 * 1024;
   var MESSAGE_ENVELOPE_BYTES = 512;
   var CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
+  var MAX_HELD_KEY_CHARS = 32;
+  var MAX_LINE_KEYS = 64;
   function json_bytes(value) {
     try {
       const text = JSON.stringify(value);
@@ -310,16 +332,28 @@
   };
   var SNAPSHOT_PART_NAMES = Object.keys(SNAPSHOT_PARTS);
 
+  // src/shared/browser_module_mode_entries.ts
+  var MODE_ENTRIES = {
+    caret: { native: "mode.caret", args: {} },
+    visual: { native: "mode.visual", args: { line: 0 } },
+    visual_line: { native: "mode.visual", args: { line: 1 } }
+  };
+  var START_MODE_ENTRIES = {
+    ...MODE_ENTRIES,
+    insert: { native: "mode.set", args: { mode: "insert" } },
+    ignore: { native: "mode.set", args: { mode: "ignore" } }
+  };
+
   // src/shared/prefix_tree.ts
-  var COMPILED_KEYMAP_VERSION = 19;
+  var COMPILED_KEYMAP_VERSION = 20;
   var ANY_KEY = "";
 
   // src/shared/register_names.ts
-  var REGISTER_KEY = /^[A-Za-z"+_/]$/;
+  var REGISTER_KEY = /^[A-Za-z"*+_/]$/;
 
   // src/shared/keys/matcher.ts
   var MAX_COUNT_DIGITS = 6;
-  var COUNT_MODES = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual"];
+  var COUNT_MODES = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual", "vim"];
   function create_matcher(keymap, frees) {
     let walk_mode = "";
     let node;
@@ -358,7 +392,7 @@
         return { kind_: "pending", node: root, typed_: typed, ...progress() };
       }
       const typed_char = token === "<Space>" ? " " : token;
-      if (token === "<Space>" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
+      if (token === "<Space>" && mode !== "insert" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
         if (held) return reset(), { kind_: "no_match", ended_: true };
         held = { node, typed, keys: keys = keys.slice(0, -1) };
         return { kind_: "pending", node, typed_: typed, keys, held_: typed };
@@ -444,7 +478,6 @@
     const OMNIBOX_PREFIX = "df ";
     const MAX_NATIVE_REPEAT = 100;
     const LINE_HOLD_MS = 1500;
-    const MAX_HELD_CHARS = 32;
     let walks = /* @__PURE__ */ new WeakMap();
     let mode_walks = /* @__PURE__ */ new WeakMap();
     const tree_texts = /* @__PURE__ */ new WeakMap();
@@ -455,6 +488,7 @@
     const MODE_ATTRIBUTE = "desertfox-module-mode";
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const holds = /* @__PURE__ */ new Map();
+    const cancelled_holds = /* @__PURE__ */ new WeakMap();
     const is_set = (flags, browser2) => flags.get(browser2) === browser2.innerWindowID;
     const is_ignored = (browser2) => is_set(ignored, browser2);
     const is_inserted = (browser2) => is_set(inserted, browser2);
@@ -514,40 +548,107 @@
       return tree;
     }
     function end_hold(win) {
-      holds.get(win)?.stop();
-      holds.delete(win);
+      const hold = holds.get(win);
+      if (!hold) return;
+      hold.stop();
+      for (const [each, held] of [...holds]) if (held === hold) holds.delete(each);
     }
-    function start_hold(win, browser2) {
+    function cancel_line(win, hold) {
+      end_hold(win);
+      cancelled_holds.set(win, [...cancelled_holds.get(win) ?? [], hold]);
+    }
+    function take_cancelled_line(win) {
+      const browser2 = win.gBrowser?.selectedBrowser;
+      const [cancelled, ...later] = (cancelled_holds.get(win) ?? []).filter((hold) => hold.ends_at > Date.now() && hold.browser === browser2);
+      cancelled_holds.set(win, later);
+      return cancelled !== void 0;
+    }
+    function settle_hold(win, hold) {
+      if (holds.get(win) === hold) end_hold(win);
+      cancelled_holds.set(win, (cancelled_holds.get(win) ?? []).filter((each) => each !== hold));
+    }
+    function start_hold(win, browser2, before) {
       end_hold(win);
       const end = () => end_hold(win);
-      const timer = win.setTimeout(end, LINE_HOLD_MS);
-      win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+      const ends_at = before?.ends_at ?? Date.now() + LINE_HOLD_MS;
+      const timer = win.setTimeout(end, Math.max(0, ends_at - Date.now()));
+      const tabs = win.gBrowser?.tabContainer;
+      tabs?.addEventListener("TabSelect", end);
       win.addEventListener("deactivate", end);
-      holds.set(win, {
+      win.addEventListener("unload", end);
+      const hold = {
         browser: browser2,
-        inner: browser2.innerWindowID,
-        typed: "",
-        collecting: true,
+        inner: browser2?.innerWindowID,
+        tokens: before?.tokens ?? [],
+        ends_at,
         stop: () => {
           win.clearTimeout(timer);
-          win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+          tabs?.removeEventListener("TabSelect", end);
           win.removeEventListener("deactivate", end);
+          win.removeEventListener("unload", end);
         }
-      });
+      };
+      holds.set(win, hold);
+      return hold;
     }
+    const SHIFTED_TEXT_KEYS = { "<S-Space>": "<Space>", "<S-Backspace>": "<Backspace>" };
     function hold_key(hold, event) {
-      if (!hold.collecting || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === "Backspace") hold.typed = [...hold.typed].slice(0, -1).join("");
-      else if ([...event.key].length === 1 && [...hold.typed].length < MAX_HELD_CHARS) hold.typed += event.key.replace(/[\p{Cc}\p{Cf}]/gu, "");
+      const typed = event_to_token(event);
+      const token = Object.hasOwn(SHIFTED_TEXT_KEYS, typed) ? SHIFTED_TEXT_KEYS[typed] : typed;
+      if (hold.tokens.length < MAX_LINE_KEYS && is_key_token(token)) hold.tokens.push(token);
     }
-    function take_held(win, end) {
+    function take_line_keys(win) {
       const hold = holds.get(win);
-      if (!hold) return "";
-      const typed = hold.collecting ? hold.typed : "";
-      hold.collecting = false;
+      if (!hold) return [];
       hold.taken = true;
-      if (end) end_hold(win);
-      return typed;
+      end_hold(win);
+      return hold.tokens;
+    }
+    function take_line_text(win) {
+      cancelled_holds.delete(win);
+      const text = [];
+      for (const token of take_line_keys(win)) {
+        if (token === "<Backspace>") text.pop();
+        else if (text.length < MAX_HELD_KEY_CHARS && (token === "<Space>" || [...token].length === 1)) text.push(token === "<Space>" ? " " : token);
+      }
+      return text.join("");
+    }
+    function claim_line_keys(win, { from, on_escape, keeps } = {}) {
+      const before = holds.get(win) ?? holds.get(from);
+      if (before) {
+        end_hold(holds.get(win) === before ? win : from);
+        before.taken = true;
+      }
+      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { on_escape, keeps, opener_is_down: before?.opener_is_down === true });
+      if (from !== void 0) holds.set(from, hold);
+      const is_on = () => holds.get(win) === hold;
+      return { take: () => is_on() ? take_line_keys(win) : [], end: () => settle_hold(win, hold) };
+    }
+    function hold_line_keys(win, { page, keeps, on_end } = {}) {
+      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser), { page, keeps, on_end, opener_is_down: true });
+      return { end: () => settle_hold(win, hold) };
+    }
+    function line_key(win, event) {
+      const hold = holds.get(win);
+      if (!hold) return false;
+      if (hold.page !== void 0 && hold.inner !== hold.page.innerWindowID) {
+        end_hold(win);
+        return false;
+      }
+      if (!event.repeat) hold.opener_is_down = false;
+      else if (hold.opener_is_down) return true;
+      const is_ours = hold.keeps?.(event) !== false;
+      if (is_ours && event.key !== "Escape") {
+        hold_key(hold, event);
+        return true;
+      }
+      if (is_ours && !hold.on_escape) cancel_line(win, hold);
+      else end_hold(win);
+      if (is_ours) {
+        hold.on_escape?.();
+        hold.on_end?.("escape");
+      }
+      return is_ours;
     }
     function tree_text(tree) {
       let text = tree_texts.get(tree);
@@ -590,12 +691,13 @@
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
       return { native, args: counted, times: count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1 };
     }
-    function forward(result, path, walk, win, on_reply, repeat) {
+    function forward(result, path, walk, win, on_reply, event) {
+      const repeat = event.repeat === true;
       const keys = path.join(" ");
       const register_tokens = result.register_keys_ === void 0 ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, on_reply);
+      const opens_line = walk.line_keys.has(keys);
+      const sent = core2.send_key(win, "run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, { opens_line, event, on_reply, on_line_end: walk.caller?.on_line_end });
       if (!sent.ok) core2.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-      else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
       return sent.ok;
     }
     function start_page_hints(result, path, context) {
@@ -610,7 +712,7 @@
       return true;
     }
     const insert_row_of = (context, token) => context.insert_keys === void 0 ? token === "<Escape>" ? "mode.escape" : void 0 : context.insert_keys.get(token);
-    const REGISTER_NAME = /^[A-Za-z"+_/]$/;
+    const REGISTER_NAME = /^[A-Za-z"*+_/]$/;
     const MAX_REGISTER_CHARS = 2e3;
     const PASTE_MESSAGE = "desertfox-browser-module:paste";
     const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
@@ -631,24 +733,135 @@
       if (!sent.ok) core2.log_once(`a register was not asked for: ${sent.problem}`);
       return true;
     }
+    const HELD_ARM_MESSAGE = "desertfox-browser-module:held-arm";
+    const HELD_TYPE_MESSAGE = "desertfox-browser-module:held-type";
+    const insert_holds = /* @__PURE__ */ new Map();
+    const typed_text_of = (event) => event.ctrlKey || event.altKey || event.metaKey || [...event.key].length !== 1 ? "" : event.key;
+    function drop_held(win) {
+      const hold = insert_holds.get(win);
+      if (!hold) return void 0;
+      insert_holds.delete(win);
+      hold.stop();
+      return hold;
+    }
+    const in_process_document = (browser2) => browser2.isRemoteBrowser ? null : browser2.contentDocument;
+    function type_held(hold, then = "") {
+      const text = hold.texts.join("");
+      const { win, browser: browser2 } = hold;
+      if (text === "" && then === "" || win.closed || win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== hold.inner || !core2.may_act(win)) return;
+      try {
+        const doc = in_process_document(browser2);
+        if (!doc) return void browser2.messageManager.sendAsyncMessage(HELD_TYPE_MESSAGE, { inner: hold.inner, text, ...then !== "" && { then } });
+        const field = core2.deep_active(doc);
+        if (field && field === hold.field && !field.readOnly && !field.disabled) doc.execCommand("insertText", false, text.replace(/[\p{Cc}\p{Cf}]/gu, ""));
+      } catch (_) {
+      }
+    }
+    function flush_held(win) {
+      const hold = drop_held(win);
+      if (hold) type_held(hold);
+    }
+    function hold_keys(context, token, ms) {
+      const { window: win, browser: browser2, event } = context;
+      let hold = insert_holds.get(win);
+      if (!hold) {
+        const end = () => drop_held(win);
+        hold = { win, browser: browser2, inner: browser2.innerWindowID, field: event.originalTarget, tokens: [], texts: [], timer: void 0 };
+        hold.stop = () => {
+          win.clearTimeout(hold.timer);
+          win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+          win.removeEventListener("deactivate", end);
+        };
+        win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+        win.addEventListener("deactivate", end);
+        insert_holds.set(win, hold);
+        try {
+          browser2.messageManager.sendAsyncMessage(HELD_ARM_MESSAGE, { inner: hold.inner });
+        } catch (_) {
+        }
+      }
+      if (token !== void 0) {
+        hold.tokens.push(token);
+        hold.texts.push(typed_text_of(event));
+      }
+      win.clearTimeout(hold.timer);
+      if (ms !== void 0 && hold.tokens.length > 0) {
+        const mine = hold;
+        hold.timer = win.setTimeout(() => insert_holds.get(win) === mine && flush_held(win), ms);
+      }
+    }
+    const is_path_start = (seqs, path) => seqs.some((row) => row.keys.length > path.length && path.every((key, index) => row.keys[index] === key));
+    const sequence_ending = (seqs, path) => seqs.find((row) => row.keys.length === path.length && row.keys.every((key, index) => key === path[index]));
+    function insert_sequence_key(context, token) {
+      const { window: win, browser: browser2 } = context;
+      const seqs = context.insert_seqs;
+      let hold = insert_holds.get(win);
+      if (hold && (hold.browser !== browser2 || hold.inner !== browser2.innerWindowID || hold.field !== context.event.originalTarget)) {
+        drop_held(win);
+        hold = void 0;
+      }
+      if (!seqs?.length) {
+        drop_held(win);
+        return void 0;
+      }
+      if (hold && token === "<Backspace>") {
+        hold.tokens.pop();
+        hold.texts.pop();
+        if (hold.tokens.length === 0) drop_held(win);
+        else hold_keys(context, void 0, context.insert_timeout_ms);
+        return true;
+      }
+      const path = [...hold?.tokens ?? [], token];
+      const ended = sequence_ending(seqs, path);
+      if (ended) {
+        const kept = drop_held(win);
+        if (run_insert_id(context, ended.id)) return true;
+        if (kept) type_held(kept);
+        return false;
+      }
+      if (is_path_start(seqs, path)) {
+        hold_keys(context, token, context.insert_timeout_ms);
+        return true;
+      }
+      if (!hold) return void 0;
+      const broken = drop_held(win);
+      const text = typed_text_of(context.event);
+      if (text !== "" && !in_process_document(browser2) && !is_path_start(seqs, [token]) && insert_row_of(context, token) === void 0) {
+        type_held(broken, text);
+        return true;
+      }
+      type_held(broken);
+      if (is_path_start(seqs, [token])) {
+        hold_keys(context, token, context.insert_timeout_ms);
+        return true;
+      }
+      return void 0;
+    }
     function reset_walk(win) {
+      reset_normal_walk(win);
+      drop_held(win);
+    }
+    function reset_normal_walk(win) {
       walks.delete(win);
-      end_hold(win);
     }
     function insert_key(context, token) {
       const row = insert_row_of(context, token);
-      if (row === "mode.escape") {
+      if (row === void 0 && token === "<Escape>") {
+        set_flag(inserted, context.browser, false);
+        return false;
+      }
+      return row !== void 0 && run_insert_id(context, row);
+    }
+    function run_insert_id(context, id) {
+      if (id === "mode.escape") {
+        if (!is_inserted(context.browser)) return core2.blur_field(context);
         set_flag(inserted, context.browser, false);
         if (context.in_field) core2.blur_field(context);
         reset_walk(context.window);
         return true;
       }
-      if (row === void 0 && token === "<Escape>") {
-        set_flag(inserted, context.browser, false);
-        return false;
-      }
-      if (row === "help.whichkey") return show_which_key(context);
-      return row === "page.send_key" && core2.send_escape(context);
+      if (id === "help.whichkey") return show_which_key(context);
+      return id === "page.send_key" && core2.send_escape(context);
     }
     function mode_key(context, token) {
       const { browser: browser2 } = context;
@@ -662,20 +875,6 @@
       set_flag(ignored, browser2, false);
       return true;
     }
-    function line_hold_key(win, browser2, event) {
-      const hold = holds.get(win);
-      if (!hold) return void 0;
-      if (hold.browser === browser2 && hold.inner !== browser2.innerWindowID) {
-        end_hold(win);
-        return void 0;
-      }
-      if (hold.browser === browser2 && event.key !== "Escape") {
-        hold_key(hold, event);
-        return true;
-      }
-      end_hold(win);
-      return event.key === "Escape" ? true : void 0;
-    }
     function show_which_key(context) {
       return core2.show_root_list(context.window) === true;
     }
@@ -685,8 +884,7 @@
       if (token === null) return void 0;
       if (token === "<Escape>" && stop_replay(win, browser2, event)) return true;
       paste_armed.delete(browser2);
-      const held = line_hold_key(win, browser2, event);
-      if (held !== void 0) return held;
+      drop_held(win);
       if (is_pass_armed(browser2)) {
         end_once(win);
         set_flag(pass_armed, browser2, false);
@@ -728,13 +926,16 @@
       if (result.kind_ === "pending" || result.kind_ === "match" && walk.held) walk.pending = { keys: [...walk.typed], ...result.count !== void 0 && { count: result.count }, ...walk.held && { held: true } };
       return { result, path };
     }
+    const FORWARDED_COUNT_KEYS = /* @__PURE__ */ new Set(["tab.next", "tab.prev"]);
+    const forwards_count = (leaf, result, walk) => typeof leaf === "object" && leaf !== null && FORWARDED_COUNT_KEYS.has(leaf.native) && result.count > 1 && result.register_keys_ === void 0 && walk.caller?.run_native === void 0;
     function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
+      if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event);
       if (leaf === "forward") {
         if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
-        return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
+        return forward(result, path, walk, context.window, on_reply, context.event);
       }
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
       if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
@@ -783,7 +984,7 @@
       if (!sent.ok) core2.log_once(`a mode key was not recorded in the macro: ${sent.problem}`);
     }
     core2.share_macro_report?.(report_mode_step);
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_end, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
@@ -791,6 +992,7 @@
       const walk = new_walk(win, browser2, text, caller_hints ? PAGE_HINTS : hint_leaves === true ? hint_notice_of(browser2, win) : void 0, caller_hints ? hint_paths : void 0);
       walk.once = true;
       walk.caller = {
+        on_line_end,
         ...typeof native_runner === "function" && { run_native: native_runner },
         ...typeof forward_hook === "function" && { forward: forward_hook },
         ...caller_hints && { hint_start }
@@ -827,10 +1029,7 @@
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
         if (line_hold !== void 0) {
-          const holding = holds.get(win) === line_hold;
-          if (!still_on_its_page() || !holding && !line_hold.taken) return { kind: "ended" };
-          if (holding) hold_key(line_hold, event);
-          return { kind: "held" };
+          return { kind: still_on_its_page() && line_hold.taken ? "held" : "ended" };
         }
         const token = event_to_token(event);
         if (token === null) return { kind: "pending" };
@@ -847,7 +1046,7 @@
         if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
         const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
         const keys = path.join(" ");
-        const forward2 = result.leaf.scope === "forward";
+        const forward2 = result.leaf.scope === "forward" || forwards_count(result.leaf.scope, result, walk);
         const refocus = forward2 && !walk.line_keys.has(keys) && !core2.focus_keys(win).includes(keys);
         const returns = return_focus_to !== void 0 && (refocus || !forward2);
         if (returns) watch_presses();
@@ -857,7 +1056,6 @@
         }
         if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
-          line_hold.on_taken = on_line_taken;
           finished = true;
           return { kind: "line", keys };
         }
@@ -984,8 +1182,6 @@
         end_once(win);
         return false;
       }
-      const held = line_hold_key(win, browser2, event);
-      if (held !== void 0) return held;
       if (is_pass_armed(browser2)) {
         reset_walk(win);
         end_once(win);
@@ -994,13 +1190,19 @@
       }
       const once = once_key(context, token);
       if (once !== void 0) return once;
-      reset_walk(win);
+      reset_normal_walk(win);
       if (is_ignored(browser2)) {
+        drop_held(win);
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);
         return true;
       }
-      if (is_paste_armed(browser2)) return paste_register(context, token);
+      if (is_paste_armed(browser2)) {
+        drop_held(win);
+        return paste_register(context, token);
+      }
+      const sequenced = insert_sequence_key(context, token);
+      if (sequenced !== void 0) return sequenced;
       if (insert_row_of(context, token) === "register.paste") {
         paste_armed.set(browser2, browser2.innerWindowID);
         try {
@@ -1011,9 +1213,7 @@
       }
       if (is_inserted(browser2)) return insert_key(context, token);
       const row = insert_row_of(context, token);
-      if (row === "mode.escape") return core2.blur_field(context);
-      if (row === "help.whichkey") return show_which_key(context);
-      return row === "page.send_key" && core2.send_escape(context);
+      return row !== void 0 && run_insert_id(context, row);
     }
     function pending_in(win) {
       const walk = walks.get(win);
@@ -1025,7 +1225,7 @@
       const bar = win?.gURLBar;
       if (!bar || typeof bar.focus !== "function") return { ok: false, error: "This Firefox has no address bar to open" };
       bar.focus();
-      bar.value = (text + take_held(win, true)).replace(/[\p{Cc}\p{Cf}]/gu, "");
+      bar.value = (text + take_line_text(win)).replace(/[\p{Cc}\p{Cf}]/gu, "");
       return { ok: true };
     }
     function focused_window() {
@@ -1039,12 +1239,47 @@
     core2.define_command("mode.insert", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, inserted) });
     core2.define_command("mode.pass_next", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, pass_armed) });
     core2.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window: window2, browser: browser2, args }) => enter_mode(window2, browser2, args.mode === "insert" ? inserted : ignored) });
+    const LINE_PANEL_ID = "desertfox-cmdline-panel";
+    const LINE_PANEL_WAIT_MS = 1e3;
+    function line_panel_closed(win) {
+      return new Promise((resolve) => {
+        const panel = win.document.getElementById(LINE_PANEL_ID);
+        if (!panel || panel.state === "closed") return resolve();
+        const done = () => {
+          panel.removeEventListener("popuphidden", done);
+          win.clearTimeout(timer);
+          resolve();
+        };
+        const timer = win.setTimeout(done, LINE_PANEL_WAIT_MS);
+        panel.addEventListener("popuphidden", done);
+      });
+    }
+    core2.register_kind("mode.start", async ({ tab_id, mode }) => {
+      const entry = START_MODE_ENTRIES[mode];
+      const asked = shown_tab(tab_id);
+      if (!asked.ok) return asked;
+      const { win, tab } = asked;
+      await line_panel_closed(win);
+      const shown = shown_tab(tab_id);
+      if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab is no longer selected" };
+      const browser2 = tab.linkedBrowser;
+      const visual = entry.native !== "mode.set";
+      const page = browser2.currentURI?.scheme === "about" ? browser2.contentWindow?.document : void 0;
+      if (visual && !page) return { ok: false, error: "Caret and visual mode do not run on this page" };
+      browser2.focus();
+      if (visual) {
+        const field = core2.deep_active(page);
+        if (core2.is_field(field)) field.blur();
+      }
+      if (core2.run_command(entry.native, entry.args, { window: win, browser: browser2, tab, repeat: false, instant: true }) === false) return { ok: false, error: "That mode does not start here" };
+      return visual && core2.mode_owner(win) === void 0 ? { ok: false, error: "The mode did not start on this page" } : { ok: true };
+    });
     core2.register_kind("held_keys.take", () => {
       const win = focused_window();
       if (!win) return { ok: true, value: "" };
       const hold = holds.get(win);
-      const typed = take_held(win, true);
-      hold?.on_taken?.();
+      const typed = take_line_text(win);
+      hold?.on_end?.("taken");
       return { ok: true, value: typed };
     });
     core2.register_kind("address_bar.open", ({ text, tab_id }) => {
@@ -1195,24 +1430,32 @@
     };
     core2.on_hello?.(end_every_once);
     core2.on_shut_down(end_every_once);
+    core2.on_shut_down(() => {
+      for (const win of [...insert_holds.keys()]) drop_held(win);
+    });
     core2.take_keys({
       key: take_key,
       reset: (win) => {
         if (win) end_once(win);
         else end_every_once();
         if (win) {
+          drop_held(win);
           walks.delete(win);
           paste_armed.delete(win.gBrowser?.selectedBrowser);
         } else {
+          for (const held_win of [...insert_holds.keys()]) drop_held(held_win);
           walks = /* @__PURE__ */ new WeakMap();
           paste_armed = /* @__PURE__ */ new WeakMap();
           mode_walks = /* @__PURE__ */ new WeakMap();
         }
-        for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
+        if (!win) for (const held_win of [...holds.keys()]) end_hold(held_win);
         if (!win) replay_holds.clear();
       },
       pending: pending_in,
-      take_held,
+      hold_line_keys,
+      claim_line_keys,
+      take_cancelled_line,
+      line_key,
       walk: once_walk,
       ignores: is_ignored,
       passes_next: is_pass_armed,

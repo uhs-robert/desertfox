@@ -7,6 +7,7 @@ import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import type { ListedTab } from "../../src/shared/completion/tab_rows.ts";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -32,7 +33,7 @@ test("the window scope copies this window's web tabs as markdown, stripped, and 
   const { run, log } = make(TABS);
   await run(CTX, { scope: "window", format: "markdown" });
   assert.deepEqual(log.clipboard, ["- [A (x)](https://a.com/?k=1)\n- [B](https://b.com/)"]);
-  assert.deepEqual(log.yanks, [["", log.clipboard[0], { is_private: false, from_addon: false }]]);
+  assert.deepEqual(log.yanks, [["", charwise(log.clipboard[0]!), { is_private: false, from_addon: false }]]);
   assert.deepEqual(log.toasts, ["Copied 2 tabs, skipped 1 non-web tab"]);
 });
 

@@ -260,4 +260,31 @@ export async function run_cases(context) {
     const moved = await field();
     expect(moved === left, `]] after a number field changed its value: ${left} before, ${moved} after`);
   });
+
+  // A first Ctrl+D on the settings pane glides, or jumps at once while the dialog's window asks for reduced motion. One jump is one scroll event of the pane, a glide is several.
+  await run_case("in the print settings Ctrl+D glides, and jumps at once under reduced motion", async () => {
+    const motion = (value) => chrome(`(async () => { ${value === undefined ? `Services.prefs.clearUserPref("ui.prefersReducedMotion")` : `Services.prefs.setIntPref("ui.prefersReducedMotion", ${value})`}; })()`);
+    on_teardown(() => motion(undefined));
+    await chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", true))()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", false))()`));
+    await open_print("pd_pane_motion");
+    const { max } = await pane();
+    expect(max > 100, `the pane scrolls only ${max} px`);
+    const scroll_events = async (what) => {
+      await in_print(`({ deep, w }) => { const box = deep(".body-container"); box.scrollTop = 0; if (!w.__df_scroll_watch) { w.__df_scroll_watch = true; w.__df_scroll_events = 0; box.addEventListener("scroll", () => { w.__df_scroll_events++; }); } }`);
+      await poll_until(`${what}: the pane to sit at the top`, async () => (await pane()).top === 0, { timeout_ms: 3000 });
+      await sleep(300);
+      await in_print(`({ w }) => { w.__df_scroll_events = 0; }`);
+      await press_keys(...CTRL("d"));
+      await poll_until(`${what}: Ctrl+D to scroll the pane`, async () => (await pane()).top > 0, { timeout_ms: 3000 });
+      await sleep(1200);
+      return in_print(`({ w }) => w.__df_scroll_events`);
+    };
+    await motion(1);
+    const reduced = await scroll_events("reduced motion");
+    expect(reduced === 1, `under reduced motion Ctrl+D took ${reduced} scroll events, not one jump`);
+    await motion(0);
+    const allowed = await scroll_events("motion allowed");
+    expect(allowed > 1, `with motion allowed Ctrl+D took ${allowed} scroll events, not a glide`);
+  });
 }

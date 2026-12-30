@@ -20,6 +20,7 @@ export const DEFAULT_EDITABLE_ADD: Settings["editable_add"] = [];
 export const DEFAULT_EDITABLE_REMOVE: Settings["editable_remove"] = [];
 export const DEFAULT_EDITABLE_REMOVE_UNSIZED: Settings["editable_remove_unsized"] = false;
 export const DEFAULT_ESCAPE_TO_PAGE: Settings["escape_to_page"] = false;
+export const DEFAULT_VIM_ON_ESCAPE: Settings["vim_on_escape"] = false;
 export const DEFAULT_SCROLL_SELECTOR: Settings["scroll_selector"] = "";
 export const DEFAULT_SITE_RULES: Settings["site_rules"] = [];
 export const DEFAULT_DEFAULT_SITE_ROWS_OFF: Settings["default_site_rows_off"] = [];
@@ -30,6 +31,11 @@ export const DEFAULT_STRIP_TRACKING: Settings["strip_tracking"] = true;
 export const DEFAULT_MEDIA_QUALITY: Settings["media_quality"] = "auto";
 export const DEFAULT_EDITOR_EXT: Settings["editor_ext"] = "";
 export const DEFAULT_LAYOUT_FALLBACK: Settings["layout_fallback"] = true;
+export const DEFAULT_TIMEOUT: Settings["timeout"] = true;
+export const DEFAULT_TIMEOUTLEN: Settings["timeoutlen"] = 1000;
+export const DEFAULT_SHIFTWIDTH: Settings["shiftwidth"] = 4;
+export const DEFAULT_EXPANDTAB: Settings["expandtab"] = true;
+export const DEFAULT_VIM_WRAPPED_ROWS: Settings["vim_wrapped_rows"] = true;
 export const DEFAULT_MODE_INDICATOR: Settings["mode_indicator"] = "always";
 export const DEFAULT_UI_STYLE: Settings["ui_style"] = "reticle";
 export const DEFAULT_THEME: Settings["theme"] = "oasis_moonlight";
@@ -62,6 +68,7 @@ export const DEFAULT_BROWSER_BAR_LEFT: Settings["browser_bar_left"] = ["mode","p
 export const DEFAULT_BROWSER_BAR_RIGHT: Settings["browser_bar_right"] = ["container","scroll","tabs"];
 export const DEFAULT_BROWSER_BAR_BORDER: Settings["browser_bar_border"] = "none";
 export const DEFAULT_BROWSER_BAR_MODE_STYLE: Settings["browser_bar_mode_style"] = "text";
+export const DEFAULT_BROWSER_BAR_LOOK: Settings["browser_bar_look"] = "bar";
 export const DEFAULT_BROWSER_FOCUS_EDGE: Settings["browser_focus_edge"] = true;
 export const DEFAULT_HISTORY_COMPLETION_MAX: Settings["history_completion_max"] = 10;
 export const DEFAULT_HISTORY_LIST_MAX: Settings["history_list_max"] = 20;
@@ -100,6 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   editable_remove: DEFAULT_EDITABLE_REMOVE,
   editable_remove_unsized: DEFAULT_EDITABLE_REMOVE_UNSIZED,
   escape_to_page: DEFAULT_ESCAPE_TO_PAGE,
+  vim_on_escape: DEFAULT_VIM_ON_ESCAPE,
   scroll_selector: DEFAULT_SCROLL_SELECTOR,
   site_rules: DEFAULT_SITE_RULES,
   default_site_rows_off: DEFAULT_DEFAULT_SITE_ROWS_OFF,
@@ -110,6 +118,11 @@ export const DEFAULT_SETTINGS: Settings = {
   media_quality: DEFAULT_MEDIA_QUALITY,
   editor_ext: DEFAULT_EDITOR_EXT,
   layout_fallback: DEFAULT_LAYOUT_FALLBACK,
+  timeout: DEFAULT_TIMEOUT,
+  timeoutlen: DEFAULT_TIMEOUTLEN,
+  shiftwidth: DEFAULT_SHIFTWIDTH,
+  expandtab: DEFAULT_EXPANDTAB,
+  vim_wrapped_rows: DEFAULT_VIM_WRAPPED_ROWS,
   mode_indicator: DEFAULT_MODE_INDICATOR,
   ui_style: DEFAULT_UI_STYLE,
   theme: DEFAULT_THEME,
@@ -142,6 +155,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser_bar_right: DEFAULT_BROWSER_BAR_RIGHT,
   browser_bar_border: DEFAULT_BROWSER_BAR_BORDER,
   browser_bar_mode_style: DEFAULT_BROWSER_BAR_MODE_STYLE,
+  browser_bar_look: DEFAULT_BROWSER_BAR_LOOK,
   browser_focus_edge: DEFAULT_BROWSER_FOCUS_EDGE,
   history_completion_max: DEFAULT_HISTORY_COMPLETION_MAX,
   history_list_max: DEFAULT_HISTORY_LIST_MAX,

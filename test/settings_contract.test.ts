@@ -32,9 +32,10 @@ const EXPECTATIONS: Record<string, string> = {
   editable_remove: "a list of CSS selectors",
   editable_remove_unsized: "true or false",
   escape_to_page: "true or false",
+  vim_on_escape: "true or false",
   scroll_selector: "a CSS selector, or empty for none",
   site_rules: 'a list of tables with "site", an optional "off" of true or false, an optional "pass" of key sequences, an optional "only" of key sequences, an optional "bind" of keys to commands, an optional "keymap" of binds per mode, an optional "modes" of modes that each have a label plus a bind and any per-site setting',
-  default_site_rows_off: 'a list of "sheets", "maps", "google_images", "google_videos", "google_news", "google_short_videos", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "reddit_thread", "reddit", "drive" and "youtube" with no repeat',
+  default_site_rows_off: 'a list of "sheets", "maps", "google_images", "google_videos", "google_news", "google_short_videos", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "reddit_thread", "old_reddit", "reddit", "drive" and "youtube" with no repeat',
   next_patterns: "a list of link texts",
   prev_patterns: "a list of link texts",
   strip_tracking_params: "a list of query parameter names",
@@ -43,6 +44,11 @@ const EXPECTATIONS: Record<string, string> = {
   media_quality: '"off", "auto", "max", "min", 144, 240, 360, 480, 720, 1080, 1440, 2160 or 4320',
   editor_ext: "a file extension of up to 10 letters or digits, without a dot, or empty for none",
   layout_fallback: "true or false",
+  timeout: "true or false",
+  timeoutlen: "a whole number of milliseconds, from 0 to 10000",
+  shiftwidth: "a whole number of columns, from 1 to 16",
+  expandtab: "true or false",
+  vim_wrapped_rows: "true or false",
   mode_indicator: '"always", "not_normal" or "off"',
   ui_style: '"reticle", "neovim", "terminal" or "modern"',
   theme: "a theme name",
@@ -76,6 +82,7 @@ const EXPECTATIONS: Record<string, string> = {
   browser_bar_right: 'a list of "mode", "pending", "recording", "container", "scroll", "tabs" and "url" with no repeat',
   browser_bar_border: '"none", "auto", "square", "round" or "chamfer"',
   browser_bar_mode_style: '"text" or "badge"',
+  browser_bar_look: '"bar" or "strip"',
   browser_focus_edge: "true or false",
   history_completion_max: "a whole number, 0 or more",
   history_list_max: "a whole number, 0 or more",
@@ -112,6 +119,9 @@ test("every setting keeps its listed values", () => {
     grab_step_px: ["3", "6", "12", "24", "48", "96", "192"],
     which_key_border: ["style", "square", "round", "chamfer"],
     layout_fallback: ["true", "false"],
+    timeout: ["true", "false"],
+    expandtab: ["true", "false"],
+    vim_wrapped_rows: ["true", "false"],
     mode_indicator: ["always", "not_normal", "off"],
     ui_style: ["reticle", "neovim", "terminal", "modern"],
     light_intensity: ["1", "2", "3", "4", "5"],
@@ -121,6 +131,7 @@ test("every setting keeps its listed values", () => {
     media_quality: ["off", "auto", "max", "min", "144", "240", "360", "480", "720", "1080", "1440", "2160", "4320"],
     editable_remove_unsized: ["true", "false"],
     escape_to_page: ["true", "false"],
+    vim_on_escape: ["true", "false"],
     strip_tracking: ["true", "false"],
     bridge: ["true", "false"],
     bridge_share_tabs: ["true", "false"],
@@ -142,8 +153,9 @@ test("every setting keeps its listed values", () => {
     browser_bar_right: ["mode", "pending", "recording", "container", "scroll", "tabs", "url"],
     browser_bar_border: ["none", "auto", "square", "round", "chamfer"],
     browser_bar_mode_style: ["text", "badge"],
+    browser_bar_look: ["bar", "strip"],
     browser_focus_edge: ["true", "false"],
-    default_site_rows_off: ["sheets", "maps", "google_images", "google_videos", "google_news", "google_short_videos", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "reddit_thread", "reddit", "drive", "youtube"],
+    default_site_rows_off: ["sheets", "maps", "google_images", "google_videos", "google_news", "google_short_videos", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "reddit_thread", "old_reddit", "reddit", "drive", "youtube"],
     newtab_clock: ["true", "false", "analog", "digital"],
     newtab_date: ["true", "false"],
     newtab_clock_format: ["12", "24"],
@@ -163,7 +175,7 @@ test("the list, unsettable and toggle sets stay the same", () => {
   assert.deepEqual(SETTING_NAMES.filter((name) => !SETTING_SPECS[name].settable), ["search_prefixes", "container_prefixes"]);
   // A toggle flips the value in force, so an absent one flips from its default.
   const toggles = Object.fromEntries(SETTING_NAMES.filter((name) => SETTING_SPECS[name].is_toggle).map((name) => [name, DEFAULT_SETTINGS[name]]));
-  assert.deepEqual(toggles, { hint_key_line: true, which_key_repeat: true, blur_on_load: false, editable_remove_unsized: false, escape_to_page: false, strip_tracking: true, layout_fallback: true, bridge: false, bridge_share_tabs: false, host_auto_update: false, browser_bar: true, browser_focus_edge: true, browser_module: false, browser_module_pages: true, browser_module_addons: true, completion_all_windows: false, item_hover: true, ctrl_find: true, newtab_date: true, newtab_bookmarks: false, newtab_recent_tabs: false, newtab_closed_tabs: false, newtab_top_sites: false, newtab_command_hint: true, newtab_weather: true, newtab_ip_info: false });
+  assert.deepEqual(toggles, { hint_key_line: true, which_key_repeat: true, blur_on_load: false, editable_remove_unsized: false, escape_to_page: false, vim_on_escape: false, strip_tracking: true, layout_fallback: true, timeout: true, expandtab: true, vim_wrapped_rows: true, bridge: false, bridge_share_tabs: false, host_auto_update: false, browser_bar: true, browser_focus_edge: true, browser_module: false, browser_module_pages: true, browser_module_addons: true, completion_all_windows: false, item_hover: true, ctrl_find: true, newtab_date: true, newtab_bookmarks: false, newtab_recent_tabs: false, newtab_closed_tabs: false, newtab_top_sites: false, newtab_command_hint: true, newtab_weather: true, newtab_ip_info: false });
 });
 
 const ACCEPTS: Record<string, unknown[]> = {
@@ -184,6 +196,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   editable_remove: [[], ["#editor"]],
   editable_remove_unsized: [true, false],
   escape_to_page: [true, false],
+  vim_on_escape: [true, false],
   scroll_selector: ["", "#pane", ".kix-appview-editor"],
   site_rules: [[], [{ site: "*://a.com/*" }, { site: "*://b.com/*", pass: "j k <C-d> gg" }, { site: "*://c.com/*", only: "<A-j>" }], [{ site: "*://a.com/*", off: true, pass: "j" }, { site: "*://b.com/*", off: false }], [{ site: "*://a.com/*", bind: { h: { id: "page.send_key", args: { key: "ArrowLeft", key_code: 37 } }, gx: { id: "scroll.top" } } }], [{ site: "*://a.com/*", bind: { h: "scroll top", G: ["scroll top", { id: "scroll.top", label: "Top" }], x: { run: ["a", "b"], label: "Both", intent: "Does both" }, y: Array(20).fill("x") } }], [{ site: "*://a.com/*", zoom: 1.5 }], [{ site: "*://a.com/*", blur_on_load: true }], [{ site: "*://a.com/*", escape_to_page: true }], [{ site: "*://a.com/*", strip_tracking: false }, { site: "*://b.com/*", strip_tracking: true }], [{ site: "*://a.com/*", scroll_selector: "#pane" }], [{ site: "*://a.com/*", focus_on_load: "#map" }], [{ site: "*://a.com/*", editable_add: ["div"], editable_remove: ["#e"], editable_remove_unsized: true }], [{ site: "*://a.com/*", hint_add: [".card"], hint_remove: [] }], [{ site: "*://a.com/*", media_quality: "auto" }, { site: "*://b.com/*", media_quality: 720 }]],
   default_site_rows_off: [[], ["sheets"]],
@@ -195,6 +208,11 @@ const ACCEPTS: Record<string, unknown[]> = {
   media_quality: ["off", "auto", "max", "min", 144, 480, 720, 1080, 4320],
   editor_ext: ["", "md", "py", "txt", "Mp4", "abcdefghij"],
   layout_fallback: [true, false],
+  timeout: [true, false],
+  timeoutlen: [0, 1000, 10000],
+  shiftwidth: [1, 4, 8, 16],
+  expandtab: [true, false],
+  vim_wrapped_rows: [true, false],
   mode_indicator: ["always", "not_normal", "off"],
   ui_style: ["reticle", "neovim", "terminal", "modern"],
   theme: ["oasis_moonlight", "no_such_theme"],
@@ -229,6 +247,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   browser_bar_right: [[], ["pending"], ["url", "container"]],
   browser_bar_border: ["none", "auto", "square", "round", "chamfer"],
   browser_bar_mode_style: ["text", "badge"],
+  browser_bar_look: ["bar", "strip"],
   browser_focus_edge: [true, false],
   history_completion_max: [0, 10],
   history_list_max: [0, 10],
@@ -270,6 +289,7 @@ const REFUSES: Record<string, unknown[]> = {
   editable_remove: ["div", [""], [1]],
   editable_remove_unsized: ["true", 1],
   escape_to_page: ["true", 1],
+  vim_on_escape: ["true", 1],
   scroll_selector: [1, true, ["#a"]],
   site_rules: [
     "a.com", [""], [{}], [{ site: "a" , pass: "j", only: "k" }], [{ site: "a", pass: "" }], [{ site: "a", pass: "   " }], [{ site: "a", only: "<j>" }], [{ site: "a", keys: "j" }], [{ site: "a", pass: 1 }], [{ site: "a", off: "true" }], [{ site: "a", off: 1 }], [{ site: "a", bind: {} }], [{ site: "a", bind: "h" }], [{ site: "a", bind: { "<a>": { id: "x" } } }], [{ site: "a", bind: { h: "" } }], [{ site: "a", bind: { h: [] } }], [{ site: "a", bind: { h: ["x", 1] } }], [{ site: "a", bind: { h: {} } }], [{ site: "a", bind: { h: { id: "x", args: "y" } } }], [{ site: "a", bind: { h: { id: "x", extra: "y" } } }], [{ site: "a", bind: { h: { run: "x", extra: "y" } } }], [{ site: "a", bind: { h: { run: "x", label: 1 } } }], [{ site: "a", bind: { h: Array(21).fill("x") } }], [{ site: "a", zoom: 9 }], [{ site: "a", no_such_setting: 2 }], [{ site: "a", blur_on_load: "yes" }], [{ site: "a", escape_to_page: "yes" }], [{ site: "a", strip_tracking: "yes" }], [{ site: "a", scroll_selector: 1 }], [{ site: "a", focus_on_load: 1 }], [{ site: "a", editable_add: [""] }], [{ site: "a", editable_remove: "x" }], [{ site: "a", editable_remove_unsized: "yes" }], [{ site: "a", hint_add: [""] }], [{ site: "a", hint_remove: "nav" }], [{ site: "a", media_quality: "high" }], [{ site: "a", media_quality: 500 }],
@@ -283,6 +303,11 @@ const REFUSES: Record<string, unknown[]> = {
   media_quality: ["", "high", "1080", "1080p", "Max", 0, 500, 1081, -720, 1.5, Number.NaN, true, ["max"]],
   editor_ext: [1, true, ["md"], ".md", "../x", "abcdefghijk", "m d"],
   layout_fallback: ["true", 1],
+  timeout: ["true", 1],
+  timeoutlen: [-1, 10001, 1000.5, "1000"],
+  shiftwidth: [0, 17, 2.5, "4"],
+  expandtab: ["true", 1],
+  vim_wrapped_rows: ["true", 1],
   mode_indicator: ["normal", true],
   ui_style: ["", "quickshell", 1, true],
   theme: ["", 1],
@@ -316,6 +341,7 @@ const REFUSES: Record<string, unknown[]> = {
   browser_bar_right: [["tabs", "tabs"], ["clock"], "tabs"],
   browser_bar_border: ["wavy", "Round", 1, true],
   browser_bar_mode_style: ["Text", "box", 1, true],
+  browser_bar_look: ["Strip", "neon", 1, true],
   browser_focus_edge: ["true", 1],
   history_completion_max: [-1, 1.5, "10"],
   history_list_max: [-1, 1.5, "10"],
@@ -406,6 +432,7 @@ test("the defaults stay the same", () => {
     editable_remove: [],
     editable_remove_unsized: false,
     escape_to_page: false,
+    vim_on_escape: false,
     scroll_selector: "",
     focus_on_load: "",
     site_rules: [],
@@ -415,6 +442,11 @@ test("the defaults stay the same", () => {
     strip_tracking_params: ["utm_*", "fbclid", "gclid", "dclid", "msclkid", "mc_eid", "igshid", "yclid", "_hsenc", "_hsmi", "mkt_tok"],
     strip_tracking: true,
     layout_fallback: true,
+    timeout: true,
+    timeoutlen: 1000,
+    shiftwidth: 4,
+    expandtab: true,
+    vim_wrapped_rows: true,
     mode_indicator: "always",
     ui_style: "reticle",
     theme: "oasis_moonlight",
@@ -449,6 +481,7 @@ test("the defaults stay the same", () => {
     browser_bar_right: ["container", "scroll", "tabs"],
     browser_bar_border: "none",
     browser_bar_mode_style: "text",
+    browser_bar_look: "bar",
     browser_focus_edge: true,
     history_completion_max: 10,
     history_list_max: 20,
@@ -506,7 +539,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["cmdline_position", "ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["shiftwidth", "expandtab", "vim_wrapped_rows", "vim_on_escape", "cmdline_position", "ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_bar_look", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "timeout", "timeoutlen", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;

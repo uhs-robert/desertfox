@@ -162,7 +162,7 @@ export async function run_cases(context) {
   // `<C-r>` waits for a register name, and the frame script writes the text into the field where it was typed.
   await run_case("<C-r>a in a field of about:preferences pastes register a into that field", async () => {
     try {
-      await in_background(`browser.storage.local.set({ desertfox_register_a: "from register a" })`);
+      await in_background(`browser.storage.local.set({ desertfox_register_a: { text: "from register a", linewise: false } })`);
       on_teardown(() => in_background(`browser.storage.local.remove("desertfox_register_a")`));
       await home("bmpk_paste");
       await open_tab("about:preferences");

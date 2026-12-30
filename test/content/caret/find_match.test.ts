@@ -55,6 +55,25 @@ test("step_match wraps at both ends and N is the opposite direction", () => {
   assert.equal(opposite("backward"), "forward");
 });
 
+test("step_match with steps lands where that many single steps do, and says when any of them wrapped", () => {
+  for (const total of [1, 2, 3, 5]) {
+    for (const direction of ["forward", "backward"] as const) {
+      for (let index = 0; index < total; index++) {
+        let walked = { index, wrapped: false };
+        for (let steps = 1; steps <= 12; steps++) {
+          const one = step_match(walked.index, total, direction);
+          walked = { index: one.index, wrapped: walked.wrapped || one.wrapped };
+          assert.deepEqual(step_match(index, total, direction, steps), walked, `${total} matches, ${direction} from ${index}, ${steps} steps`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(step_match(1, 3, "forward", 1_000_000_007), { index: (1 + 1_000_000_007) % 3, wrapped: true });
+  assert.deepEqual(step_match(1, 3, "backward", Number.MAX_SAFE_INTEGER - 5), { index: (((1 - (Number.MAX_SAFE_INTEGER - 5)) % 3) + 3) % 3, wrapped: true });
+  assert.deepEqual(step_match(0, 5, "forward", 4), { index: 4, wrapped: false });
+  assert.deepEqual(step_match(0, 1, "forward", 7), { index: 0, wrapped: true });
+});
+
 test("describe_match counts from one and says when it wrapped or fell back to text", () => {
   assert.equal(describe_match("a", 17, 2, undefined), "3 of 17");
   assert.equal(describe_match("a", 17, 0, undefined, true), "1 of 17, wrapped");

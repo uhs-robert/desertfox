@@ -8,6 +8,8 @@ import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, MODULE_TO_EXTENSION_KINDS, validate_message, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
+import { MODE_ENTRIES, START_MODE_ENTRIES } from "../src/shared/browser_module_mode_entries.ts";
+import { START_MODES } from "../src/shared/browser_module_protocol.ts";
 import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, hint_features_of, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
 import type { ModulePart } from "../src/shared/browser_module_levels.ts";
 import { MODULE_FEATURES } from "../src/shared/browser_module_levels.ts";
@@ -42,7 +44,7 @@ test("the locked-page set: background commands that need no page, minus the deny
   assert.deepEqual([...allowed].sort(), [
     "ai_chat.ask", "bookmark.add", "bookmark.edit_url", "bookmark.move", "bookmark.open", "bookmark.open_folder", "bookmark.remove", "bookmark.rename",
     "browser.close_all", "browser.focus_page", "browser.open_firefox_page", "browser_module.install", "browser_module.update", "command.repeat", "config.reload", "copy.page", "copy.page_links", "copy.tabs", "debug.perf", "debug.restart", "engine.show",
-    "find.page", "find.page_next", "find.page_prev", "find.page_text", "find.strip", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
+    "find.page", "find.page_next", "find.page_prev", "find.page_text", "find.strip", "help.issue", "help.key", "help.open", "hint.browser", "history.delete", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.tabs_list", "open.url",
     "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf", "page.screenshot",
     "pane.close_both", "pane.close_other", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
@@ -71,7 +73,7 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["<S-Escape>"]), { native: "mode.set", args: { mode: "ignore" } });
   for (const keys of [["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
-  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: { keep: 1 } });
   // Hints and the page's own Escape need DesertFox's page code.
   for (const keys of [["f"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`, `A`), not for `;;`.
@@ -398,7 +400,7 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
 });
 
 test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode", () => {
-  const caret = { native: "mode.caret", args: {} };
+  const caret = { native: "mode.caret", args: { keep: 1 } };
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["g", "V"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
@@ -406,9 +408,20 @@ test("the mode keys of the keymap become the module's own commands: v and gV car
   const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, X: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
   const tree = scope_tree_of(line, allowed, real_check);
   assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });
+  const plain_caret = compiled({ normal: { C: { id: "mode.set", args: { mode: "caret" } } } } as KeymapConfig);
+  assert.deepEqual(node_at(scope_tree_of(plain_caret, allowed, real_check), ["C"]), { native: "mode.caret", args: {} }, "a caret leaf with no keep sends none");
   assert.equal(node_at(tree, ["X"]), undefined);
   assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
   assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);
+});
+
+test("the mode table maps caret and the visual modes for keys, and adds insert and ignore for a typed line", () => {
+  assert.deepEqual(MODE_ENTRIES, { caret: { native: "mode.caret", args: {} }, visual: { native: "mode.visual", args: { line: 0 } }, visual_line: { native: "mode.visual", args: { line: 1 } } });
+  assert.deepEqual(START_MODE_ENTRIES, { ...MODE_ENTRIES, insert: { native: "mode.set", args: { mode: "insert" } }, ignore: { native: "mode.set", args: { mode: "ignore" } } });
+  assert.deepEqual(Object.keys(START_MODE_ENTRIES), [...START_MODES], "every mode of the request has an entry");
+  // The keep mapping stays on the key side: only a caret leaf with `keep` sends it, and the table has none.
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: { keep: 1 } });
+  assert.equal(Object.values(START_MODE_ENTRIES).some((entry) => "keep" in entry.args), false);
 });
 
 test("a check that refuses mode.set leaves the mode keys out, so a module without the feature sees none", () => {

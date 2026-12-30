@@ -57,15 +57,15 @@ function register_stub(values: Record<string, unknown>, privacy = false) {
 }
 
 test("register.read returns the text of a register for the asking tab's privacy, cleaned and capped", async () => {
-  const { handler, reads } = register_stub({ a: "line one\nline\ttwo\u0000​", b: "x".repeat(REGISTER_TEXT_CHARS + 500), "+": "from the clipboard" }, true);
+  const { handler, reads } = register_stub({ a: { text: "line one\nline\ttwo\u0000​", linewise: false }, b: { text: "x".repeat(REGISTER_TEXT_CHARS + 500), linewise: false }, "+": { text: "from the clipboard", linewise: true } }, true);
   assert.equal(await handler({ tab_id: 1, name: "a" }), "line one\nline\ttwo");
   assert.equal([...(await handler({ tab_id: 1, name: "b" }))].length, REGISTER_TEXT_CHARS);
-  assert.equal(await handler({ tab_id: 1, name: "+" }), "from the clipboard");
+  assert.equal(await handler({ tab_id: 1, name: "+" }), "from the clipboard\n", "whole lines end in a line break");
   assert.deepEqual(reads.map((read) => read.is_private), [true, true, true], "the tab says private, not the request");
 });
 
 test("register.read refuses a bad name, a macro, an empty or unset register and a tab that is gone", async () => {
-  const { handler, reads } = register_stub({ a: [{ id: "tab.next" }], b: "", c: undefined });
+  const { handler, reads } = register_stub({ a: [{ id: "tab.next" }], b: { text: "", linewise: false }, c: undefined });
   for (const name of ["", "ab", "1", "<Esc>", "a ", "/:direction", "é"]) await assert.rejects(handler({ tab_id: 1, name }), /not a register name/, JSON.stringify(name));
   for (const name of ["a", "b", "c"]) await assert.rejects(handler({ tab_id: 1, name }), /no text/, name);
   await assert.rejects(handler({ tab_id: 99, name: "a" }), /tab is gone/);

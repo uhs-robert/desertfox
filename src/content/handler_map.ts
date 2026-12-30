@@ -2,6 +2,7 @@
 // files, never the registry or the command definitions.
 
 import { mode_escape, mode_normal_once, mode_pass_next, mode_set, mode_site } from "./handlers/mode.ts";
+import { vim_enter } from "./handlers/vim.ts";
 import { page_blur } from "./handlers/page.ts";
 import { scroll_lines, scroll_pages, scroll_pixels, scroll_to } from "./handlers/scroll.ts";
 import { stop_page } from "./handlers/stop.ts";
@@ -17,6 +18,7 @@ export const content_handlers: Record<string, ContentHandler> = {
   "mode.pass_next": mode_pass_next,
   "mode.normal_once": mode_normal_once,
   "mode.site": mode_site,
+  "vim.enter": vim_enter,
   "page.blur": page_blur,
   "page.stop": stop_page,
 };

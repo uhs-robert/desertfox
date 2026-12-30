@@ -1,5 +1,6 @@
 // Finds the elements a hint filter can label. Visibility is decided later, in visible.ts.
 
+import { has_hidden_input, hidden_input_box_of } from "../editor_roots.ts";
 import { shadow_root_of } from "../shadow.ts";
 import { LAYER_ATTRIBUTE } from "../../shared/layers.ts";
 import { is_scroll_box } from "../scroll_box.ts";
@@ -28,7 +29,8 @@ const ALL = `${CLICKABLE}, h1, h2, h3, h4, h5, h6, p, li, img, td, th, pre, code
 // What a filter labels: the elements that match the selector and pass the test, if there is one.
 // The test holds what a selector cannot say, such as a fact about the content or the layout.
 export type ElementTest = (element: Element) => boolean;
-export type Query = { selector: string; test?: ElementTest };
+// `box_of_` gives the visible box of an element that has none of its own (the hidden input of a code editor). It is a field of the query, and not a direct call in `collect`, so a bundle that only calls `collect` (`next_page`) never imports the editor list: measured, a direct call adds 250 bytes to `next_page.js` and the hook adds 45.
+export type Query = { selector: string; test?: ElementTest; box_of_?: (element: Element) => Element | null };
 
 // Tags whose text is code, markup data or form state, not prose a person reads. Any other tag counts, so custom elements and inline tags get hints.
 export const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "mi", "mn", "mo", "mtext", "annotation", "datalist", "optgroup", "select"]);
@@ -65,8 +67,10 @@ export const KEEPS_ONE_CHILD = `a, button, label, ${CLICKABLE_BY_ACTION}`;
 const PAGE_ROOTS = new Set(["html", "body"]);
 
 // A box with no size or a pass-through wrapper adds nothing the child does not. The child count runs first because it is cheaper than a layout read.
+// The hidden input of a code editor is the target, with the box of its editor, and the editor root gives way to it.
 export const is_every_target = (element: Element): boolean => {
-  if (PAGE_ROOTS.has(element.localName)) return false;
+  if (PAGE_ROOTS.has(element.localName) || has_hidden_input(element)) return false;
+  if (hidden_input_box_of(element)) return true;
   if (element.children.length === 1 && !has_own_text(element) && !element.matches(KEEPS_ONE_CHILD)) return false;
   const box = element.getBoundingClientRect();
   return box.width > 0 && box.height > 0;
@@ -111,11 +115,11 @@ export const list_targets = new Map<Element, unknown>();
 const BLOCKS = "table, pre, figure, blockquote, article, .comment, img, svg, canvas";
 const QUERIES: Record<Exclude<HintFilter, "custom" | "drop">, Query> = {
   lists: { selector: "*", test: (element) => list_targets.has(element) },
-  all: { selector: ALL },
-  every: { selector: "*", test: is_every_target },
-  clickable: { selector: CLICKABLE },
+  all: { selector: ALL, box_of_: hidden_input_box_of },
+  every: { selector: "*", test: is_every_target, box_of_: hidden_input_box_of },
+  clickable: { selector: CLICKABLE, box_of_: hidden_input_box_of },
   buttons: { selector: BUTTONS },
-  inputs: { selector: TEXT_FIELDS },
+  inputs: { selector: TEXT_FIELDS, box_of_: hidden_input_box_of },
   links: { selector: LINKS },
   prose: { selector: "*", test: has_own_text },
   draggable: { selector: "*", test: is_draggable },
@@ -135,11 +139,20 @@ function drop_query(source: Element | undefined): Query {
 }
 
 export const query_for = (filter: HintFilter, custom_selector: string | undefined, drop_source?: Element): Query =>
-  filter === "custom" ? { selector: custom_selector ?? "" } : filter === "drop" ? drop_query(drop_source) : QUERIES[filter];
+  filter === "custom" ? { selector: custom_selector ?? "", box_of_: hidden_input_box_of } : filter === "drop" ? drop_query(drop_source) : QUERIES[filter];
 
 // An element and the iframes that hold it, outermost first. The frames give its place on the top page.
 // `weak` marks an element that only looks clickable (a pointer cursor, a spot in a menu), see `drop_redundant_weak`. `added` marks a match of a `hint_add` selector, which counts as clickable there.
-export type Found = { element: Element; frames: Element[]; weak?: true; added?: true };
+// `box_` is the visible box of a code editor, for its hidden input that has none: visibility, cover and the label place read it.
+export type Found = { element: Element; frames: Element[]; weak?: true; added?: true; box_?: Element };
+
+export const box_of = (found: Pick<Found, "element" | "box_">): Element => found.box_ ?? found.element;
+
+// The only actions that keep the hidden input are the ones that focus a field for typing. Every other action acts on the visible editor, so a delete, a screenshot or a hover meets the editor and not its tiny input.
+const FIELD_ACTIONS = new Set(["here", "focus"]);
+
+export const pick_target_of = (found: Pick<Found, "element" | "box_">, action: string): Element => (FIELD_ACTIONS.has(action) ? found.element : box_of(found));
+
 
 const MAX_FRAME_DEPTH = 4;
 
@@ -163,9 +176,11 @@ export function collect(root: ParentNode, query: Query, is_weak?: WeakTest, only
   const doc = (root as Node).ownerDocument ?? (root as Document);
   const { width, height } = only_in_view ? viewport_size(doc, doc.defaultView ?? window) : { width: 0, height: 0 };
   for (const element of Array.from(root.querySelectorAll("*"))) {
-    const off_screen = only_in_view && is_rect_off_screen(element.getBoundingClientRect(), width, height);
+    // The hidden input of an editor sits wherever the caret is, so the box of the editor says whether it shows.
+    const box_ = query.box_of_?.(element);
+    const off_screen = only_in_view && is_rect_off_screen((box_ ?? element).getBoundingClientRect(), width, height);
     if (!off_screen) {
-      if (element.matches(query.selector) && (query.test?.(element) ?? true)) found.push({ element, frames });
+      if (element.matches(query.selector) && (query.test?.(element) ?? true)) found.push(box_ ? { element, frames, box_ } : { element, frames });
       else if (is_weak?.(element)) found.push({ element, frames, weak: true });
     }
     const shadow = shadow_root_of(element);
@@ -186,7 +201,7 @@ const TAKES_ADDED = new Set<HintFilter>(["all", "clickable", "every", "draggable
 
 // Added elements count as strong and skip the filter's test. A removed element is one inside a `hint_remove` match in its own tree: `closest` stops at a shadow root.
 export function with_site_selectors(root: ParentNode, filter: HintFilter, found: Found[], { add, remove }: SiteSelectors, only_in_view = false): Found[] {
-  const added = add.length > 0 && TAKES_ADDED.has(filter) ? collect(root, { selector: add.join(", ") }, undefined, only_in_view).map((item): Found => ({ ...item, added: true })) : [];
+  const added = add.length > 0 && TAKES_ADDED.has(filter) ? collect(root, { selector: add.join(", "), box_of_: hidden_input_box_of }, undefined, only_in_view).map((item): Found => ({ ...item, added: true })) : [];
   const added_elements = new Set(added.map((item) => item.element));
   const merged = [...found.filter((item) => !added_elements.has(item.element)), ...added];
   if (remove.length === 0 || filter === "custom") return merged;

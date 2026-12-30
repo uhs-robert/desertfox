@@ -7,16 +7,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const key_test_dir = dirname(fileURLToPath(import.meta.url));
 const repo_dir = resolve(key_test_dir, "../..");
 
-export const area_names = ["hints", "caret", "find", "whichkey", "cmdline", "help", "newtab", "tabs", "scroll", "config", "engines", "bundles", "keys", "ui", "toolbar", "media", "omnibox", "module"];
+export const area_names = ["hints", "caret", "find", "whichkey", "cmdline", "help", "newtab", "tabs", "scroll", "config", "engines", "bundles", "keys", "ui", "toolbar", "media", "omnibox", "module", "vim"];
 
 // Key path and command contract: any change here can break any piece.
 const shared_files = [
   "src/manifest.json",
   "src/background/{availability,browser_deps,content_messages,keymap_source,main,message_table,page_keymap,page_messages,refusal,router,services,slots}.ts",
   "src/background/{config_main,config_start}.ts",
-  "src/commands/{command,copy,mode}.ts",
-  "src/content/{ask_keymap,cancelled_keys,editable,handler_map,invocation_args,key_flow,main,mode_state,page_mode,replay_key,run_content,run_leaf,shadow,shown,site_mode,site_rule}.ts",
-  "src/content/handlers/{focus,mode,stop,types}.ts",
+  "src/commands/{command,copy,mode,vim}.ts",
+  "src/content/{ask_keymap,cancelled_keys,editable,editor_roots,handler_map,invocation_args,key_flow,main,mode_state,page_mode,replay_key,run_content,run_leaf,shadow,shown,site_mode,site_rule}.ts",
+  "src/content/handlers/{focus,mode,stop,types,vim}.ts",
   "src/content/page/copy.ts",
   "src/shared/{browser_bar_lists,command,index,key_test_build,load_commands,swallow}.ts",
   "src/shared/messages/*.ts",
@@ -42,13 +42,13 @@ const shared_files = [
   "src/shared/browser_module_protocol.ts",
   // Files that many areas import, or that only such files import.
   "src/shared/{config_build,theme}/**.ts",
-  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,strip_drop,surfaces,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,ctrl_find,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
+  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,chat_page,strip_drop,surfaces,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,ctrl_find,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
   "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_tabs_list,open_target,register_param,tab,window}.ts",
-  "src/content/{align_target,hidden_frame,panel_fonts,player_box,relay,surface}.ts",
+  "src/content/{align_target,backdrop_reset,hidden_frame,panel_fonts,player_box,relay,surface,top_layer}.ts",
   "src/content/handlers/page.ts",
   "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_box,page_reader,selector_of,visible}.ts",
   "src/help/{dom,site_rule_effect,transfer_model,transfer_page,user_css_gate}.ts",
-  "src/shared/{anything_ref,browser_module_addon_panels,browser_module_headings,browser_module_page_box,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_drop_plan,tab_visible,theme_names,themes,url_build,zip}.ts",
+  "src/shared/{anything_ref,browser_module_addon_panels,browser_module_headings,browser_module_page_box,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,page_history,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_drop_plan,tab_visible,theme_names,themes,url_build,visual_macro_keys,zip}.ts",
   "src/shared/completion/tab_rows.ts",
   "src/shared/config/{config_load,storage_keys}.ts",
   "src/shared/copy/{copy_text,link_list,parse_link_list,strip_tracking}.ts",
@@ -84,6 +84,7 @@ export const area_rules = [
   { globs: ["src/shared/registry/summary.ts"], areas: ["config", "cmdline", "omnibox"] },
   { globs: ["src/shared/engine_fields.ts", "src/background/{settings_file,toml_key_edit,toml_table_edit}.ts"], areas: ["config", "engines", "help"] },
   { globs: ["src/background/config_transfer.ts"], areas: ["config", "engines"] },
+  { globs: ["src/background/reload_warnings.ts"], areas: ["config", "engines", "toolbar"] },
   { globs: ["src/shared/site/site_state.ts"], areas: ["toolbar", "config"] },
   // The window keys move the pane focus: p56 and p57 run them. The module, its macro step and the help page import them.
   { globs: ["src/background/window_keys.ts", "src/shared/window_table.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "help"] },
@@ -117,8 +118,25 @@ export const area_rules = [
   { globs: ["src/shared/page_bundle_tag.ts"], areas: ["bundles", "help", "newtab"] },
   { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
-  // The web caret bundle and the browser module's visual feature both run the shared motions.
-  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys"] },
+  // The pure vim editing engine, for the `vim` bundle and the command line.
+  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
+  // The vim session of one text box, shared by the `vim` bundle and the command line.
+  { globs: ["src/shared/vim_session/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
+  { globs: ["src/background/vim_field.ts"], areas: ["vim"] },
+  // The `vim` bundle: vim mode in a textarea or an input.
+  { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_virtual` bundle: the virtual caret of vim mode in an email or a number input.
+  { globs: ["src/content/vim_virtual/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_block` bundle: block visual mode (Ctrl-V) of vim mode.
+  { globs: ["src/content/vim_block/**"], areas: ["keys", "bundles", "vim"] },
+  // Where `vim` and `vim_block` read the rows and the mirror of a box.
+  { globs: ["src/content/lib/text_boxes.ts"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_rich` bundle: vim mode in a contenteditable box.
+  { globs: ["src/content/vim_rich/**", "src/shared/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_editor` bundle: vim mode in a code editor.
+  { globs: ["src/content/vim_editor/**"], areas: ["keys", "bundles", "vim"] },
+  // The web caret bundle, the browser module's visual feature and the vim engine of the command line all run the shared motions.
+  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles", "cmdline", "vim"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
   { globs: ["src/content/leaf_for_page.ts"], areas: ["keys", "whichkey"] },
   { globs: ["src/content/whichkey/**", "src/content/which_key_timer.ts"], areas: ["whichkey"] },
@@ -130,14 +148,14 @@ export const area_rules = [
   { globs: ["src/background/timing_{browser,log,summary}.ts", "src/commands/perf.ts"], areas: ["keys"] },
   { globs: ["src/background/{bridge,bridge_browser,bridge_run,bridge_events}.ts"], areas: ["keys"] },
   // Module files whose code or exports web page, command line, help page or media code imports too.
-  { globs: ["src/shared/browser_module_scope.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "find", "bundles", "help", "media"] },
-  { globs: ["src/background/browser_module.ts", "src/commands/sidebar.ts", "src/commands/sidebar_panel.ts", "src/commands/ai_chat.ts", "src/commands/chat_prompt_param.ts", "src/background/browser_module_macro_step.ts", "src/background/browser_module_macro_modes.ts", "src/background/browser_module_macro_replay.ts", "src/shared/browser_module_page_links.ts", "src/background/browser_module_page_keys.ts", "src/background/browser_module_addon_panels.ts", "src/background/browser_module_line_hints.ts", "src/background/browser_module_close.ts", "src/background/browser_module_media_keys.ts", "src/background/browser_module_grab_keys.ts", "src/background/browser_module_item_keys.ts", "src/background/browser_module_keymap_modes.ts", "src/commands/popup.ts", "src/commands/devtools.ts", "src/background/browser_module_positions.ts", "src/background/browser_module_workspaces.ts", "src/background/browser_module_notice.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
+  { globs: ["src/shared/browser_module_scope.ts", "src/shared/browser_module_mode_entries.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "find", "bundles", "help", "media"] },
+  { globs: ["src/background/browser_module.ts", "src/commands/sidebar.ts", "src/commands/sidebar_panel.ts", "src/commands/ai_chat.ts", "src/commands/chat_prompt_param.ts", "src/background/browser_module_macro_step.ts", "src/background/browser_module_macro_modes.ts", "src/background/browser_module_macro_replay.ts", "src/shared/browser_module_page_links.ts", "src/background/browser_module_page_keys.ts", "src/background/browser_module_addon_panels.ts", "src/background/browser_module_line_hints.ts", "src/background/browser_module_mode_line.ts", "src/background/browser_module_close.ts", "src/background/browser_module_media_keys.ts", "src/background/browser_module_grab_keys.ts", "src/background/browser_module_item_keys.ts", "src/background/browser_module_keymap_modes.ts", "src/commands/popup.ts", "src/commands/devtools.ts", "src/background/browser_module_positions.ts", "src/background/browser_module_workspaces.ts", "src/background/browser_module_notice.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // The module panel of the help page reads the level too.
   { globs: ["src/shared/browser_module_levels.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "help"] },
   // DesertFox page code on a locked page (the PDF viewer, Reader View): the keys, hints and caret mode run there.
   { globs: ["src/content/locked_shim.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // The text bundles read it too.
-  { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles"] },
+  { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles", "vim"] },
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
   { globs: ["src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys"] },
@@ -195,9 +213,12 @@ export const area_rules = [
   { globs: ["src/commands/chapter.ts"], areas: ["media", "cmdline"] },
   { globs: ["src/background/chapter_list.ts"], areas: ["media", "hints", "bundles", "keys"] },
   { globs: ["src/content/lib/chapters.ts"], areas: ["media", "cmdline", "engines", "bundles", "keys"] },
+  { globs: ["src/content/lib/media_in.ts"], areas: ["media", "engines", "keys", "bundles"] },
   { globs: ["src/content/{media,quality}/**", "src/commands/media.ts", "src/background/{media_actions,media_quality,quality_levels}.ts", "src/shared/{media_values,quality}.ts"], areas: ["media"] },
   { globs: ["src/shared/ui/plain_notice.ts"], areas: ["ui", "keys", "hints"] },
-  { globs: ["src/shared/ui/mode_label.ts", "src/content/{ui/**,toast,ui_proxy,mode_indicator,badge_state,mode_report,badge_hosts}.ts"], areas: ["ui", "keys"] },
+  // The command line draws the vim labels too.
+  { globs: ["src/shared/ui/mode_label.ts"], areas: ["ui", "keys", "cmdline"] },
+  { globs: ["src/content/{ui/**,toast,ui_proxy,mode_indicator,badge_state,mode_report,badge_hosts}.ts"], areas: ["ui", "keys"] },
 ];
 
 // Supports ** (any depth), * (within one path part) and {a,b}. Nothing else is special.
@@ -252,20 +273,20 @@ const no_effect_globs = [
   // Unit tests and their helpers run no Firefox, and no run imports them. `just build` type-checks them, as `just test` does. The helpers are listed one by one, because a piece can import one (`pane_page.mjs` and `tmp_dir.ts` are not here).
   "test/**/*.test.ts", "host/{test_*,host_under_test}.py",
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
-  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins}.ts",
+  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,vim_edit_run,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins,fake_cm5,fake_cm6,fake_ace,fake_monaco,plain_box,undo_page,default_keymap_tree}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
   "test/key/{demo,demo_scenes,demo_take,demo_trim,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.
   "tools/{build_browser_module,build_default_settings,build_setting_completion,build_themes,copy_oasis_css,gen-keymap-docs}.ts", "tools/keymap_docs/**", "themes/*.toml", "themes/oasis/**",
   // Release, signing, install, measuring and hand-test tools.
   "tools/module_tar.mjs", "tools/beta_canary/**",
-  "tools/{amo_key,install_policy,render_promo}.sh", "tools/{amo_notes,release_notes,release_stamp}.mjs", "tools/{amo_signed,beta_plan,stamp_beta_manifest,write_updates_json}.ts", "tools/{build-config,measure,next_page_fixtures,owner_test}/**",
+  "tools/{amo_key,install_policy,render_promo}.sh", "tools/{amo_notes,release_notes,release_stamp}.mjs", "tools/{amo_listing,amo_signed,attach_listed,beta_plan,stamp_beta_manifest,write_updates_json}.ts", "tools/{build-config,measure,next_page_fixtures,owner_test}/**",
 ];
 const no_effect_patterns = no_effect_globs.map(glob_to_regex);
 
 // A change to these runs every piece: the test machinery with everything it serves or imports, the build, and the recipes and packages that run both. The harness installs the config host, and every piece loads its config through it. Every run's Firefox loads the browser module, so a module file counts too.
 // .gitignore decides which new files the selection sees.
-const harness_globs = ["test/key/**", "test/fixtures/pane_page.mjs", "test/support/tmp_dir.ts", "host/{desertfox,desertfox-bridge,desertfox-host,install.sh}", "browser_module/**", "tools/{build,grey_svg,write_commands_json}.mjs", "tools/render_docs.ts", "{package,package-lock,tsconfig}.json", "justfile", ".gitignore"];
+const harness_globs = ["test/key/**", "test/fixtures/pane_page.mjs", "test/support/{tmp_dir,fake_slate}.ts", "host/{desertfox,desertfox-bridge,desertfox-host,install.sh}", "browser_module/**", "tools/{build,grey_svg,write_commands_json}.mjs", "tools/render_docs.ts", "{package,package-lock,tsconfig}.json", "justfile", ".gitignore"];
 const harness_patterns = harness_globs.map(glob_to_regex);
 
 const matches = (patterns, path) => patterns.some((pattern) => pattern.test(path));

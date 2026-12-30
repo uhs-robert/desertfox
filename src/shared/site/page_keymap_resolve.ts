@@ -3,6 +3,7 @@
 import { ITEM_SELECT_SITE_SETTINGS, PAGE_REPLY_SITE_SETTINGS } from "../prefix_tree.ts";
 import type { CompiledKeymap, FrameSiteName, FrameSiteValues, PageKeymap, PageSiteMode, SiteBind, TreeBranch, TreeNode } from "../prefix_tree.ts";
 import { STOP_LEAF, with_stop_for_record } from "../macro_stop_key.ts";
+import { with_visual_macro_keys } from "../visual_macro_keys.ts";
 import { DEFAULT_SETTINGS } from "../default_settings.ts";
 import { is_default_value } from "../keys/compiler.ts";
 import { resolve_mode_parents } from "../keys/mode_parents.ts";
@@ -95,7 +96,10 @@ const with_recording = (reply: PageKeymap, recording: string): PageKeymap => {
     const own = with_stop_for_record({ kind: "branch", children: mode.tree }).children;
     return [name, { ...mode, tree: stopped ? with_stop_over(own, stopped) : own }];
   }));
-  return { ...reply, ...(site_modes && { site_modes }), keymap: stopped ? { ...reply.keymap, modes: { ...reply.keymap.modes, normal: stopped } } : reply.keymap, recording };
+  // Vim mode has a record key of its own.
+  const { vim } = reply.keymap.modes;
+  const modes = { ...reply.keymap.modes, ...(stopped && { normal: stopped }), ...(vim && { vim: with_stop_for_record(vim) }) };
+  return { ...reply, ...(site_modes && { site_modes }), keymap: { ...reply.keymap, modes }, recording };
 };
 
 // The stored keymap trimmed for the page's addresses: the table's columns are resolved away, so the content script holds no rule logic. Undefined when no usable keymap is stored.
@@ -110,7 +114,8 @@ export function trimmed_keymap_of(keymap: CompiledKeymap | undefined, addresses:
   const with_modes = columns.modes && !page_tree.all_off ? { site_modes: site_modes_for(tree, columns.modes) } : {};
   const normal_modes = tree === undefined || tree === keymap.modes.normal ? keymap_without_rules.modes : { ...keymap_without_rules.modes, normal: tree };
   const modes = page_tree.all_off ? normal_modes : { ...normal_modes, ...page_mode_trees_for(keymap, columns, addresses[0]) };
-  return { keymap: { ...keymap_without_rules, modes }, all_off: page_tree.all_off, ..."frees" in page_tree && { frees: page_tree.frees }, ...with_modes, ...with_values };
+  const { vim } = modes;
+  return { keymap: { ...keymap_without_rules, modes: vim ? { ...modes, vim: with_visual_macro_keys(vim) } : modes }, all_off: page_tree.all_off, ..."frees" in page_tree && { frees: page_tree.frees }, ...with_modes, ...with_values };
 }
 
 export type PageState = { recording?: string | undefined; join?: PageKeymap["join"] | undefined; bar?: boolean | undefined };

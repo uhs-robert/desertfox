@@ -11,7 +11,7 @@ import { BUILT_IN_THEME_NAMES } from "./theme_names.ts";
 import { DEFAULT_UI_STYLE, UI_STYLE_NAMES } from "./ui_style_names.ts";
 import { CMDLINE_POSITIONS } from "./ui_style_placement.ts";
 import { DESKTOP_THEME, LIGHT_INTENSITIES } from "./theme/roles.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 
 type EnumValue = string | number | boolean;
 
@@ -25,7 +25,7 @@ export type BindingTable = Readonly<Record<string, BindStep | readonly BindStep[
 // A site mode: its badge label and its own table of binds, in the same formats as `bind`.
 export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable }>>;
 
-export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
+export { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
 export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item", "media"] as const;
 export type SiteKeymapMode = (typeof SITE_KEYMAP_MODES)[number];
@@ -90,6 +90,8 @@ export const SETTINGS_TABLE = {
   editable_remove_unsized: { kind: "boolean", default: false, per_site: true },
   // Each frame resolves it against its own address. Set it only for sites whose editor handles Escape itself: in a field, insert mode then keeps Escape for the page and ends when the page drops the field.
   escape_to_page: { kind: "boolean", default: false, per_site: true },
+  // Each frame resolves it against its own address. On, Escape in a text box enters vim mode and a second Escape leaves the box, unless escape_to_page is on for the site. Off, Escape leaves the box and the field key enters vim mode.
+  vim_on_escape: { kind: "boolean", default: false, per_site: true },
   // A CSS selector for the element that the scroll commands scroll on the site, for an app with an inner scroll area. It wins over the focus chain. A match that cannot scroll on the axis, a selector that does not parse and no match all leave the usual choice.
   scroll_selector: { kind: "custom", schema: { type: "string" }, default: "", per_site: true },
   // Each column resolves on its own: the first row whose `site` matches the page and that sets the column decides it. `pass` and `only` form one column, the key rule.
@@ -116,6 +118,14 @@ export const SETTINGS_TABLE = {
   // The file extension of the scratch file `text.edit_external` opens, so the editor picks a filetype. The empty default means the file has no extension.
   editor_ext: { kind: "custom", schema: { type: "string", pattern: "^[A-Za-z0-9]{0,10}$" }, default: "", per_site: true },
   layout_fallback: { kind: "boolean", default: true },
+  // vim's `timeout` and `timeoutlen`: a key held for an insert mode sequence types after `timeoutlen` ms with no next key. With `timeout` off it waits for the next key.
+  timeout: { kind: "boolean", default: true },
+  timeoutlen: { kind: "number", whole: true, min: 0, max: 10000, unit: "milliseconds", default: 1000 },
+  // vim's `shiftwidth` and `expandtab`, for `<` and `>` in the visual modes of vim mode. Off, the indent is built from tabs of 8 columns and then spaces.
+  shiftwidth: { kind: "number", whole: true, min: 1, max: 16, unit: "columns", default: 4 },
+  expandtab: { kind: "boolean", default: true },
+  // `j` and `k` of vim mode go by the rows a text area or an editable box wraps to. Off, they go by the lines of the text, as in vim.
+  vim_wrapped_rows: { kind: "boolean", default: true },
   mode_indicator: { kind: "enum", values: ["always", "not_normal", "off"], default: "always" },
   ui_style: { kind: "enum", values: UI_STYLE_NAMES, default: DEFAULT_UI_STYLE },
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.
@@ -169,6 +179,8 @@ export const SETTINGS_TABLE = {
   browser_bar_border: { kind: "enum", values: BROWSER_BAR_BORDERS, default: "none" },
   // `text` draws the mode of the browser bar as colored text (-- NORMAL --). `badge` draws it on a colored box. The mode badge on the page keeps its look either way.
   browser_bar_mode_style: { kind: "enum", values: BROWSER_BAR_MODE_STYLES, default: "text" },
+  // `bar` is the flat bar. `strip` draws joined colored sections with powerline separators, after NeoVim lualine, with arrows drawn in CSS. It ignores `browser_bar_border` and `browser_bar_mode_style`.
+  browser_bar_look: { kind: "enum", values: BROWSER_BAR_LOOKS, default: "bar" },
   // The module draws a colored edge on the region that has the keyboard focus (the sidebar, docked DevTools, the focused pane of a split), so the focus place shows without a label.
   browser_focus_edge: { kind: "boolean", default: true },
   history_completion_max: { kind: "number", whole: true, min: 0, default: 10 },

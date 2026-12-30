@@ -1,4 +1,4 @@
-// The `page` bundle: registers `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump` and `page.jump`, which are rare enough to stay out of content.js. It also answers the background's `get_selection`, `get_jump_offset` and `get_page_rect`.
+// The `page` bundle: registers `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump`, `page.jump` and the counted history jump `page.history_go`, which are rare enough to stay out of content.js. It also answers the background's `get_selection`, `get_jump_offset` and `get_page_rect`.
 
 import type { PageHostApi } from "../bundle_host.ts";
 import type { AlignPosition } from "../align_target.ts";
@@ -6,6 +6,8 @@ import { align_focus } from "./align.ts";
 import { focus_first_input } from "./focus_input.ts";
 import { mark_text_entry } from "../lib/entry.ts";
 import { copy_page_url } from "./copy.ts";
+import { go_in_history } from "./history_go.ts";
+import type { HistoryDirection } from "../../shared/page_history.ts";
 import type { CopyFormat } from "../../shared/command.ts";
 import { selected_text } from "./selection.ts";
 import { create_once_return } from "./once_return.ts";
@@ -45,6 +47,7 @@ if (!page.desertfox_page_ready && host) {
   host.register_handler_("mark.step", (args) => ask_at_scroll(host, watch, { type: "mark_step", direction: args.direction as MarkStep["direction"], steps: args.steps as number }));
   host.register_handler_("mark.jump", (args) => ask_at_scroll(host, watch, { type: "mark_jump", key: args.key as string, ...arrival_of(args) }));
   host.register_handler_("page.jump", (args) => ask_at_scroll(host, watch, { type: "jump_step", step: (args.direction === "older" ? -1 : 1) * (args.steps as number), ...arrival_of(args) }));
+  host.register_handler_("page.history_go", (args) => go_in_history(history, args.direction as HistoryDirection, args.steps as number));
   host.register_handler_("copy.url", (args) => copy_page_url(args.format as CopyFormat, args.register as string | undefined, host.show_toast_));
   const once_return = create_once_return(host);
   host.register_handler_("once.start", (args) => once_return.start_(args.mode_, args.focused_));

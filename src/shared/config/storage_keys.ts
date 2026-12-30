@@ -132,6 +132,13 @@ export const UNNAMED_REGISTER_STORAGE_KEY = "desertfox_unnamed_register";
 // Prefix of one `storage.session` key per register that holds text from another add-on's page. The value hides the one on disk until Firefox closes. Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 
+// The unnamed registers of other add-ons' pages, panels and popups in `storage.session`: an object that maps an add-on's origin to its text. A yank of a page that is no add-on's empties it, so a paste in an add-on gives the newest yank. The private windows have a key of their own, which goes with the last private window. Only `register_store.ts` reads and writes them.
+export const ADDON_UNNAMED_REGISTERS_STORAGE_KEY = "desertfox_addon_unnamed_registers";
+export const ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY = "desertfox_private_addon_unnamed_registers";
+
+// The register last written to the clipboard, in `storage.session`: its text, kind and block width, which the clipboard itself cannot hold. It stands for the clipboard register while the clipboard still holds that text. Only `register_store.ts` reads and writes it.
+export const CLIPBOARD_REGISTER_STORAGE_KEY = "desertfox_clipboard_register";
+
 // Prefix of one `storage.session` key per register of the private windows. Cleared when the last private window closes.
 export const REGISTER_PRIVATE_STORAGE_PREFIX = "desertfox_private_register_";
 
@@ -217,5 +224,20 @@ export const BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY = "desertfox_browser_mod
 export const BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY = "desertfox_browser_module_snapshot_theme";
 export const BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY = "desertfox_browser_module_snapshot_which_key";
 export const BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY = "desertfox_browser_module_locked_tabs";
+// In `storage.session`: one warning line per snapshot part dropped over its cap. Only `background/browser_module_rpc.ts` writes it. The help page, the toolbar popup, the issue report and the reload messages (`background/reload_warnings.ts`) show it after the config warnings (WARNINGS_STORAGE_KEY), whose list the config store replaces whole at each publish.
+export const BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY = "desertfox_browser_module_snapshot_warnings";
+
+type StorageRead = Pick<typeof browser.storage.local, "get">;
+// Every warning the user sees: the config's own list, then the lines for snapshot parts dropped over their cap.
+export async function read_warnings(storage: { local: StorageRead; session: StorageRead }): Promise<string[]> {
+  const [local, session] = await Promise.all([storage.local.get(WARNINGS_STORAGE_KEY), storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY)]);
+  return [...((local[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []), ...((session[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [])];
+}
 // The sidebar panels and popups of other add-ons where the in-page DesertFox runs (`background/surfaces.ts`): surface id to `{ kind?, document_id?, window_id?, left }`, and no address or text. Dropped when a setting or the module goes off and when the window closes.
 export const BROWSER_MODULE_SURFACES_STORAGE_KEY = "desertfox_browser_module_surfaces";
+// The AI chatbot's page of each window (`background/chat_page.ts`): the browser's id to `{ document_id, window_id, is_private }`, and no address or text. Dropped when the background starts and when the window closes.
+export const BROWSER_MODULE_CHAT_PAGES_STORAGE_KEY = "desertfox_browser_module_chat_pages";
+// Whether the desktop notice for the chatbot's page without the module went out in this Firefox session.
+export const BROWSER_MODULE_CHAT_NOTICE_STORAGE_KEY = "desertfox_browser_module_chat_notice";
+// The vim session of a history or bookmarks search box (`background/vim_field.ts`), in `storage.session`: at most one record, with the box's text, its undo history and the last answer. Dropped when the session ends, its window closes, the last private window closes, the setting goes off, or after 10 minutes with no key.
+export const VIM_FIELD_STORAGE_KEY = "desertfox_vim_field";

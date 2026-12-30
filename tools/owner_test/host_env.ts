@@ -12,7 +12,7 @@ export const HOST_MANIFEST_NAME = "desertfox_host";
 export const HOST_MANIFEST_DESCRIPTION = "DesertFox config files and saved edits";
 export const EXTENSION_ID = "desertfox@uhs-robert";
 
-export type HostChoice = { installed_host: boolean; empty_config: boolean };
+export type HostChoice = { installed_host: boolean; empty_config: boolean; browser_module?: boolean };
 
 export function host_manifest(host_path: string) {
   return { name: HOST_MANIFEST_NAME, description: HOST_MANIFEST_DESCRIPTION, path: host_path, type: "stdio", allowed_extensions: [EXTENSION_ID] };

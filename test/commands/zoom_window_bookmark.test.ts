@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { apply_count } from "../../src/background/count.ts";
 import type { FolderNode } from "../../src/background/complete_items.ts";
 import { make_bookmark_handlers, pick_bookmark, pick_folder } from "../../src/commands/bookmark.ts";
 import { pick_filter_folder } from "../../src/shared/folder_pick.ts";
@@ -7,9 +8,10 @@ import { open_in, open_many } from "../../src/commands/open_target.ts";
 import { make_browser_handlers } from "../../src/commands/browser.ts";
 import { NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
-import { clamp_zoom, make_zoom_handlers, PDF_LARGE_STEPS, PDF_NEEDS_MODULE, PDF_NO_LEVEL, pdf_zoom_by } from "../../src/commands/zoom.ts";
+import { clamp_zoom, make_zoom_handlers, zoom_after_steps, PDF_LARGE_STEPS, PDF_NEEDS_MODULE, PDF_NO_LEVEL, pdf_zoom_by } from "../../src/commands/zoom.ts";
 import type { PdfZoom } from "../../src/commands/zoom.ts";
 import { MAX_ZOOM_TIMES, ZOOM_NOT_PDF, ZOOM_NOT_SELECTED } from "../../src/shared/browser_module_protocol.ts";
+import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { make_window_handlers } from "../../src/commands/window.ts";
@@ -170,6 +172,7 @@ test("browser.focus_page focuses window, tab, then page content", async () => {
 const UNUSED_REMOVE = {
   nodes_for_url: async () => [],
   tab_url: async () => undefined,
+  node_of_id: async () => undefined,
   remove: async () => {},
   update: async () => {},
   move: async () => {},
@@ -237,16 +240,16 @@ const FOLDERS: FolderNode[] = [
 // Rust reference is filed twice, newest in "Other Bookmarks / Work", so it has two folders. Arch wiki sits in the toolbar folder, which holds Work as a subfolder.
 const BOOKMARK_ROWS = {
   rows: [
-    { ...BOOKMARKS[0]!, folders: [1] },
-    { ...BOOKMARKS[1]!, folders: [2, 1] },
-    { ...BOOKMARKS[2]!, folders: [0] },
+    { ...BOOKMARKS[0]!, folders: [1], id: "rustbook0001" },
+    { ...BOOKMARKS[1]!, folders: [2, 1], id: "rustref00001" },
+    { ...BOOKMARKS[2]!, folders: [0], id: "archwiki0001" },
   ],
   folders: FOLDERS.map((folder) => folder.path),
 };
 
 type FakeNode = { id: string; parentId?: string; url?: string; type?: string; unmodifiable?: string };
 
-function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.test/") {
+function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.test/", by_id: Record<string, { url?: string; type?: string }> = {}) {
   const log: string[] = [];
   const asked: string[] = [];
   const handlers = make_bookmark_handlers({
@@ -255,6 +258,7 @@ function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.t
     open: async () => {},
     bookmarks: async () => ({ rows: BOOKMARK_ROWS, folders: FOLDERS }),
     tab_url: async () => tab_url ?? undefined,
+    node_of_id: async (id) => by_id[id],
     nodes_for_url: async (url) => (asked.push(url), nodes.map((node) => ({ url, ...node }))),
     remove: async (id) => void log.push(`remove ${id}`),
     update: async (id, changes) => void log.push(`update ${id} ${JSON.stringify(changes)}`),
@@ -321,6 +325,60 @@ test("bookmark.remove refuses before removing anything when every match is manag
   assert.deepEqual(fixture.log, []);
 });
 
+// Each handler runs the way a typed or keyed call reaches it: through the validator, which fills an omitted optional string with "".
+const run_checked = (id: string, args: Record<string, unknown>) => {
+  const checked = check_args(registry.get(id)!, args);
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  return (checked as unknown as { args: never }).args;
+};
+
+test("an omitted id arrives as an empty string and the bookmark commands act on the page or the typed text as before", async () => {
+  const cases = [
+    ["remove", "bookmark.remove", {}, ["remove a", "success Removed 1 bookmark"]],
+    ["rename", "bookmark.rename", { title: "T" }, ['update a {"title":"T"}', "success Renamed 1 bookmark"]],
+    ["edit_url", "bookmark.edit_url", { url: "https://new.test/" }, ['update a {"url":"https://new.test/"}', "success Changed the address of 1 bookmark"]],
+    ["move", "bookmark.move", { folder: "Other Bookmarks / Work" }, ["move a f3", "success Moved 1 bookmark to Other Bookmarks / Work"]],
+  ] as const;
+  for (const [verb, id, args, expected] of cases) {
+    for (const blank of [undefined, "", "   "]) {
+      const fixture = remove_fixture([{ id: "a", type: "bookmark" }]);
+      const checked = run_checked(id, { ...args, ...(blank === undefined ? {} : { id: blank }) });
+      assert.equal((checked as { id: string }).id, "");
+      await (fixture.handlers[verb] as (c: typeof ctx, a: unknown) => Promise<void>)(ctx, checked);
+      assert.deepEqual(fixture.log, expected, `${id} with id ${JSON.stringify(blank)}`);
+    }
+  }
+});
+
+test("an id names a bookmark and the command acts on every copy of its address, whatever bookmark text is typed", async () => {
+  const by_id = { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } };
+  const nodes: FakeNode[] = [{ id: "x", type: "bookmark" }, { id: "y", type: "bookmark" }, { id: "m", type: "bookmark", unmodifiable: "managed" }];
+  const removing = remove_fixture(nodes, "https://a.test/", by_id);
+  await removing.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", bookmark: "zzzz" }));
+  assert.deepEqual([removing.asked, removing.log], [["https://wiki.archlinux.org/"], ["remove x", "remove y", "success Removed 2 bookmarks"]]);
+  const renaming = remove_fixture(nodes, "https://a.test/", by_id);
+  await renaming.handlers.rename(ctx, run_checked("bookmark.rename", { id: "guid00000001", title: "Wiki" }));
+  assert.deepEqual(renaming.log, ['update x {"title":"Wiki"}', 'update y {"title":"Wiki"}', "success Renamed 2 bookmarks"]);
+  const editing = remove_fixture(nodes.slice(0, 2), "https://a.test/", by_id);
+  await editing.handlers.edit_url(ctx, run_checked("bookmark.edit_url", { id: "guid00000001", url: "https://new.test/" }));
+  assert.deepEqual(editing.log.at(-1), "success Changed the address of 2 bookmarks");
+  const moving = remove_fixture(nodes, "https://a.test/", by_id);
+  await moving.handlers.move(ctx, run_checked("bookmark.move", { id: "guid00000001", folder: "Other Bookmarks / Work" }));
+  assert.deepEqual(moving.log, ["move x f3", "move y f3", "success Moved 2 bookmarks to Other Bookmarks / Work"]);
+});
+
+test("an id of no bookmark or of a folder is refused, and nothing changes", async () => {
+  const fixture = remove_fixture([{ id: "x", type: "bookmark" }], "https://a.test/", { folder000001: { type: "folder" }, noaddress001: { type: "bookmark" } });
+  for (const id of ["unknown00001", "folder000001", "noaddress001"]) await assert.rejects(fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id })), /No bookmark with that id/);
+  assert.deepEqual(fixture.log, []);
+});
+
+test("an id with a folder text removes only the copies in that folder", async () => {
+  const fixture = remove_fixture([{ id: "x", type: "bookmark", parentId: "f3" }, { id: "y", type: "bookmark", parentId: "f1" }], "https://a.test/", { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } });
+  await fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", folder: "Other Bookmarks / Work" }));
+  assert.deepEqual(fixture.log, ["remove x", "success Removed 1 bookmark"]);
+});
+
 // Windows in getAll order: 1 normal (the current one), 2 private, 3 normal used long ago, 4 normal used just now.
 const attach_windows = (): WindowLike[] => [
   { id: 2, type: "normal", incognito: false, tabs: [{ active: true, title: "Here", lastAccessed: 500 }] },
@@ -342,8 +400,8 @@ test("window.close moves the hidden workspaces out first, and closes also when t
       recent_window_ids: async () => [],
       move_tabs_to_window: async () => {},
     });
-  await fake(async () => {}).close(ctx);
-  await fake(async () => Promise.reject(new Error("refused"))).close(ctx);
+  await fake(async () => {}).close(ctx, { window: "", id: "" });
+  await fake(async () => Promise.reject(new Error("refused"))).close(ctx, { window: "", id: "" });
   assert.deepEqual(log, ["move out 2", "close 2", "move out 2", "close 2"]);
 });
 
@@ -912,4 +970,90 @@ test("the filter tie rule takes a folder over several child siblings, and refuse
   assert.throws(() => pick_filter_folder([folder("a", "A / Work"), folder("b", "B / Work"), folder("c", "B / Work / C")], "work"), /equally/);
   // Two folders that share the ancestor's path are refused, because the text cannot say which one is meant.
   assert.throws(() => pick_filter_folder([folder("w1", "Work"), folder("w2", "Work"), folder("a", "Work / A")], "work"), /equally/);
+});
+
+test("window.close with a window number closes that window and moves its hidden workspaces to the line's window", async () => {
+  const { handlers, log, open } = close_others_fake();
+  await handlers.close(ctx, { window: "3", id: "" });
+  assert.deepEqual(log, ["move out 6 to 2", "close 6"]);
+  assert.deepEqual(open(), [2, 5, 7, 8, 9]);
+  const text = close_others_fake();
+  await text.handlers.close(ctx, { window: "  3 Old title ", id: "" });
+  assert.deepEqual(text.log, ["move out 6 to 2", "close 6"]);
+});
+
+test("window.close with a blank window, or the line's own number, closes the line's window", async () => {
+  const blank = close_others_fake();
+  await blank.handlers.close(ctx, { window: "   ", id: "" });
+  assert.deepEqual(blank.log, ["move out 2 to undefined", "close 2"]);
+  const own = close_others_fake();
+  await own.handlers.close(ctx, { window: "1", id: "" });
+  assert.deepEqual(own.log, ["move out 2 to undefined", "close 2"]);
+});
+
+test("window.close refuses an unknown window and a window of the other privacy, and closes nothing", async () => {
+  const { handlers, log } = close_others_fake();
+  await assert.rejects(handlers.close(ctx, { window: "8", id: "" }), /No window 8/);
+  await assert.rejects(handlers.close(ctx, { window: "2", id: "" }), /other privacy/);
+  assert.deepEqual(log, []);
+});
+
+test("window.close params pass the schema with the window omitted, blank or numbered", () => {
+  const command = registry.get("window.close")!;
+  for (const args of [{}, { window: "" }, { window: "2" }, { window: "2 GitHub" }]) assert.equal(check_args(command, args, { search_engines: [], containers: [] }).ok, true, JSON.stringify(args));
+  assert.equal(check_args(command, { window: "two" }, { search_engines: [], containers: [] }).ok, false);
+});
+
+test("zoom.by with a count writes the zoom once and equals that many single steps", async () => {
+  for (const [level, delta, count] of [[1, 0.1, 3], [1, -0.1, 4], [1.1, 0.25, 5], [0.7, -0.1, 2], [1, 0.1, 999999], [1, 0.003, 7]] as const) {
+    const counted = zoom_world({ level });
+    await counted.handlers.by({ ...ctx, count }, { delta });
+    const single = zoom_world({ level });
+    for (let step = 0; step < Math.min(count, 100); step++) await single.handlers.by(ctx, { delta });
+    assert.equal(counted.set.length, 1, `one write for ${delta} x ${count}`);
+    assert.equal(counted.set[0], single.set.at(-1), `${delta} x ${count} from ${level}`);
+  }
+  assert.equal(zoom_after_steps(1, 0.1, 3), 1.3);
+});
+
+test("a zoom count stops at both limits, and a count at a limit changes nothing", async () => {
+  const top = zoom_world({ level: 4.5 });
+  await top.handlers.by({ ...ctx, count: 50 }, { delta: 0.1 });
+  assert.deepEqual(top.set, [5]);
+  const bottom = zoom_world({ level: 0.5 });
+  await bottom.handlers.by({ ...ctx, count: 50 }, { delta: -0.1 });
+  assert.deepEqual(bottom.set, [0.3]);
+  const at_top = zoom_world({ level: 5 });
+  await at_top.handlers.by({ ...ctx, count: 999999 }, { delta: 0.1 });
+  assert.deepEqual(at_top.asked, []);
+});
+
+test("on the PDF viewer a zoom count is that many steps, at most MAX_ZOOM_TIMES a request", async () => {
+  const small = zoom_world({ pdf: true, answer: { ok: true } });
+  await small.handlers.by({ ...ctx, count: 3 }, { delta: 0.1 });
+  await small.handlers.by({ ...ctx, count: 2 }, { delta: -0.5 });
+  assert.deepEqual(small.asked, [{ step: "in", times: 3 }, { step: "out", times: 6 }]);
+  const large = zoom_world({ pdf: true, answer: { ok: true } });
+  await large.handlers.by({ ...ctx, count: 25 }, { delta: 0.1 });
+  assert.deepEqual(large.asked, [{ step: "in", times: 10 }, { step: "in", times: 10 }, { step: "in", times: 5 }]);
+  const huge = zoom_world({ pdf: true, answer: { ok: true } });
+  await huge.handlers.by({ ...ctx, count: 999999 }, { delta: 0.1 });
+  assert.equal(huge.asked.reduce((sum, ask) => sum + ask.times, 0), 60);
+  const refused = zoom_world({ pdf: true, answer: { ok: false, error: NEEDS_MODULE } });
+  await assert.rejects(refused.handlers.by({ ...ctx, count: 25 }, { delta: 0.1 }), { name: "RuntimeRefusal" });
+  assert.equal(refused.asked.length, 1, "a refusal stops the chunks");
+});
+
+test("zoom.by takes the whole count in one run and keeps its bare delta", () => {
+  const command = registry.get("zoom.by")!;
+  assert.equal(command.counts_itself, true);
+  assert.equal(apply_count(command, { id: "zoom.by", args: { delta: 0.1 }, count: 3 }).times, 3);
+  assert.deepEqual(command.params?.map((param) => param.name), ["delta"]);
+});
+
+test("the bare line zoom.by 0.1 still parses to a delta, with or without a count", () => {
+  const parsed = parse_command_line(registry, "zoom.by 0.1");
+  assert.equal(parsed.kind, "invocation");
+  const args = parsed.kind === "invocation" ? parsed.invocation.args : undefined;
+  assert.deepEqual(check_args(registry.get("zoom.by")!, args), { ok: true, args: { delta: 0.1 } });
 });

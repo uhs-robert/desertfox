@@ -3,7 +3,8 @@ import { frame_of } from "./message_table.ts";
 import type { ContentRequests, MessagingBrowser } from "../shared/messages/map.ts";
 import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
 import type { ModeChanged } from "../shared/messages/content.ts";
-import { best_effort, warn_and_go } from "../shared/swallow.ts";
+import { best_effort, ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { register_kind } from "../shared/register_names.ts";
 import { effective_settings } from "../shared/config.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
@@ -19,7 +20,10 @@ import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
 import { is_surface_frame, own_keys_of, place_of, surface_kind_of_sender, surface_of_frame } from "./surfaces.ts";
-import { text_origin_of } from "./text_origin.ts";
+import { CHAT_PAGE_KEYS, chat_leaf_in_place } from "../shared/key_sets.ts";
+import type { TreeLeaf } from "../shared/prefix_tree.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
+import { panel_text_origin, text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_workspaces } from "./workspace_browser.ts";
@@ -93,8 +97,27 @@ export type ContentDeps = {
   browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus" | "surface_report">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
   context_menu_pick: ContextMenuPickDeps;
-  cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
+  cmdline_panel: Pick<CmdlinePanel, "opened" | "take_keys" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
+
+// The caret of a field where vim mode draws its own (`field_caret`). Only the focused field has it, so a field the mode left keeps its caret even before the sheet is removed.
+const HIDDEN_FIELD_CARET_CSS = "input:is([type=email i], [type=number i]):focus { caret-color: transparent !important; }";
+// The caret state each frame asked for last, while a sheet call for it runs. An insert and a remove in flight together can land in either order, so the calls of a frame run one at a time and the last one applies the newest state.
+const wanted_field_caret = new Map<string, boolean>();
+
+async function set_field_caret(tab_id: number, frame_id: number, hidden: boolean): Promise<void> {
+  const frame = `${tab_id}/${frame_id}`;
+  const running = wanted_field_caret.has(frame);
+  wanted_field_caret.set(frame, hidden);
+  if (running) return;
+  // The frame asks only on a change, so the first call of a run always applies.
+  let applied: boolean | undefined;
+  while (wanted_field_caret.get(frame) !== applied) {
+    applied = wanted_field_caret.get(frame)!;
+    await ignore_refusal(browser.tabs[applied ? "insertCSS" : "removeCSS"](tab_id, { code: HIDDEN_FIELD_CARET_CSS, cssOrigin: "user", frameId: frame_id }));
+  }
+  wanted_field_caret.delete(frame);
+}
 
 // The messages content scripts, bundles and the command line page send, one entry per type. A handler that checks its own sender or request (`inspect_pick`, `find_scan`) is `any`: the other guards can only answer nothing.
 export const content_handlers = (deps: ContentDeps) => {
@@ -103,21 +126,31 @@ export const content_handlers = (deps: ContentDeps) => {
   // A frame of a tab, or the command line panel over a locked page, for the tab it was opened over.
   const asker_of = (sender: browser.runtime.MessageSender) => deps.cmdline_panel.asker_of(sender);
   const marked_tab = (sender: browser.runtime.MessageSender) => sender.tab && { incognito: sender.tab.incognito, id: sender.tab.id, window_id: sender.tab.windowId, url: sender.tab.url, frame_id: sender.frameId };
+  // The user is in another tab than the sender's by now. An unknown active tab counts as no move, so the keys still run.
+  const user_left = async (tab_id: number | undefined): Promise<boolean> => {
+    const active = await refused_as(router_deps.active_tab(), undefined);
+    return tab_id !== undefined && active !== undefined && active.tab_id !== tab_id;
+  };
   // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
   const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
     asker?.from_addon === true || text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true || (asker !== undefined && (await cmdline.opened_on_addon_page(asker.tab_id, asker.frame_id)));
+  // The origin of a register message from the command line panel over a locked page, which has no tab. Undefined for a sender with a tab and for any page the background did not record as the panel.
+  const panel_origin_of = async (sender: browser.runtime.MessageSender) => {
+    const asker = sender.tab === undefined ? await asker_of(sender) : undefined;
+    return asker && panel_text_origin(asker);
+  };
   // A tab frame's mode: the holds of the tab, the bridge and the top frame's badge.
   const tab_mode_changed = (request: ModeChanged, { tab_id, tab, frame_id, sender }: Frame) => {
     // The top frame leaving insert by any route ends the hold.
     if (frame_id === 0 && request.mode !== "insert") void tab_insert.top_frame_left_insert(tab_id, request.mode).catch(warn_and_go("tab_insert.top_frame_left_insert"));
     if (request.focus === true && frame_id !== 0) void deps.browser_module.bar_focus(tab_id, frame_id);
     void media_discovery.reported(tab_id, frame_id, request.mode).catch(warn_and_go("media_discovery.reported"));
-    const report = { frame_id, mode: request.mode, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
+    const report = { frame_id, mode: request.mode, badge: request.badge, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
     const { documentId: document_id } = sender as LoadSender;
     void tab_media.reported(tab_id, frame_id, request.mode, report.focus, request.step === true, document_id).catch(warn_and_go("tab_media.reported"));
     void tab_item.reported(tab_id, frame_id, request.mode, request.step === true, document_id).catch(warn_and_go("tab_item.reported"));
     // The top frame may still be loading and miss the message. Its own start report brings a fresh one.
-    return tab_modes.report(tab_id, report).then(({ child_mode, child_frame, tell_top, park, parked }) => {
+    return tab_modes.report(tab_id, report).then(({ child_mode, child_badge, child_frame, tell_top, park, parked }) => {
       // The frame that takes the focus on load is handed back through the path of `gF`. Gecko may give the focus back to the frame, and the park then ends in frame mode, as it was before parking.
       if (park) {
         const park_message = { type: "focus_page", park: true } satisfies FocusPage;
@@ -125,7 +158,7 @@ export const content_handlers = (deps: ContentDeps) => {
       }
       // The bridge shows the tab's mode, which a focused child frame or ignore mode in the top frame decides. Every top frame report publishes, as a new page's first one must, and a child frame's report does when it changed what the tab shows.
       if (frame_id === 0 || tell_top) void tab_modes.recall(tab_id).then((mode) => bridge.mode_changed(tab, mode));
-      if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
+      if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, ...(child_badge && { badge: child_badge }), frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
     });
   };
   return {
@@ -180,7 +213,9 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(from_recorded_panel && { from_panel: true as const }),
           });
         });
-        return answer;
+        // Only a leaf of the page's key flow says `repeat`, and only its first press can hold the keys behind it.
+        if (in_surface || request.repeat !== false) return answer;
+        return answer.then(async (response) => ((await user_left(sender.tab?.id)) ? { ...response, left: true as const } : response));
       },
     },
     mode_changed: {
@@ -188,7 +223,7 @@ export const content_handlers = (deps: ContentDeps) => {
       run: (request, sender) => {
         // A panel's mode is no mode of its context tab: it goes to the panel's own entry, and the panel hears nothing back.
         const surface = surface_of_frame(sender.frameId ?? 0);
-        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { mode: request.mode });
+        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { mode: request.mode, ...(request.badge !== undefined && { badge: request.badge }) });
         const frame = frame_of(sender);
         return frame && tab_mode_changed(request, frame);
       },
@@ -204,7 +239,7 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     leave_tab_insert: { from: "tab", run: (_request, { tab_id }) => tab_insert.leave(tab_id) },
-    load_bundle: { from: "any", run: (request, sender) => bundle_loader.answer(sender, request.name) },
+    load_bundle: { from: "any", run: (request, sender) => bundle_loader.answer(sender, request.name, request.retry) },
     list_keys: {
       from: "any",
       run: (request, sender) => {
@@ -212,7 +247,8 @@ export const content_handlers = (deps: ContentDeps) => {
         const page = tab?.url ? { url: tab.url, ...(tab.title ? { title: tab.title } : {}) } : undefined;
         const located = sender_at(sender, request.url);
         // The route table keeps a panel's ask from here. Rows of the stores and the tab must never reach a panel that another add-on reads.
-        if (is_surface_frame(sender.frameId)) return Promise.resolve({ title: [], rows: [], border: "square" as const });
+        const in_chat = surface_kind_of_sender(sender) === "chat";
+        if (is_surface_frame(sender.frameId) && !in_chat) return Promise.resolve({ title: [], rows: [], border: "square" as const });
         // The tab page of another add-on reads the closed roots DesertFox draws, so it gets no row of a store, as a panel gets none.
         const withheld = text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true;
         return get_config().then((config) =>
@@ -223,7 +259,9 @@ export const content_handlers = (deps: ContentDeps) => {
               site_engine_label_of: (invocation) => config.search_engines[site_engine_for(config.search_engines, invocation.site_search?.engines ?? [], page) ?? ""]?.label,
             },
             addresses: rule_addresses_of(located),
-            ...(withheld
+            // The chatbot's page lists the keys that work there, and no row of a store.
+            ...(in_chat && { own: CHAT_PAGE_KEYS, walks: (invocations: readonly BoundInvocation[]) => place_of(invocations, (id) => registry.get(id), "chat") === "tab" }),
+            ...(withheld || in_chat
               ? { withheld: true }
               : {
                   registers: () => browser_register_store.items(tab?.incognito === true),
@@ -250,7 +288,7 @@ export const content_handlers = (deps: ContentDeps) => {
           const surface = surface_of_frame(sender.frameId!);
           if (request.id === "help.whichkey" && surface !== undefined) return deps.browser_module.surface_report(surface, { list: true }).then(() => undefined);
           const may_open = request.id === "cmdline.open" && (surface_kind_of_sender(sender) === "sidebar" || request.args.search === "forward" || request.args.search === "backward");
-          return may_open && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+          return may_open && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args, text_origin_of(sender, browser.runtime.getURL(""))?.addon) : Promise.resolve(undefined);
         }
         const refused = { ok: false as const, message: "relay refused" };
         if (sender.tab === undefined) return deps.cmdline_panel.line_step(sender, request.id, request.args).then((sent) => (sent ? { ok: true as const } : refused));
@@ -266,6 +304,7 @@ export const content_handlers = (deps: ContentDeps) => {
     },
     open_cmdline: { from: "any", run: (request, sender) => get_config().then(() => cmdline.open(request.ticket, sender.tab?.id, sender.frameId, sender.tab?.windowId, sender.tab, sender.tab?.incognito === true, request.mode)) },
     open_panel_cmdline: { from: "any", run: (_request, sender) => get_config().then(() => deps.cmdline_panel.opened(sender)) },
+    take_panel_keys: { from: "any", run: (_request, sender) => deps.cmdline_panel.take_keys(sender) },
     close_panel_cmdline: { from: "any", run: (_request, sender) => deps.cmdline_panel.closed(sender) },
     record_cmdline: {
       from: "any",
@@ -288,7 +327,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "any",
       run: (request, sender) => {
         // The turn is entered before the first await, so records land in arrival order and a `.` that arrives next waits for this write.
-        const origin = { ...(text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }), ...(request.pick === true && { from_pick: true }) };
+        const origin = { ...(text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }), ...(request.pick === true && { from_pick: true }), ...(request.vim_insert === true && { vim_insert: true }) };
         const checked = repeat_memory.in_turn(async (unqueued) => {
           await get_config();
           const steps = page_steps(request, (id) => registry.get(id), { search_engines: await deps.get_search_engine_names(), containers: await container_names() });
@@ -301,6 +340,8 @@ export const content_handlers = (deps: ContentDeps) => {
     read_keymap: {
       from: "any",
       run: (request, sender) => {
+        // The chatbot's page has the stored keymap cut to its own keys, so every other key reaches the background, which runs it on the tab or refuses it with a toast. It shares no mode with the tab and draws its own badge.
+        const in_chat = surface_kind_of_sender(sender) === "chat";
         const reply = () =>
           browser_macro_recorder
             .register_of(sender.tab?.incognito === true)
@@ -309,14 +350,15 @@ export const content_handlers = (deps: ContentDeps) => {
               read_keymap_reply(
                 browser.storage.local,
                 rule_addresses_of(sender_at(sender, request.url)),
-                recording,
-                sender.tab?.id === undefined || sender.frameId === undefined
+                in_chat ? undefined : recording,
+                in_chat || sender.tab?.id === undefined || sender.frameId === undefined
                   ? undefined
                   : () => join_mode(request.join, () => tab_insert.join(sender.tab!.id!, sender.frameId!), () => tab_media.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId), () => tab_item.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId)),
-                await deps.browser_module.bar_active(),
+                !in_chat && (await deps.browser_module.bar_active()),
+                in_chat ? (_key, value) => ((value as TreeLeaf | null)?.kind === "leaf" ? chat_leaf_in_place(CHAT_PAGE_KEYS, value as TreeLeaf) : value) : undefined,
               ),
             );
-        return reply_after_hold(macro_replay, (tab_id, frame_id) => send_to_tab(tab_id, { type: "replay_hold" }, frame_id), sender.tab?.id, sender.frameId, reply);
+        return reply_after_hold(macro_replay, (tab_id, frame_id) => send_to_tab(tab_id, { type: "replay_hold" }, frame_id), in_chat ? undefined : sender.tab?.id, sender.frameId, reply);
       },
     },
     // The part of the page's keymap that a locked page cannot read from its snapshot. The address is the browser's own for the tab. Only the insert join is exact, because the call has no document id to ask the media and item holds with.
@@ -326,7 +368,7 @@ export const content_handlers = (deps: ContentDeps) => {
         // `bar` is said whatever the bar does, so the panel draws no badge and reports its mode and keys, and it learns nothing of the bar. The holds and the recording are the tab's. The kind tells the page code whether Escape leaves to the page.
         if (is_surface_frame(sender.frameId)) {
           const kind = surface_kind_of_sender(sender);
-          return sender.url === undefined ? undefined : { address: sender.url, own: own_keys_of(kind), bar: true as const, ...(kind && { kind }) };
+          return sender.url === undefined ? undefined : { address: sender.url, own: own_keys_of(kind), bar: true as const, ...(kind && kind !== "chat" && { kind }) };
         }
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;
@@ -339,7 +381,14 @@ export const content_handlers = (deps: ContentDeps) => {
         return { address, ...(recording !== undefined && { recording }), ...(join === "insert" && { join }), ...(bar && { bar: true as const }), ...(text_origin_of(sender, browser.runtime.getURL(""))?.from_addon && { addon_page: true as const }) };
       },
     },
-    replay_end: { from: "any", run: () => macro_replay.ended() },
+    // The keys typed in a tab the replay left are dropped, as those of a failed replay.
+    replay_end: {
+      from: "any",
+      run: async (_request, sender) => {
+        const { ok } = await macro_replay.ended();
+        return { ok: ok && (is_surface_frame(sender.frameId) || !(await user_left(sender.tab?.id))) };
+      },
+    },
     replay_stop: { from: "any", run: () => void macro_replay.stop() },
     find_scan: {
       from: "any",
@@ -351,9 +400,17 @@ export const content_handlers = (deps: ContentDeps) => {
     inspect_pick: { from: "any", run: (_request, sender) => (sender.tab?.id === undefined ? Promise.resolve({ ok: false as const, message: "No tab to inspect" }) : inspect_relay.pick(sender.tab.id)) },
     read_hint_selectors: { from: "any", run: (request, sender) => hint_selectors_reply(browser.storage.local, sender_at(sender, request.url).url) },
     read_strip_patterns: { from: "any", run: (request) => strip_patterns_for(browser.storage.local, request.address) },
-    register_read: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
-    register_write: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
-    register_yank: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
+    register_read: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
+    register_write: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
+    register_yank: {
+      from: "any",
+      run: async (request, sender) => {
+        const answer = await answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender));
+        // A `"+` yank that the clipboard refused: the page hosts drop the answer, so the user hears it from here.
+        if (answer?.ok === false && request.written !== true && register_kind(request.name) === "clipboard" && sender.tab?.id !== undefined) await best_effort(router_deps.show_refusal(sender.tab.id, { id: "vim.operator", message: answer.message ?? "Could not copy to the clipboard" }, sender.frameId));
+        return answer;
+      },
+    },
     mark_set: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_jump: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_step: { from: "any", run: (request, sender) => answer_mark_step(browser_mark_store, request, sender.tab && { incognito: sender.tab.incognito }) },
@@ -368,12 +425,14 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     hint_frames_start: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.start(tab_id, frame_id, request) },
-    hint_frames_report: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.report(tab_id, frame_id, request.session_id, request.count, request.texts) },
+    hint_frames_report: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.report(tab_id, frame_id, request.session_id, request.count, request.texts, request.hidden_frames) },
     hint_frames_typed: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.typed(tab_id, frame_id, request.session_id, request.typed, request.matches && { matches: request.matches, active: request.active }) },
     hint_frames_pick: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.pick(tab_id, frame_id, request.session_id, request.label, request.keys) },
     hint_frames_end: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.end(tab_id, frame_id, request.session_id) },
     hint_frames_unhover: { from: "frame", run: (request, { tab_id }) => hint_frames.unhover(tab_id, request.session_id) },
     media_pin: { from: "frame", run: (_request, { tab_id, frame_id }) => tab_media.pin(tab_id, frame_id) },
+    // A user sheet with `!important` beats the page's own rules, and the page sees no change in its DOM.
+    field_caret: { from: "frame", run: (request, { tab_id, frame_id }) => set_field_caret(tab_id, frame_id, request.hidden) },
     quality_report: {
       from: "any",
       run: (request, sender) => {

@@ -7,7 +7,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown, sleep } = context;
   const steps = module_steps(context);
   const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
@@ -101,6 +101,41 @@ export async function run_cases(context) {
     expect(active === "a", `d switched to ${active}`);
     await drop_copies();
     await cleanup();
+  });
+
+  await run_case("3J and 3K move the focused tab that many places, across a group edge, and stop at the pinned edge, the group edge and the last place, with the focus on the moved row", async () => {
+    await fresh(["a", "d", "e", "b", "c"], "d");
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      w.gBrowser.pinTab(by_name("a"));
+      w.gBrowser.addTabGroup([by_name("b"), by_name("c")], { label: "C1" });
+      w.gBrowser.selectedTab = by_name("a");
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = by_name("d");
+    })()`);
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const group of [...w.gBrowser.tabGroups]) group.ungroupTabs(); for (const tab of [...w.gBrowser.tabs]) if (tab.pinned) w.gBrowser.unpinTab(tab); })()`));
+    const focus_on = (name) => chrome(`(async () => { const w = ${W}; w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabs].find((tab) => tab.dfname === ${JSON.stringify(name)}); })()`);
+    const expect_order = (what, order, focused) => expect_now(what, (now) => same(now.order, order) && now.focused === focused && now.active === "a" && now.selected_tabs.length === 0);
+    await expect_order("the pinned tab, d, e and the group", ["a", "d", "e", "b", "c"], "d");
+
+    await press_keys("3", "J");
+    await expect_order("3J to move d past e and the group, and stop at the last place", ["a", "e", "b", "c", "d"], "d");
+    await focus_on("b");
+    await press_keys("3", "K");
+    await sleep(300);
+    await expect_order("3K at the group's first tab to move nothing", ["a", "e", "b", "c", "d"], "b");
+    await focus_on("c");
+    await press_keys("3", "J");
+    await sleep(300);
+    await expect_order("3J at the group's last tab to move nothing", ["a", "e", "b", "c", "d"], "c");
+    await focus_on("e");
+    await press_keys("3", "K");
+    await sleep(300);
+    await expect_order("3K at the pinned edge to move nothing", ["a", "e", "b", "c", "d"], "e");
+    await focus_on("d");
+    await press_keys("3", "K");
+    await expect_order("3K to move d over the group and e and stop at the pinned edge", ["a", "d", "e", "b", "c"], "d");
   });
 
   await run_case("in a private window d copies the focused tab into that window, private", async () => {

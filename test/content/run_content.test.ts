@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { content_handlers } from "../../src/content/handler_map.ts";
 import { counted_invocations, run_content_invocation, run_content_steps, run_in_order } from "../../src/content/run_content.ts";
+import { COUNTS_ITSELF_IN_CONTENT } from "../../src/content/invocation_args.ts";
 import type { Outcome } from "../../src/shared/messages/content.ts";
 
 // Test handlers join the real map under ids no command uses.
@@ -40,6 +41,25 @@ test("a count runs the handler in turn and stops at the first step that is not d
   install("t.counted", async () => answers[calls.push(1) - 1]);
   assert.deepEqual(await run_content_invocation({ id: "t.counted", count: 3 }, "repeat"), { ok: false, message: "second failed" });
   assert.equal(calls.length, 2);
+});
+
+test("a count on a command that counts itself is one run with the count in its args, and a count of 1 or none adds nothing", async () => {
+  const seen: Record<string, unknown>[] = [];
+  for (const id of COUNTS_ITSELF_IN_CONTENT) install(id, (args) => void seen.push(args));
+  await run_content_invocation({ id: "find.next", args: {}, count: 3 }, "repeat");
+  await run_content_invocation({ id: "find.next", args: {}, count: 1 }, "repeat");
+  await run_content_invocation({ id: "find.prev", args: {} }, "repeat");
+  // The router's own message carries the count in the args and none beside them: no second repeat, whatever rule the step has.
+  await run_content_invocation({ id: "find.next", args: { count: 3 } }, "repeat");
+  await run_in_order([{ id: "find.next", args: { count: 4 } }]);
+  assert.deepEqual(seen, [{ count: 3 }, {}, {}, { count: 3 }, { count: 4 }]);
+});
+
+test("the content list of commands that count themselves is the registry's", async () => {
+  await import("../../src/background/command_modules.ts");
+  const { registry } = await import("../../src/shared/registry/builtin.ts");
+  const own = registry.list().filter((command) => command.runs_in === "content" && command.counts_itself).map((command) => command.id);
+  assert.deepEqual([...COUNTS_ITSELF_IN_CONTENT].sort(), own.sort());
 });
 
 test("a list of steps runs one after another and stops at failed or cancelled", async () => {

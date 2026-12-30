@@ -51,12 +51,14 @@ test("clipboard and page keys land in their group in every mode, as a step, a la
       'zr = ":open @clipboard"',
       "[insert]",
       '"<C-p>" = "text.edit_external"',
+      "[vim]",
+      '"<C-p>" = "text.edit_external"',
     ].join("\n"),
   });
   const got = runs(reach, "clipboard_or_page");
   assert.deepEqual(got.map((line) => line.split(" | ").slice(0, 2).join(" | ")).sort(), ["zc | normal mode", "zk | normal mode", "zo | normal mode", "zp | normal mode", "zq | normal mode", "zr | normal mode"]);
   for (const key of ["zo", "zr"]) assert.ok(got.some((line) => line.startsWith(`${key} |`) && line.includes("@clipboard")), key);
-  assert.deepEqual(runs(reach, "host").map((line) => line.split(" | ").slice(0, 2).join(" | ")), ["<C-p> | insert mode"]);
+  assert.deepEqual(runs(reach, "host").map((line) => line.split(" | ").slice(0, 2).join(" | ")), ["<C-p> | insert mode", "<C-p> | Vim editing"]);
 });
 
 test("a prompt that starts from the clipboard is listed with the clipboard in its text", () => {
@@ -256,4 +258,11 @@ test("a site bind's choice list is walked, so a key press or host verb inside an
   });
   assert.deepEqual(runs(reach, "clipboard_or_page").map((line) => line.split(" | ").slice(0, 2).join(" | ")), ["zc | site a.test"]);
   assert.deepEqual(reach.keys.host.rows.map((row) => row.keys), ["zn"]);
+});
+
+test('a vim key that names the clipboard register, as + or as *, is listed with the clipboard keys', () => {
+  const plain = reach_of({ "keymap.toml": '[vim]\nzy = "vim.operator --operator=yank --register=a"\n' });
+  const starred = reach_of({ "keymap.toml": '[vim]\nzy = "vim.operator --operator=yank --register=*"\nzp = "vim.put --register=+"\n' });
+  assert.deepEqual(plain.keys.clipboard_or_page.rows.map((row) => row.keys), []);
+  assert.deepEqual(starred.keys.clipboard_or_page.rows.map((row) => row.keys).sort(), ["zp", "zy"]);
 });

@@ -14,8 +14,9 @@
     }
     return;
   }
-  if (typeof core.register_kind !== "function") {
-    core.log_once("the core has no register_kind, so the pane feature stays off");
+  const missing = ["register_kind", "end_focus_turn"].find((name) => typeof core[name] !== "function");
+  if (missing) {
+    core.log_once(`the core has no ${missing}, so the pane feature stays off`);
     return;
   }
   // In the sandbox an error goes on to the core's `adopt`, which turns the module off for the session.
@@ -923,7 +924,7 @@
       // A prompt over the page takes the focus, as it does when Firefox switches to its tab: keys typed next go to the prompt and not to the page behind it.
       const shown = tab.linkedBrowser?.hasAttribute?.("tabDialogShowing") === true ? tab.linkedBrowser.tabDialogBox : tab.linkedBrowser;
       if (!has_function(shown, "focus")) return refuse(NOT_SUPPORTED);
-      core.locked_page_rule?.()?.leave_panel?.(tab.ownerDocument?.defaultView);
+      core.end_focus_turn(tab.ownerDocument?.defaultView);
       shown.focus();
       return done();
     }

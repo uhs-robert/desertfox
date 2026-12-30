@@ -23,3 +23,5 @@ user_pref("browser.urlbar.autoFill", false);
 user_pref("privacy.userContext.enabled", true);
 // The nested session runs no notification server, so the system backend drops every notification, and the refusal cases read none. Firefox's own alerts keep them.
 user_pref("alerts.useSystemBackend", false);
+// Firefox's password popup on a password box takes the first Escape, which then never reaches the page.
+user_pref("signon.rememberSignons", false);

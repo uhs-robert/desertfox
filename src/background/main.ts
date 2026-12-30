@@ -4,6 +4,7 @@ import type { Handlers } from "./message_table.ts";
 import { page_handlers } from "./page_messages.ts";
 import { content_handlers } from "./content_messages.ts";
 import { best_effort, ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { charwise } from "../shared/register_names.ts";
 import type { BackgroundToContent, DevtoolsHello, FocusedFrameMode, ToBackground } from "../shared/messages/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { effective_settings } from "../shared/config.ts";
@@ -41,7 +42,8 @@ import { wire_private_cleanup } from "./store_turns.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_register_store } from "./register_store.ts";
-import { in_browser_is_other_addon_page } from "./text_origin.ts";
+import { create_vim_field, vim_field_handlers } from "./vim_field.ts";
+import { in_browser_is_other_addon_page, other_addon_origin_of } from "./text_origin.ts";
 import { create_repeat_memory } from "./repeat_memory.ts";
 import { create_step_recorder } from "./record_step.ts";
 import type { RecordStep } from "./record_step.ts";
@@ -71,17 +73,19 @@ import { create_register_read, create_run_without_page, read_module_headings } f
 import { create_workspaces_read } from "./browser_module_workspaces.ts";
 import { read_addon_panels } from "./browser_module_addon_panels.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
+import { create_mode_without_page } from "./browser_module_mode_line.ts";
 import { create_page_position } from "./browser_module_positions.ts";
-import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
 import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import { shown_keymap } from "../shared/window_table.ts";
 import { ask_chapters } from "./chapter_list.ts";
-import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { bundle_loader, has_content_script, notify, reach_bar_toasts, reach_chat_pages, reach_locked_tabs, send_to_chat_pages, reach_snapshot_settled, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { surface_frame_of } from "./surfaces.ts";
+import { create_chat_page } from "./chat_page.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { browser_strip_drop_deps, create_strip_drop } from "./strip_drop.ts";
 import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
@@ -91,6 +95,8 @@ import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_li
 import { HINT_LINE_WORD, locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
+import type { StoredTheme } from "../shared/theme/apply.ts";
+import { resolve_placement } from "../shared/ui_style_placement.ts";
 import { create_global_mark_jump } from "./global_mark_jump.ts";
 import { browser_jump_store } from "./jump_store.ts";
 import { create_jump_step } from "./jump_step.ts";
@@ -162,11 +168,19 @@ const cmdline_panel = create_cmdline_panel({
   extension_id: browser.runtime.id,
   page_url: browser.runtime.getURL("cmdline.html"),
   is_other_addon_page: in_browser_is_other_addon_page,
+  addon_origin_of: (address) => other_addon_origin_of(address, browser.runtime.getURL("")),
   get_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index, cookieStoreId: tab.cookieStoreId };
   },
   call: (kind, args) => browser_module_call.call(kind, args),
+  read_place: async () => {
+    const theme = (await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY] as StoredTheme | undefined;
+    return resolve_placement(theme?.cmdline_position, theme?.ui_style?.name);
+  },
+  module_takes_place: async () => has_hello_feature(await read_module_hello(), "cmdline_place"),
+  module_keeps_escape: async () => has_hello_feature(await read_module_hello(), "cmdline_escape"),
+  module_holds_keys: async () => has_hello_feature(await read_module_hello(), "cmdline_keys"),
   open_line: async (tab, frame_id, mode) => {
     await get_config();
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
@@ -185,7 +199,8 @@ const module_notice = create_module_notice({
 });
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));
 const run_line_hints = create_line_hints({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args), start: (start, chosen) => chrome_hints.start_line(start, chosen) });
-const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
+const run_mode_line = create_mode_without_page({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args) });
+const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? (await run_line_hints(command_id, args, tab_id, from_panel)) ?? run_mode_line(command_id, args, tab_id, from_panel) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
   watch_page_ready({ get_tab: (id) => ignore_refusal(browser.tabs.get(id)), on_updated: browser.tabs.onUpdated, on_removed: browser.tabs.onRemoved, has_content_script, set_timer: (callback, ms) => setTimeout(callback, ms), clear_timer: (timer) => clearTimeout(timer as number) }, tab_id);
@@ -285,7 +300,7 @@ const cmdline = create_cmdline_service({
   page_config: async () => {
     const config = await get_config();
     const settings = effective_settings(config.settings);
-    return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets };
+    return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets, vim_on_escape: settings.vim_on_escape };
   },
   key_text: async (mode) => line_key_text(await listed_keymap(), registry.list().map(command_meta), mode),
   list_modes: async () => line_list_modes(await listed_keymap()),
@@ -373,7 +388,7 @@ const hint_frames = create_hint_frames({
   parked_frame: (tab_id) => tab_modes.parked_frame(tab_id),
   unpark: async (tab_id, frame_id) => {
     const unparked = await tab_modes.unpark(tab_id, frame_id);
-    if (unparked) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(unparked.child_mode === undefined ? {} : { mode: unparked.child_mode, frame_id: unparked.child_frame }) } satisfies FocusedFrameMode, { frameId: 0 }));
+    if (unparked) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(unparked.child_mode === undefined ? {} : { mode: unparked.child_mode, ...(unparked.child_badge && { badge: unparked.child_badge }), frame_id: unparked.child_frame }) } satisfies FocusedFrameMode, { frameId: 0 }));
   },
 });
 const toolbar = create_toolbar({
@@ -408,6 +423,25 @@ const browser_module_rpc = create_browser_module_rpc({
   surfaces_ended: (surfaces) => void browser_module.forget_surfaces(surfaces).catch(warn_and_go("browser_module.forget_surfaces")),
 });
 reach_locked_tabs(browser_module_rpc);
+// The AI chatbot's page: a web page in no tab, which the module finds and loads bundles into. Built before the module, which asks it which surfaces are live.
+const chat_page = create_chat_page({
+  session: browser.storage.session,
+  own_id: browser.runtime.id,
+  is_on: () => pages_setting_on(browser.storage.local),
+  is_matched: module_is_matched,
+  read_hello: read_module_hello,
+  call: (kind, args, answer_ms) => browser_module_call.call(kind, args, answer_ms),
+  active_tab: async (window_id) => (await ignore_refusal(browser.tabs.query({ windowId: window_id, active: true })))?.[0],
+  // The bundled types omit `documentId`. A document that left rejects the send.
+  send_to_document: (tab_id, document_id, message) => browser.tabs.sendMessage(tab_id, message as BackgroundToContent, { documentId: document_id } as unknown as { frameId: number }),
+  notify: (text) => notify({ id: "chat_page", message: text }),
+  surfaces_ended: (surfaces) => void browser_module.forget_surfaces(surfaces).catch(warn_and_go("browser_module.forget_surfaces")),
+  now: Date.now,
+});
+reach_chat_pages(chat_page);
+void chat_page.reset().catch(warn_and_go("chat_page.reset"));
+browser.windows.onRemoved.addListener((window_id) => void chat_page.window_removed(window_id).catch(warn_and_go("chat_page.window_removed")));
+reach_snapshot_settled(browser_module_rpc.settled);
 browser.storage.onChanged.addListener((changes, area) => browser_module_rpc.storage_changed(changes, area));
 // A locked tab's lock ends on the module's `page_gone`, not on a load event: Firefox reports a second load for a PDF that stays.
 browser.tabs.onUpdated.addListener((tab_id, change) => {
@@ -451,16 +485,38 @@ const macro_steps = create_macro_steps({
   record: (steps, { incognito, url }) => browser_macro_recorder.record_page(steps, { ok: true }, { is_private: incognito, from_addon: in_browser_is_other_addon_page(url) }),
   now: Date.now,
 });
+// Vim mode in a search box of the history or bookmarks sidebar. Its session lives in `storage.session` and holds the box's text, so each way a session can end drops it: the module's `vim_field.end`, the window's close, the last private window's close, the setting going off and ten minutes with no key.
+const vim_field = create_vim_field({
+  session: () => browser.storage.session,
+  keymap: () => stored_keymap(browser.storage.local),
+  registers: browser_register_store,
+  tab_window: async (tab_id) => {
+    const tab = await browser.tabs.get(tab_id);
+    return { window_id: tab.windowId!, is_private: tab.incognito };
+  },
+  now: Date.now,
+});
+// A clean-up that dropped a session's text also takes it out of the answers in the message list.
+const scrub_after_vim_field = (label: string, dropped: Promise<boolean>): void => void dropped.then((went) => went && browser_module.scrub_answers()).catch(warn_and_go(label));
+browser.windows.onRemoved.addListener((window_id) => {
+  scrub_after_vim_field("vim_field.window_removed", vim_field.window_removed(window_id));
+  scrub_after_vim_field("vim_field.clear_private_without_window", vim_field.clear_private_without_window(has_private_window));
+});
+scrub_after_vim_field("vim_field.drop_idle", vim_field.drop_idle());
+setInterval(() => scrub_after_vim_field("vim_field.drop_idle", vim_field.drop_idle()), 60_000);
 const browser_module = create_browser_module({
   session: browser.storage.session,
   is_on: () => module_setting_on(browser.storage.local),
   read_bar_config: () => read_bar_config(browser.storage.local),
   read_theme: async () => (await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY],
-  on_bar_change: () => void browser.tabs.query({}).then((tabs) => tabs.forEach((tab) => tab.id === undefined || void best_effort(send_to_tab(tab.id, { type: "tree_updated" })))).catch(warn_and_go("browser_module.on_bar_change")),
+  on_bar_change: () => {
+    void browser.tabs.query({}).then((tabs) => tabs.forEach((tab) => tab.id === undefined || void best_effort(send_to_tab(tab.id, { type: "tree_updated" })))).catch(warn_and_go("browser_module.on_bar_change"));
+    void send_to_chat_pages({ type: "tree_updated" });
+  },
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, page_position: page_position_handler, "workspaces.read": create_workspaces_read({ tab_of: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)), rows: (window_id) => browser_workspaces.rows(window_id), now: Date.now }), "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, ...vim_field_handlers(vim_field), page_position: page_position_handler, "workspaces.read": create_workspaces_read({ tab_of: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)), rows: (window_id) => browser_workspaces.rows(window_id), now: Date.now }), "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
     const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";
@@ -491,6 +547,7 @@ const browser_module = create_browser_module({
     browser_module_call.hear(reply);
   },
   on_status: (status) => {
+    if (status === undefined) scrub_after_vim_field("vim_field.clear", vim_field.clear());
     browser_module_call.status_changed(status);
     void module_notice.status_changed(status).catch(warn_and_go("browser_module_notice.status_changed"));
     void browser_module_rpc.module_status_changed(status)?.catch(warn_and_go("browser_module_rpc.module_status_changed"));
@@ -498,9 +555,11 @@ const browser_module = create_browser_module({
   // A web page's yank never raises a desktop notification, so a module notice that no page or bar can show is dropped.
   show_notice: (tab_id, id, text, kind) => show_toast_on_tab({ tab_id }, id, text, kind, { desktop_fallback: false }),
   tab_exists: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id))) !== undefined,
-  is_live_surface: (surface) => browser_module_rpc.is_live_surface(surface_frame_of(surface)),
+  refuse_late_key: async (refusal) => router_deps.show_refusal((await router_deps.active_tab())?.tab_id, refusal),
+  is_live_surface: async (surface) => (await chat_page.owns(surface_frame_of(surface))) || browser_module_rpc.is_live_surface(surface_frame_of(surface)),
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
+  read_vim_on_escape: () => stored_setting_on(browser.storage.local, "vim_on_escape"),
   read_keymap: () => stored_keymap(browser.storage.local),
   read_recording: async () => (await browser_macro_recorder.register_of(false)) !== undefined || (await browser_macro_recorder.register_of(true)) !== undefined,
   read_recording_in: async (is_private) => (await browser_macro_recorder.register_of(is_private)) !== undefined,
@@ -602,7 +661,7 @@ const external_editor = create_external_editor({
   session: browser.storage.session,
   client: native_host,
   send_done: send_editor_done,
-  save_text: browser_register_store.write,
+  save_text: (register, text, origin) => browser_register_store.write(register, charwise(text), origin),
   toast: (tab_id, frame_id, message) => show_toast_on_tab({ tab_id, frame_id }, "text.edit_external", message, "error"),
   tab_exists: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)).then((tab) => tab !== undefined),
   private_window_open: has_private_window,
@@ -635,7 +694,7 @@ const handlers = {
   ...page_handlers({ get_config, settings_messages, keymap_messages, engine_messages, alias_messages, theme_messages, quickmark_messages, font_names, toolbar, change_site_keys_in_file, change_site_rule_in_file, preview_config_import, import_config, read_keymap_state, read_engine_state, remove_snippet, save_config_file, choose_host_start, reload_config }),
   ...content_handlers({ get_config, get_search_engine_names, snippets, is_own_page, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, find_scan, external_editor, editor_ext_for, jump_step, jump_leave, global_mark_jump, cmdline, complete_items, inspect_relay, open_help, repeat_memory, frame_cue, router, router_deps, media_quality, browser_module, is_locked_tab: browser_module_rpc.is_locked_tab, cmdline_panel, context_menu_pick: { read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args) } }),
 } satisfies Handlers<keyof ToBackground>;
-browser.runtime.onMessage.addListener(dispatch(handlers, is_own_page));
+browser.runtime.onMessage.addListener(chat_page.listener(dispatch(handlers, is_own_page)));
 // A locked page is never an extension page, whatever its message says.
 const locked_page_dispatch = dispatch(handlers, () => false);
 
@@ -679,6 +738,7 @@ browser.tabs.onRemoved.addListener((tab_id) => void jump_leave.forget(tab_id).ca
 browser.windows.onRemoved.addListener((window_id) => void browser_jump_store.forget_window(window_id).catch(warn_and_go("browser_jump_store.forget_window")));
 browser.windows.onRemoved.addListener(() => void repeat_memory.clear_private_without_window().catch(warn_and_go("repeat_memory.clear_private_without_window")));
 void browser_register_store.drop_unnamed_from_disk().catch(warn_and_go("browser_register_store.drop_unnamed_from_disk"));
+void browser_register_store.kind_migrated().catch(warn_and_go("browser_register_store.kind_migrated"));
 wire_private_cleanup([browser_register_store, browser_mark_store, browser_jump_store, browser_quickmark_store, browser_macro_recorder, browser_last_played, site_zoom], browser.windows);
 
 // The Worker fills its history at once. The listeners are top level, so a future event page gets the events on wake.

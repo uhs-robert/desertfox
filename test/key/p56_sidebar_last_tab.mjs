@@ -110,7 +110,8 @@ export async function run_cases(context) {
     await background(`browser.tabs.executeScript(${tab_id}, { code: ${JSON.stringify(script)} }).then(() => true)`);
     await press_keys("g", "-k", "Escape");
     await barrier("p56lt_q2");
-    const in_question = (code) => in_window(window_id, `const dialog = [...win.document.querySelectorAll("browser.dialogFrame")].map((frame) => frame.contentDocument?.getElementById("commonDialog")).find((each) => each?.getButton); if (!dialog) return false; ${code}`);
+    // A question still loading has no buttons yet, and `getButton` would throw.
+    const in_question = (code) => in_window(window_id, `const dialog = [...win.document.querySelectorAll("browser.dialogFrame")].map((frame) => frame.contentDocument?.getElementById("commonDialog")).find((each) => each?.getButton && each.ownerDocument.readyState === "complete"); if (!dialog) return false; ${code}`);
     await focus_strip(window_id);
     await press_keys("x");
     await poll_until("the question", () => in_question("return true;"));

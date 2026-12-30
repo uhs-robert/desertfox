@@ -12,7 +12,7 @@ globals.innerWidth = 800;
 globals.getComputedStyle = (element: { visibility?: string }) => ({ visibility: element.visibility ?? "visible" });
 const { focus_first_input } = await import("../../src/content/page/focus_input.ts");
 
-type Fake = { name: string; tag: "input" | "textarea" | "div" | "select" | "button"; type?: string; editable?: boolean; disabled?: boolean; top?: number; height?: number; visibility?: string };
+type Fake = { name: string; tag: "input" | "textarea" | "div" | "select" | "button"; type?: string; editable?: boolean; disabled?: boolean; top?: number; height?: number; visibility?: string; editor?: { top: number; height: number } };
 
 type FakeFrame = { top: number; height: number; fields?: Fake[] };
 
@@ -29,6 +29,11 @@ function run_gi(fakes: Fake[], frames: FakeFrame[] = []): string | undefined {
       getBoundingClientRect: () => ({ top: fake.top ?? 100, bottom: (fake.top ?? 100) + (fake.height ?? 20), left: 10, right: 110, width: 100, height: fake.height ?? 20 }),
       focus: () => void (focused = fake.name),
     });
+    // The hidden input of a code editor: no box of its own, and the editor root answers for it.
+    if (fake.editor) {
+      const root_box = { top: fake.editor.top, bottom: fake.editor.top + fake.editor.height, left: 10, right: 410, width: 400, height: fake.editor.height };
+      Object.assign(element, { localName: "textarea", matches: () => true, closest: () => ({ getBoundingClientRect: () => root_box }), getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) });
+    }
     return element;
   };
   const elements = fakes.map(to_element);
@@ -87,4 +92,21 @@ test("gi does not reach into a full-size frame that is scrolled out of view", ()
 test("gi does not reach into a frame the user can see", () => {
   const shown_frame: FakeFrame = { top: 100, height: 200, fields: [{ name: "shown_frame_field", tag: "input" }] };
   assert.throws(() => run_gi([], [shown_frame]), /No text field on this page/);
+});
+
+// Monaco keeps its hidden input at 0 by 0, so the box of the editor decides.
+const monaco: Fake = { name: "editor", tag: "textarea", editor: { top: 100, height: 200 } };
+
+test("gi focuses a code editor that is alone on the page", () => {
+  assert.equal(run_gi([monaco]), "editor");
+});
+
+test("gi takes the editor when it comes before an ordinary field, and the field when it comes first", () => {
+  assert.equal(run_gi([monaco, { name: "after", tag: "input" }]), "editor");
+  assert.equal(run_gi([{ name: "before", tag: "input" }, monaco]), "before");
+});
+
+test("gi skips an editor that is scrolled out of view or has no box", () => {
+  assert.equal(run_gi([{ ...monaco, editor: { top: -500, height: 200 } }, { name: "shown", tag: "input" }]), "shown");
+  assert.equal(run_gi([{ ...monaco, editor: { top: 100, height: 0 } }, { name: "shown", tag: "input" }]), "shown");
 });
