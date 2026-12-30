@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beats } from "./demo_beats.mjs";
-import { FRAME, FRAME_RATE, STRIP_STYLE, caption_filter, end_card_source, overlay_filter } from "./demo_post.mjs";
+import { FRAME, FRAME_RATE, caption_filter, end_card_source, overlay_filter, strip_style_of } from "./demo_post.mjs";
 
 const CUTS = [{ name: "main", short: false }, { name: "short", short: true }];
 // The one shot a take may lack as a whole, when the browser module does not install in the filming session.
@@ -40,7 +40,7 @@ function kept_spans(filmed, rows, short) {
     if (beat.start_s < previous_end_s - SAME_EDGE_S) throw new Error(`the take filmed "${row.name}" out of order`);
     previous_end_s = beat.end_s;
     const end_s = row.name.endsWith("_hold") ? Math.min(beat.end_s, beat.start_s + row.end_s - row.start_s) : beat.end_s;
-    return { start_s: beat.start_s, end_s, caption: row.caption };
+    return { name: row.name, shot: row.shot, start_s: beat.start_s, end_s, caption: row.caption };
   });
 }
 
@@ -53,13 +53,13 @@ export function plan_cut({ key_presses, beats: filmed }, rows, { short }) {
     const length_s = span.end_s - span.start_s;
     const run = runs.at(-1);
     const joins = run && Math.abs(run.end_s - span.start_s) < SAME_EDGE_S;
-    const presses = key_presses.filter((press) => press.at_s >= span.start_s && press.at_s < span.end_s).map((press) => ({ label: press.label, at_s: press.at_s - span.start_s + at_s }));
+    const presses = key_presses.filter((press) => press.at_s >= span.start_s && press.at_s < span.end_s).map((press) => ({ label: press.label, beat: span.name, at_s: press.at_s - span.start_s + at_s }));
     if (joins) {
       run.end_s = span.end_s;
       run.key_presses.push(...presses);
       run.cut_end_s += length_s;
     } else {
-      runs.push({ start_s: span.start_s, end_s: span.end_s, cut_end_s: at_s + length_s, key_presses: presses });
+      runs.push({ shot: span.shot, start_s: span.start_s, end_s: span.end_s, cut_end_s: at_s + length_s, key_presses: presses });
     }
     const caption = captions.at(-1);
     if (span.caption && caption?.text === span.caption && Math.abs(caption.end_s - at_s) < SAME_EDGE_S) caption.end_s += length_s;
@@ -76,7 +76,7 @@ export function cut_filter({ runs, captions, end_card }, work_dir, file_prefix =
   const source = `[0:v]fps=${FRAME_RATE},scale=${FRAME.width}:${FRAME.height}:force_original_aspect_ratio=increase,crop=${FRAME.width}:${FRAME.height},setsar=1,format=yuv420p,split=${runs.length}${runs.map((_, index) => `[s${index}]`).join("")}`;
   const trims = runs.map((run, index) => `[s${index}]trim=start=${run.start_s.toFixed(3)}:end=${run.end_s.toFixed(3)},setpts=PTS-STARTPTS[v${index}]`);
   const drawn = [
-    ...runs.map((run, index) => overlay_filter(run.key_presses, work_dir, `${file_prefix}run_${index}_`, { ...STRIP_STYLE, end_s: run.cut_end_s })),
+    ...runs.map((run, index) => overlay_filter(run.key_presses, work_dir, `${file_prefix}run_${index}_`, { ...strip_style_of(run.shot), end_s: run.cut_end_s })),
     caption_filter(captions, work_dir, file_prefix),
   ].filter(Boolean).join(",") || "null";
   const joined = `${runs.map((_, index) => `[v${index}]`).join("")}concat=n=${runs.length}:v=1:a=0,${drawn}[body]`;

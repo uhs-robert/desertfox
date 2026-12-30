@@ -42,7 +42,7 @@ test("the main cut keeps every beat whole but cuts a hold to its target length",
 
 test("the short cut keeps the rows marked for it and moves their keys and captions", () => {
   const plan = plan_cut(take(), ROWS, { short: true });
-  assert.deepEqual(plan.runs.flatMap((run: { key_presses: Press[] }) => run.key_presses), [{ label: "l", at_s: 1 }, { label: "Esc", at_s: 4 }]);
+  assert.deepEqual(plan.runs.flatMap((run: { key_presses: Press[] }) => run.key_presses), [{ label: "l", beat: "opener_walk", at_s: 1 }, { label: "Esc", beat: "vim_escape", at_s: 4 }]);
   assert.deepEqual(plan.captions, [{ text: "Move it", start_s: 0, end_s: 3 }, { text: "Vim", start_s: 3, end_s: 6 }]);
 });
 

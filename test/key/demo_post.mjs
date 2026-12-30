@@ -25,20 +25,23 @@ function drawtext(text, text_path, options) {
 // The span is half open, so no frame draws two texts over each other.
 const during = (start_s, stop_s) => `enable='gte(t,${start_s.toFixed(2)})*lt(t,${stop_s.toFixed(2)})'`;
 
-// One drawtext per press, by default in the top right corner under the toolbar. No press stays past end_s.
+// One drawtext per press, by default in the top right corner under the toolbar. No press stays past end_s. Presses that name a beat share the strip only with that beat's own, so an Esc does not trail the letters typed before it.
 export function overlay_filter(key_presses, stage_dir, file_prefix = "", { font_size = 26, x = "w-tw-28", y = "104", end_s = Infinity } = {}) {
   return key_presses.map((press, index) => {
     const stop_s = Math.min(key_presses[index + 1]?.at_s ?? Infinity, press.at_s + OVERLAY_HOLD_S, end_s);
-    const recent = key_presses.slice(0, index + 1).filter((earlier) => press.at_s - earlier.at_s <= OVERLAY_HOLD_S).slice(-OVERLAY_KEYS_SHOWN);
+    const recent = key_presses.slice(0, index + 1).filter((earlier) => earlier.beat === press.beat && press.at_s - earlier.at_s <= OVERLAY_HOLD_S).slice(-OVERLAY_KEYS_SHOWN);
     return drawtext(recent.map((earlier) => earlier.label).join(" "), join(stage_dir, `${file_prefix}overlay_${index}.txt`), `fontfile=${MONO_FONT}:fontsize=${font_size}:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=${x}:y=${y}:${during(press.at_s, stop_s)}`);
   }).join(",");
 }
 
 // The launch video's strip sits at the bottom centre, clear of the hint labels. y_align=font keeps the baseline still while the letters change.
-export const STRIP_STYLE = { font_size: 34, x: "(w-tw)/2", y: "h-84:y_align=font" };
+const STRIP_STYLE = { font_size: 34, x: "(w-tw)/2", y: "h-84:y_align=font" };
+// Two shots have something at the bottom centre: the which-key panel of the opener, which leaves the left free, and the addresses of the tab list, which leave the right free.
+const STRIP_X_OF_SHOT = { opener: "w/5-tw/2", tabs: "3*w/4-tw/2" };
+export const strip_style_of = (shot) => ({ ...STRIP_STYLE, x: STRIP_X_OF_SHOT[shot] ?? STRIP_STYLE.x });
 
 export function caption_filter(captions, stage_dir, file_prefix = "") {
-  return captions.map(({ text, start_s, end_s }, index) => drawtext(text, join(stage_dir, `${file_prefix}caption_${index}.txt`), `fontfile=${BOLD_FONT}:fontsize=32:fontcolor=white:box=1:boxcolor=black@0.8:boxborderw=14:x=(w-tw)/2:y=104:y_align=font:${during(start_s, end_s)}`)).join(",");
+  return captions.map(({ text, start_s, end_s }, index) => drawtext(text, join(stage_dir, `${file_prefix}caption_${index}.txt`), `fontfile=${BOLD_FONT}:fontsize=32:fontcolor=white:box=1:boxcolor=black@0.8:boxborderw=9:x=(w-tw)/2:y=98:y_align=font:${during(start_s, end_s)}`)).join(",");
 }
 
 // A whole filtergraph source. The caption "Name: promise" gives the card its two top lines.

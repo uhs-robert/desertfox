@@ -125,6 +125,12 @@ async function play_take(context, server) {
     await kit.set_dark_mode();
     // set_dark_mode reaches web pages only. This darkens the toolbar, about:addons and the settings.
     await chrome(`Services.prefs.setIntPref("ui.systemUsesDarkTheme", 1)`);
+    // The filming machine's own policy file would put "Your browser is being managed" over the settings.
+    await chrome(`(async () => {
+      const sheets = Components.classes["@mozilla.org/content/style-sheet-service;1"].getService(Components.interfaces.nsIStyleSheetService);
+      const css = "#policies-container-content { display: none !important; }";
+      sheets.loadAndRegisterSheet(Services.io.newURI("data:text/css," + encodeURIComponent(css)), sheets.USER_SHEET);
+    })()`);
     // about:addons opens on the list of extensions, with none of Mozilla's recommendations.
     for (const [kind, pref, value] of [["Char", "extensions.ui.lastCategory", "addons://list/extension"], ["Bool", "extensions.getAddons.showPane", false], ["Bool", "extensions.htmlaboutaddons.recommendations.enabled", false]]) {
       await chrome(`Services.prefs.set${kind}Pref(${JSON.stringify(pref)}, ${JSON.stringify(value)})`);
@@ -183,6 +189,20 @@ async function play_take(context, server) {
     await poll_until("the image results", async () => await in_active_tab(`document.querySelectorAll("button.image-result").length > 8`).catch(() => false), { timeout_ms: 30000 });
     await poll_until("item mode to start by itself", async () => (await kit.item_badge()) === "ITEM", { timeout_ms: 15000 });
     await plain_sleep(2000);
+    // Brave's notice about its usage metrics slides in over the second row of tiles. It does not always come.
+    await poll_until("Brave's notice", () => in_active_tab(`(() => {
+      const text = [...document.querySelectorAll("body *")].findLast((element) => element.checkVisibility() && element.textContent.includes("private usage metrics"));
+      for (let box = text; box && box.getBoundingClientRect().height < 200; box = box.parentElement) {
+        const close = box.querySelector("button");
+        if (!close) continue;
+        close.click();
+        return true;
+      }
+      return false;
+    })()`), { timeout_ms: 5000, expected_timeout: true }).catch(() => console.log("Brave showed no notice"));
+    // The box shows from the first move on, and the shot opens with it on the first tile.
+    await press_keys("l");
+    await plain_sleep(1000);
     await play("grid_start_hold");
     await play("grid_walk", (ends_at_ms) => walk(letters("lljh"), ends_at_ms));
     await play("grid_walk_more", (ends_at_ms) => walk(letters("kl"), ends_at_ms));
@@ -223,6 +243,8 @@ async function play_take(context, server) {
     };
     const addon_link = `addon-card[addon-id="${DEMO_ADDONS[0].id}"] .addon-name-link`;
 
+    // Firefox shows its own pages blank while they load, for longer the first time, so each loads once off camera.
+    for (const address of ["about:preferences", "about:addons"]) await steps.open_tab(address);
     await open_tabs([server.url_of(TAB_PATHS.at(-1))]);
     await wait_ready();
     await play("pages_addons", () => open_page(",fa", "about:addons", addon_link));

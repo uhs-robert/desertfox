@@ -9,8 +9,8 @@ const COLUMN_GAP_PX = 28;
 const COLUMN_PITCH_PX = 4 * GRAB_STEP_PX;
 const CARD_GAP_PX = 12;
 
-// `vim_on_escape` lets a plain Esc start Vim editing.
-export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\ngrab_step_px = ${GRAB_STEP_PX}\n`;
+// `vim_on_escape` lets a plain Esc start Vim editing. The browser module would move the mode badge from the page into a bar of its own, which most users never see, so `browser_bar` is off. Panels and hint letters at their own size are too small to read in a 1280 px video on a phone.
+export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\nbrowser_bar = false\nfont_scale = 130\ngrab_step_px = ${GRAB_STEP_PX}\n`;
 // The shipped keymap names neither group, and which-key would show both without a name.
 export const DEMO_KEYMAP = `[group_names]\n";g" = "Grab and drop"\n";G" = "Grab and move"\n`;
 
