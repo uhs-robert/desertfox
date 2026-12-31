@@ -9,7 +9,7 @@ import { module_steps } from "./browser_module_steps.mjs";
 import { BROWSER, SCALE } from "./demo_band.mjs";
 import { beats } from "./demo_beats.mjs";
 import { OPEN_BOARD_LINK, STEPS_TO_NEXT_COLUMN, TASK_CARD, TASK_TARGET, TASK_TITLE, TASK_TITLE_AFTER } from "./demo_board.mjs";
-import { ARTICLE_URL, DEMO_ADDONS, DEMO_KEYMAP, DEMO_SETTINGS, LIST_FIELD, LIST_ITEMS, LIST_URL, POPUP_SWITCH, PROJECT_URL, start_demo_server, TAB_URLS, write_demo_addons } from "./demo_fixtures.mjs";
+import { ARTICLE_URL, DEMO_ADDONS, DEMO_CSS, DEMO_KEYMAP, DEMO_SETTINGS, LIST_FIELD, LIST_ITEMS, LIST_URL, POPUP_SWITCH, PROJECT_URL, start_demo_server, TAB_URLS, write_demo_addons } from "./demo_fixtures.mjs";
 import * as scenes from "./demo_scenes.mjs";
 import { create_kit, float_window, hide_debug_stripes, write_demo_config } from "./demo_scenes.mjs";
 import { evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
@@ -28,7 +28,7 @@ const SETTINGS_SECTION = "#category-tabs-browsing";
 const SECTION_CONTROL = "#ctrlTabRecentlyUsedOrder";
 const TABS_TO_CLOSE = 3;
 const RANGE_SIZE = 3;
-const LOOKS_FONT_SCALE = 97;
+const LOOKS_FONT_SCALE = 103;
 const COLORSCHEME = "gruvbox";
 const DEFAULT_COLORSCHEME = "oasis_moonlight";
 // The ids Firefox gives the two toolbar buttons (makeWidgetId in ExtensionCommon.sys.mjs).
@@ -210,6 +210,7 @@ async function play_take(context, server, theme) {
   async function setup() {
     const config_dir = write_demo_config(kit, DEMO_SETTINGS);
     writeFileSync(join(config_dir, "keymap.toml"), DEMO_KEYMAP);
+    writeFileSync(join(config_dir, "style.css"), DEMO_CSS);
     if (process.env.DEMO_THEME_DIR) await copy_theme();
     await reach_demo_server();
     // Everything in the browser is drawn larger, so the film needs no scaling and its text stays sharp.
@@ -222,6 +223,11 @@ async function play_take(context, server, theme) {
       const sheets = Components.classes["@mozilla.org/content/style-sheet-service;1"].getService(Components.interfaces.nsIStyleSheetService);
       const css = "#policies-container-content { display: none !important; }";
       sheets.loadAndRegisterSheet(Services.io.newURI("data:text/css," + encodeURIComponent(css)), sheets.USER_SHEET);
+    })()`);
+    // Locked, this pref takes the "Firefox isn't your default" card out of the settings.
+    await chrome(`(async () => {
+      Services.prefs.getDefaultBranch("").setBoolPref("pref.general.disable_button.default_browser", true);
+      Services.prefs.lockPref("pref.general.disable_button.default_browser");
     })()`);
     // about:addons opens on the list of extensions, with none of Mozilla's recommendations.
     for (const [kind, pref, value] of [["Char", "extensions.ui.lastCategory", "addons://list/extension"], ["Bool", "extensions.getAddons.showPane", false], ["Bool", "extensions.htmlaboutaddons.recommendations.enabled", false]]) {

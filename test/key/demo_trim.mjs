@@ -101,9 +101,11 @@ function run_tool(tool, args) {
   return result.stdout;
 }
 
+const length_of = (path) => Number(run_tool("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).trim());
+
 function main(dir) {
   const film_path = join(dir, "take.mkv");
-  const film_length_s = Number(run_tool("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", film_path]).trim());
+  const film_length_s = length_of(film_path);
   const film = JSON.parse(readFileSync(join(dir, "film.json"), "utf8"));
   const take = shift_clock(film, film_length_s);
   // A take of some clips (DEMO_CLIPS) gives cuts of those alone.
@@ -122,6 +124,8 @@ function main(dir) {
       const inputs = ["-i", film_copy, "-framerate", String(FRAME_RATE), "-i", band_pattern, "-framerate", String(FRAME_RATE), "-i", card_path];
       // Few threads: a key test can run beside this.
       run_tool("ffmpeg", ["-y", "-v", "error", "-filter_complex_threads", "2", ...inputs, "-filter_complex", cut_filter(plan), "-map", "[out]", "-c:v", "libx264", "-threads", "4", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", out_path]);
+      const cut_length_s = length_of(out_path);
+      if (Math.abs(cut_length_s - plan.seconds) > 1 / FRAME_RATE) throw new Error(`${out_path} is ${cut_length_s} s long, not ${plan.seconds.toFixed(3)} s`);
       console.log(`${name}: ${plan.seconds.toFixed(1)} s from ${plan.runs.length} run(s) -> ${out_path}`);
     }
   } finally {

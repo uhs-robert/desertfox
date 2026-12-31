@@ -4,7 +4,7 @@
 // One grab key moves a card this far. It is one of the steps that the setting takes.
 export const GRAB_STEP_PX = 96;
 export const STEPS_TO_NEXT_COLUMN = 4;
-// The panel of `;` covers the window from x = 513 on, and the first column ends before it. So the columns are narrower than the four steps, and the card hangs a little to the right of its new place until it drops.
+// The panel of `;` covers the window from about x = 535 on, and the first column ends before it. So the columns are narrower than the four steps, and the card hangs a little to the right of its new place until it drops.
 const COLUMN_PX = 318;
 const COLUMN_GAP_PX = 20;
 const SIDEBAR_PX = 172;

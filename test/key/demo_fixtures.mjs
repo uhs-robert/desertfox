@@ -7,10 +7,13 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { BOARD_PAGES, GRAB_STEP_PX, PROJECT_PATH } from "./demo_board.mjs";
 
-// The browser module's bar shows only in the looks clip, so it starts off. Panels and hint letters at their own size are too small to read on a phone, and above 104 the panel of `;` is taller than the film's window.
-export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\nbrowser_bar = false\nfont_scale = 104\ngrab_step_px = ${GRAB_STEP_PX}\n`;
+// The browser module's bar shows only in the looks clip, so it starts off. Panels and hint letters at their own size are too small to read on a phone, and above 110 the panel of `;` is taller than the film's window.
+export const DEMO_SETTINGS = `newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = "reticle"\nvim_on_escape = true\nbrowser_bar = false\nfont_scale = 110\ngrab_step_px = ${GRAB_STEP_PX}\n`;
 // The shipped keymap names neither group, and which-key would show both without a name.
 export const DEMO_KEYMAP = `[group_names]\n";g" = "Grab and drop"\n";G" = "Grab and move"\n`;
+
+// The film shows no notices: "Grab dropped" would stay over the board for several steps, and no setting turns notices off.
+export const DEMO_CSS = ".desertfox-toast { display: none; }\n";
 
 const THEME = "body{margin:0;background:#1e1e2e;color:#cdd6f4;font:18px/1.6 system-ui,sans-serif}h1{margin:0 0 8px;font-size:30px;line-height:1.25}p{margin:0 0 14px;color:#a6adc8}";
 const icon_link = (color) => `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${color}"/></svg>`)}">`;
@@ -47,7 +50,7 @@ export const LIST_ITEMS = ["buy oat milk", "call the vet", "fix the bike", "wate
 const list_page = page({
   title: "Weekend list",
   color: "#cba6f7",
-  style: `main{max-width:760px;margin:0 auto;padding:52px 40px}h1{font-size:34px}textarea{box-sizing:border-box;width:100%;height:270px;margin-top:14px;padding:22px 26px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:34px/1.6 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
+  style: `main{max-width:760px;margin:0 auto;padding:64px 40px}h1{font-size:34px}textarea{box-sizing:border-box;width:100%;height:270px;margin-top:14px;padding:22px 26px;border:2px solid #45475a;border-radius:12px;background:#181825;color:#cdd6f4;font:34px/1.6 system-ui,sans-serif;resize:none;outline:none}textarea:focus{border-color:#cba6f7}`,
   body: `<main><h1>Weekend list</h1><textarea id="${LIST_FIELD.slice(1)}" aria-label="Your list" spellcheck="false" autocomplete="off">${LIST_ITEMS.join("\n")}</textarea></main>`,
 });
 

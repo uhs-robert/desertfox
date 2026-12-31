@@ -11,7 +11,7 @@ const LOGO = pathToFileURL(join(repo_dir, "src/icons/desertfox.svg"));
 
 // The layout is made at 1280x720 and drawn 1.5 times as large, as the browser above it is.
 export const SCALE = 1.5;
-const LAYOUT = { width: 1280, height: 720, band_height: 104 };
+const LAYOUT = { width: 1280, height: 720, band_height: 76 };
 export const VIDEO = { width: LAYOUT.width * SCALE, height: LAYOUT.height * SCALE };
 export const BROWSER = { width: VIDEO.width, height: (LAYOUT.height - LAYOUT.band_height) * SCALE };
 const BAND_HEIGHT = LAYOUT.band_height * SCALE;
@@ -53,41 +53,36 @@ export function band_states({ frame_count, phrases, captions, credits, titles })
 const STYLE = `
 @font-face{font-family:Jura;font-weight:300 700;src:url(Jura-Variable.woff2)}@font-face{font-family:"Share Tech Mono";src:url(ShareTechMono-Regular.ttf)}
 html{zoom:${SCALE}}:root{--sand:#e8c88f;--ink:#22130a;font-synthesis:none}*{box-sizing:border-box;margin:0}html{scrollbar-width:none;background:var(--sand)}
-body{color:var(--ink);font-family:Jura;font-weight:700;white-space:nowrap}
-.brackets::after{content:"";position:absolute;inset:9px;border:3px solid var(--ink);--arm:18px;
-mask:linear-gradient(90deg,#000 var(--arm),transparent 0 calc(100% - var(--arm)),#000 0),linear-gradient(#000 var(--arm),transparent 0 calc(100% - var(--arm)),#000 0);mask-composite:intersect}`;
+body{color:var(--ink);font-family:Jura;font-weight:700;white-space:nowrap}`;
 const BAND_STYLE = `
 body{display:grid}.band{position:relative;width:${LAYOUT.width}px;height:${LAYOUT.band_height}px;overflow:hidden;background:var(--sand)}
 .band>*{position:absolute;top:50%;translate:0 -50%}
-.keys{left:34px;display:flex;gap:10px;align-items:center;font:400 56px/1 "Share Tech Mono"}.key{display:flex;gap:10px;align-items:center}
-.keys b{font-weight:400;min-width:66px;height:70px;padding:0 16px 4px;display:grid;place-items:center;background:var(--ink);color:#fff3d6;border-radius:10px;white-space:pre}.keys i{font-style:normal;padding:0 6px}
-.text{left:350px;font-size:46px;line-height:1;margin-top:-3px}.text.long{font-size:40px}.credit{right:128px;top:80px!important;font-size:19px;line-height:1}
-.fox{right:36px;width:70px}.big{left:32px;width:88px}.name{left:140px;font-size:68px;line-height:1;margin-top:-3px}.sub{left:556px;font-size:40px}`;
+.keys{left:28px;display:flex;gap:9px;align-items:center;font:400 48px/1 "Share Tech Mono"}.key{display:flex;gap:9px;align-items:center}
+.keys b{font-weight:400;min-width:58px;height:60px;padding:0 14px 4px;display:grid;place-items:center;background:var(--ink);color:#fff3d6;border-radius:9px;white-space:pre}.keys i{font-style:normal;padding:0 5px}
+.text{left:300px;font-size:36px;line-height:1;margin-top:-2px}.credit{right:28px;font-size:20px;line-height:1}
+.title{left:28px;display:flex;align-items:center}.title img{width:68px}.name{margin:-3px 0 0 20px;font-size:56px;line-height:1}.sub{margin-left:44px;font-size:34px}`;
 const END_CARD_STYLE = `
-body{position:relative;width:${LAYOUT.width}px;height:${LAYOUT.height}px;display:grid;place-content:center;justify-items:center}.brackets::after{inset:28px;--arm:44px;border-width:5px}
+body{position:relative;width:${LAYOUT.width}px;height:${LAYOUT.height}px;display:grid;place-content:center;justify-items:center}
 .top{display:flex;align-items:center;gap:34px}.top img{width:180px}.name{font-size:124px;line-height:1}.promise{margin-top:30px;font-size:40px}
 .search{margin-top:52px;padding:20px 30px;border-radius:10px;background:var(--ink);color:#fff3d6;font:400 34px/1 "Share Tech Mono"}`;
 
-// Runs in the drawn page. A caption keeps one place for as long as it shows, right of the widest key row beside it. Where a row would push it into the fox, the oldest keys go.
+// Runs in the drawn page. A caption keeps one place for as long as it shows, right of the widest key row beside it. Where a row would push it out of the band, the oldest keys go.
 function lay_out_bands() {
-  const FOX_LEFT = 1174;
+  const RIGHT_EDGE = 1252;
   const GAP = 30;
-  // A caption wider than this gets a smaller size, so more than one key fits beside it.
-  const LONG_TEXT_PX = 900;
   const places = new Map();
   const right_of = (element) => element.offsetLeft + element.offsetWidth;
   const bands = [...document.querySelectorAll(".band")].filter((band) => band.querySelector(".keys"));
   const with_caption = bands.filter((band) => band.querySelector(".text"));
   for (const band of bands) {
     const [keys, text] = [band.querySelector(".keys"), band.querySelector(".text")];
-    text?.classList.toggle("long", text.offsetWidth > LONG_TEXT_PX);
-    const text_room = text ? text.offsetWidth + GAP : 0;
-    while (keys.children.length > 1 && right_of(keys) + GAP + text_room > FOX_LEFT) keys.firstElementChild.remove();
+    const text_room = text ? GAP + text.offsetWidth : 0;
+    while (keys.children.length > 1 && right_of(keys) + text_room > RIGHT_EDGE) keys.firstElementChild.remove();
     if (text) places.set(text.textContent, Math.max(places.get(text.textContent) ?? text.offsetLeft, right_of(keys) + GAP));
   }
   for (const band of with_caption) {
     const text = band.querySelector(".text");
-    const free_left = FOX_LEFT - GAP - text.offsetWidth;
+    const free_left = RIGHT_EDGE - text.offsetWidth;
     text.style.left = `${Math.min(places.get(text.textContent), free_left)}px`;
   }
 }
@@ -95,8 +90,8 @@ function lay_out_bands() {
 const escape_html = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("'", "’");
 const key_html = ({ label, count, opacity }) => `<span class="key" style="opacity:${opacity}">${(label.length > 1 && !label.includes(" ") ? label.split("+") : [label]).map((cap) => `<b>${escape_html(cap)}</b>`).join("")}${count > 1 ? `<i>×${count}</i>` : ""}</span>`;
 function band_html(state) {
-  if (state.title) return `<div class="band brackets"><img class="big" src="${LOGO}" style="opacity:${state.title_opacity}"><div class="name" style="opacity:${state.title_opacity}">${state.title.name}</div><div class="sub" style="opacity:${state.title_opacity}">${state.title.subtitle}</div></div>`;
-  return `<div class="band brackets"><div class="keys">${state.keys.map(key_html).join("")}</div>${state.caption ? `<div class="text" style="opacity:${state.caption_opacity}">${escape_html(state.caption)}</div>` : ""}${state.credit ? `<div class="credit">${escape_html(state.credit)}</div>` : ""}<img class="fox" src="${LOGO}"></div>`;
+  if (state.title) return `<div class="band"><div class="title" style="opacity:${state.title_opacity}"><img src="${LOGO}"><div class="name">${state.title.name}</div><div class="sub">${state.title.subtitle}</div></div></div>`;
+  return `<div class="band"><div class="keys">${state.keys.map(key_html).join("")}</div>${state.caption ? `<div class="text" style="opacity:${state.caption_opacity}">${escape_html(state.caption)}</div>` : ""}${state.credit ? `<div class="credit">${escape_html(state.credit)}</div>` : ""}</div>`;
 }
 
 function run_tool(tool, args, options = {}) {
@@ -134,7 +129,8 @@ export function render_band(states, work_dir, name) {
     width: LAYOUT.width * BANDS_ACROSS,
     height: LAYOUT.band_height * rows,
   });
-  run_tool("magick", ["-limit", "thread", "2", sheet_path, "-crop", `${VIDEO.width}x${BAND_HEIGHT}`, "+repage", join(work_dir, `${name}_drawing_%d.png`)]);
+  // PNG24, because magick stores a drawing of few colors in another pixel format, and ffmpeg starts its filters over when the format changes between two frames.
+  run_tool("magick", ["-limit", "thread", "2", sheet_path, "-crop", `${VIDEO.width}x${BAND_HEIGHT}`, "+repage", `PNG24:${join(work_dir, `${name}_drawing_%d.png`)}`]);
   const pattern = join(work_dir, `${name}_%05d.png`);
   for (const [frame, drawing] of drawing_of.entries()) symlinkSync(join(work_dir, `${name}_drawing_${drawing}.png`), pattern.replace("%05d", String(frame).padStart(5, "0")));
   return pattern;
@@ -142,7 +138,7 @@ export function render_band(states, work_dir, name) {
 
 export const render_end_card = ({ name, promise, search }, work_dir) => draw_page(work_dir, "end_card", {
   style: END_CARD_STYLE,
-  body: `<body class="brackets"><div class="top"><img src="${LOGO}"><div class="name">${name}</div></div><div class="promise">${promise}</div><div class="search">${search}</div></body>`,
+  body: `<body><div class="top"><img src="${LOGO}"><div class="name">${name}</div></div><div class="promise">${promise}</div><div class="search">${search}</div></body>`,
   width: LAYOUT.width,
   height: LAYOUT.height,
 });
