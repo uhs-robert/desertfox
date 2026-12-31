@@ -54,7 +54,7 @@ Change these on the settings page or with `:set`.
 
 - **No keys** in the Browser Toolbox or on another add-on's options inside `about:addons`.
 - **No hints on a few `about:` pages or on the pages of Firefox's privileged add-ons.** On those `about:` pages DesertFox says "Hints do not run on this page"; on the add-on pages nothing happens.
-- **Some buttons need your own `Enter`.** A hint on a button that grants access or deletes something only marks it.
+- **Some buttons need your own `Enter`.** A hint on many buttons that grant access or delete something only marks it. Others act at once, such as the one that deletes a download Firefox blocked.
 
 ## When it does not work
 
@@ -82,7 +82,7 @@ Change these on the settings page or with `:set`.
    sudo sh -c 'rm -f /usr/lib/firefox/chrome.d/desertfox-*.js'
    ```
 
-4. Only if the loader is the problem, and only if DesertFox's install added it, remove it in this order. In the other order, Firefox may not start. Change the path here too if your Firefox folder differs.
+4. Only if the loader is the problem, and only if DesertFox's install added it, remove it in this order. In the other order, Firefox may not start. Change the path here too if your Firefox folder differs. Any other scripts in `chrome.d` stop running too.
 
    ```sh
    sudo rm /usr/lib/firefox/defaults/pref/autoconfig.js
