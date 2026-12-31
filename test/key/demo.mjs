@@ -1,5 +1,5 @@
 // The README demo: plays the scenes of demo_scenes.mjs in a key-test session, burns the key overlay into the film and turns it into a looping GIF.
-// Run through `just readme-demo`. The stills and the GIF land in docs/images, or in DEMO_OUT_DIR, and only after the whole run worked.
+// Run through `just readme-demo`. The stills land in docs/images, or with the GIFs in DEMO_OUT_DIR, and are written only after the whole run worked. The README's own GIFs are cut from the launch video.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,9 +15,9 @@ const STILL_NAMES = ["hints", "drag", "which-key", "command-line", "theme-switch
 const STILL_SIZE = "1280x800";
 
 const GIF_MAX_BYTES = 5 * 1024 * 1024;
-// The board scene alone, for a README section about dragging.
+// The board scene alone.
 const DRAG_GIF_MAX_BYTES = 2 * 1024 * 1024;
-// Each live item mode scene alone, for the README's "What it is" section, and the Vim editing scene, for its own section.
+// Each live item mode scene alone, and the Vim editing scene.
 const ITEM_GIF_MAX_BYTES = 2 * 1024 * 1024;
 // Tried in order. The frame rate falls before the width, and the first that fits the cap wins.
 const GIF_SETTINGS = [{ fps: 12, width: 960 }, { fps: 10, width: 960 }, { fps: 8, width: 960 }, { fps: 10, width: 800 }, { fps: 8, width: 800 }, { fps: 8, width: 640 }];
@@ -96,7 +96,9 @@ async function main() {
     }
     for (const name of STILL_NAMES) check_still_size(join(scenes.stage_dir, `${name}.png`));
     mkdirSync(output_dir, { recursive: true });
-    for (const file of [...STILL_NAMES.map((name) => `${name}.png`), "demo.gif", "drag.gif", ...side_gifs]) copyFileSync(join(scenes.stage_dir, file), join(output_dir, file));
+    // docs/images holds GIFs cut from the launch video, which a default run must not overwrite.
+    const gif_names = process.env.DEMO_OUT_DIR === undefined ? [] : ["demo.gif", "drag.gif", ...side_gifs];
+    for (const file of [...STILL_NAMES.map((name) => `${name}.png`), ...gif_names]) copyFileSync(join(scenes.stage_dir, file), join(output_dir, file));
   } finally {
     rmSync(scenes.stage_dir, { recursive: true, force: true });
   }

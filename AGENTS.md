@@ -19,7 +19,7 @@ Read the design for an area before you change it. Read a folder's README before 
 | Code map, one line per source folder                             | [`src/README.md`](src/README.md)                       |
 | Task checklists                                                  | [`docs/tasks.md`](docs/tasks.md)                       |
 | Privacy policy, what the add-on sends                            | [`docs/privacy.md`](docs/privacy.md)                   |
-| The browser module as a user sees it: install, recovery          | [`docs/browser-module.md`](docs/browser-module.md)     |
+| Browser module: [user guide](docs/browser-module.md), install    | [`browser_module/README.md`](browser_module/README.md) |
 | The addons.mozilla.org listing                                   | [`amo/README.md`](amo/README.md)                       |
 
 If the behavior of the code and the design disagree, stop and ask the maintainer. Do not change the design to match the code without the maintainer's approval. Where only a number or a path is stale, fix it in the same PR.
@@ -96,7 +96,7 @@ just settings-defaults  # regenerate src/shared/default_settings.ts from src/sha
 just host-test   # Python unit tests of the native host and install.sh, with a temporary HOME and a stubbed curl
 just key-test    # real key presses in a nested Hyprland, about 6 to 8 minutes on 8 shards, one run at a time (the recipe takes /tmp/desertfox-key-test.lock itself, so never wrap it in `flock`)
 just key-test-flakes [n=10]    # loop key-test n times and append one line to ~/.local/state/desertfox/key-test-flakes.jsonl; run it when you suspect a flaky test
-just readme-demo    # record the README demo GIF and stills into docs/images (needs wf-recorder, ffmpeg and grim; takes the key-test lock)
+just readme-demo    # record the README stills into docs/images, or stills and demo GIFs into DEMO_OUT_DIR; the README GIFs are cut from the launch video (needs wf-recorder, ffmpeg and grim; takes the key-test lock)
 just test-all    # `just test` and `just key-test` at once, about as long as key-test alone; exit 1 if either fails
 just sign        # sign as unlisted on addons.mozilla.org
 just source_archive  # write the source archive for Mozilla's reviewers from HEAD (BUILD.md at its root gives the npm-only build steps)
