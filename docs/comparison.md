@@ -1,6 +1,6 @@
 # Notes and sources for the comparison table
 
-These notes belong to the table under [How it compares](../README.md#-how-it-compares) in the README. [Sources](#sources) says where each claim comes from and when it was read, [Where another tool fits better](#where-another-tool-fits-better) says when to pick another tool, and [Switching to DesertFox](switching.md) has the key tables.
+These notes belong to the table under [How it compares](../README.md#-how-it-compares) in the README. [Sources](#sources) says where each claim comes from and when it was read. [Switching to DesertFox](switching.md) has the key tables.
 
 ## Vim editing of text boxes
 
@@ -17,13 +17,6 @@ Tridactyl has its own `:find` and `:findnext`, but binds no key to them by defau
 ## Script size
 
 The last row of the README table shows size, not page speed. The sizes are as shipped. DesertFox, Vimium C and Surfingkeys are minified, and Vimium and Tridactyl are not. DesertFox defers loading hint and caret code to first use.
-
-## Where another tool fits better
-
-- You use Chrome, Edge or Safari. DesertFox runs on desktop Firefox only. Vimium, Vimium C and Surfingkeys cover the other browsers.
-- You want keys on every page, with no exception. Only a browser built for the keyboard, such as qutebrowser, gives that. The [browser module](browser-module.md) covers most of Firefox's own pages, on Linux only.
-- You want to run shell commands or your own scripting language from the browser. Tridactyl allows both, and Surfingkeys maps keys to your own JavaScript. DesertFox leaves them out on purpose.
-- You want the smallest set of keys and nothing to configure. Vimium has the fewest commands, but you learn them from its help page. DesertFox shows the next keys in its which-key popup after a short pause.
 
 ## Sources
 
