@@ -150,9 +150,9 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 <summary><b>🧭 Where another tool fits better</b></summary>
 
 - DesertFox runs on desktop Firefox only, while Vimium, Vimium C and Surfingkeys cover other browsers.
-- On macOS and Windows, most keys don't work on Firefox's own pages, such as settings. On Linux, the optional [browser module](#browser-module-optional) adds them. A keyboard browser such as qutebrowser has them on every system.
-- Tridactyl runs shell commands from the browser, which DesertFox leaves out on purpose.
-- Vimium has the fewest commands, if you want the smallest set of keys and nothing to configure.
+- On macOS and Windows, most keys don't work on Firefox's own pages, such as settings. On Linux, the optional [browser module](#browser-module-optional) adds most of them. A keyboard browser such as qutebrowser has keys there on every system.
+- Tridactyl can run shell commands from the browser. DesertFox can't, so a bad page or config can't use it to run programs on your computer.
+- If you only want link hints and scrolling, Vimium has less to learn. DesertFox needs no setup either, and its key popup shows you the rest when you want it.
 
 </details>
 
