@@ -199,6 +199,8 @@ Your config in `~/.config/desertfox/` stays. If you use DesertBird in Thunderbir
 
 </details>
 
+To set up your editor, keep your config in files or update it, see [the native host guide](docs/native-host.md).
+
 ### Browser module (optional/Linux only)
 
 The browser module makes your keys work everywhere in Firefox, not only on web pages. Firefox blocks extensions on its own pages, so without the module a key like `J` does nothing on the settings page, in a PDF or on addons.mozilla.org.
@@ -424,6 +426,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
+- [docs/native-host.md](docs/native-host.md): the optional native host: your own editor, config files, updates and safety.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: what you get, risks, update, settings, limits and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
