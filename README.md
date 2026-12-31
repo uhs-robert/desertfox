@@ -116,7 +116,7 @@ On a page where keys never reach DesertFox, such as an `about:` page or the PDF 
 
 ## 🔍 How it compares
 
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Keyboard drag is built in and is DesertFox's alone among the extensions compared.
+DesertFox next to the other keyboard tools for Firefox, and qutebrowser, which is a browser of its own.
 
 | Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a browser) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -128,7 +128,6 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 | Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
 | Per-site keys and settings | ✅ | keys only | 🟡 | ✅ | ✅ | ✅ |
 | Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
-| [Frames from other sites](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
 | Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 
 ✅ yes · ❌ no · 🟡 partial
@@ -149,7 +148,7 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 
 ### 🔀 Switching from another keyboard tool
 
-[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim, what works differently, what DesertFox does not have and how to move a config. Check two things first: `J` is the next tab and `K` the previous one, and a new window is `WW`, because `wo` closes your other workspaces.
+[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim. Check two keys first: `J` is the next tab and `K` the previous one, and `WW` opens a new window, because `wo` closes your other workspaces.
 
 ## ✨ Features
 
