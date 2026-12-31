@@ -12,7 +12,7 @@
 </p>
 
 <p align="center"><i>Desert the mouse. Browse the web with your keyboard. The keys teach themselves.</i></p>
-<p align="center"><img src="./docs/images/demo.gif" width="800" alt="A project board worked from the keyboard in DesertFox. f and g open the board, ;Gg and a grab the card “Fix the slow login page”, l moves it to Doing and Enter drops it. f and h open the card to edit it, ciw changes slow to broken, Esc leaves the box, and f and g save the card."/></p>
+<p align="center"><img src="./docs/images/demo.gif" width="800" alt="A project board worked from the keyboard in DesertFox. f and g open the board, ;Gg and a grab the card “Fix the slow login page”, l moves it to Doing and Enter drops it. f and h open the card to edit it, Esc starts Vim's normal mode, ciw changes slow to broken, Esc twice leaves the box, and f and g save the card."/></p>
 <p align="center"><b>Vim keys for Firefox:</b> link hints, command line, Vim editing in text boxes, drag and drop, and a popup that shows what every key does.</p>
 
 ## 🦊 What it is
@@ -35,7 +35,7 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 <p align="center"><img src="./docs/images/item_brave_images.gif" width="800" alt="Brave image results for desertfox in item mode. l twice, j and then h move a box from picture to picture across the grid."/></p>
 
-<p align="center"><img src="./docs/images/item_ddg.gif" width="800" alt="DuckDuckGo results for can foxes climb trees in item mode. j moves to a result, v starts marking, j twice marks three results, and Ctrl+Enter opens all three in new tabs."/></p>
+<p align="center"><img src="./docs/images/item_ddg.gif" width="800" alt="DuckDuckGo results for can foxes climb trees in item mode. j twice moves to the second result, v starts marking, j twice more marks three results, and Ctrl+Enter opens all three in new tabs."/></p>
 
 ## 🏆 Why DesertFox
 

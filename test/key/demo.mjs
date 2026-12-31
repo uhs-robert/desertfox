@@ -1,5 +1,5 @@
 // The README demo: plays the scenes of demo_scenes.mjs in a key-test session, burns the key overlay into the film and turns it into a looping GIF.
-// Run through `just readme-demo`, only after the whole run worked: the stills land in docs/images, or with the GIFs in DEMO_OUT_DIR. The README's own GIFs are cut from the launch video.
+// Run through `just readme-demo`. The stills land in docs/images, or with the GIFs in DEMO_OUT_DIR, and are written only after the whole run worked. The README's own GIFs are cut from the launch video.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
