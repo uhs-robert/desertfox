@@ -147,7 +147,19 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 
 ✅ yes · ❌ no · 🟡 partial
 
-[Notes and sources](docs/comparison.md) for this table.
+<details>
+<summary><b>📚 Sources</b></summary>
+
+Read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
+
+- Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
+- Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
+- Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
+- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
+- qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
+- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
+
+</details>
 
 <details>
 <summary><b>🧭 Where another tool fits better</b></summary>
@@ -298,7 +310,6 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 - [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
-- [docs/comparison.md](docs/comparison.md): notes and sources for the README's comparison table.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
