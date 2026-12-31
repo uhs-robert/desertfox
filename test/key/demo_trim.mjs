@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BROWSER, band_states, render_band, render_end_card } from "./demo_band.mjs";
-import { beats, END_CARD_TEXT } from "./demo_beats.mjs";
+import { beats, END_CARD_TEXT, PHRASE_COMMANDS } from "./demo_beats.mjs";
 
 const CUTS = [{ name: "main", short: false }, { name: "short", short: true }];
 const END_CARD = "end_card";
@@ -47,8 +47,22 @@ function kept_spans(filmed, rows, short) {
   });
 }
 
+// Marks every press that goes on with the command of the key before it. Without a list for the phrase, each key is its own command.
+export function join_commands(presses, lengths, phrase) {
+  if (!lengths) return presses;
+  const starts = lengths.map((_, index) => lengths.slice(0, index).reduce((sum, length) => sum + length, 0));
+  let key_count = 0;
+  const marked = presses.map((press) => {
+    if (press.grows_label || starts.includes(key_count++)) return press;
+    return { ...press, joins_command: true };
+  });
+  const listed = lengths.reduce((sum, length) => sum + length, 0);
+  if (key_count !== listed) throw new Error(`the take has ${key_count} keys in phrase "${phrase}", and PHRASE_COMMANDS in demo_beats.mjs lists ${listed}`);
+  return marked;
+}
+
 // One cut: the unbroken runs of the take to join, in frames of the take, and what the band shows, in frames of the cut.
-export function plan_cut({ key_presses, beats: filmed }, rows, { short }) {
+export function plan_cut({ key_presses, beats: filmed }, rows, { short, commands = {} }) {
   const runs = [];
   const texts = { phrases: [], captions: [], credits: [], titles: [] };
   let at_frame = 0;
@@ -71,6 +85,7 @@ export function plan_cut({ key_presses, beats: filmed }, rows, { short }) {
     show("phrases", span.phrase, { key_presses: [] }).key_presses.push(...presses.map(({ label, grows_label = false, take_frame }) => ({ label, grows_label, frame: take_frame - span.start_frame + at_frame })));
     at_frame += length;
   }
+  for (const phrase of texts.phrases) phrase.key_presses = join_commands(phrase.key_presses, commands[phrase.text], phrase.text);
   const card = rows.find((row) => row.name === END_CARD);
   const end_card_frames = to_frame(card.end_s - card.start_s);
   return { runs, ...texts, frame_count: at_frame, end_card_frames, seconds: (at_frame + end_card_frames) / FRAME_RATE };
@@ -118,7 +133,7 @@ function main(dir) {
     run_tool("ffmpeg", ["-v", "error", "-i", film_path, "-c", "copy", "-bsf:v", "h264_metadata=video_full_range_flag=0", film_copy]);
     const card_path = render_end_card(END_CARD_TEXT, work_dir);
     for (const { name, short } of CUTS) {
-      const plan = plan_cut(take, rows, { short });
+      const plan = plan_cut(take, rows, { short, commands: PHRASE_COMMANDS });
       const band_pattern = render_band(band_states(plan), work_dir, name);
       const out_path = join(dir, `${name}.mp4`);
       const inputs = ["-i", film_copy, "-framerate", String(FRAME_RATE), "-i", band_pattern, "-framerate", String(FRAME_RATE), "-i", card_path];

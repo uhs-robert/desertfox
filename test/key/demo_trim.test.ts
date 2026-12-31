@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
 const load = (name: string) => import(join(import.meta.dirname, name));
-const { cut_filter, plan_cut, shift_clock } = await load("demo_trim.mjs");
+const { cut_filter, join_commands, plan_cut, shift_clock } = await load("demo_trim.mjs");
 const { band_states, key_rows } = await load("demo_band.mjs");
 const { beats } = await load("demo_beats.mjs");
 
@@ -106,4 +106,14 @@ test("the cut's filter stacks the band under the browser and appends the end car
 test("typed text is one key that grows, and a repeated key counts up", () => {
   const rows = key_rows([{ frame: 1, label: "I" }, { frame: 2, label: "-" }, { frame: 3, label: "- [", grows_label: true }, { frame: 4, label: "Esc" }, { frame: 5, label: "Esc" }]);
   assert.deepEqual(rows.map((keys: { label: string; count: number }[]) => keys.map(({ label, count }) => `${label} ${count}`)), [["I 1"], ["I 1", "- 1"], ["I 1", "- [ 1"], ["I 1", "- [ 1", "Esc 1"], ["I 1", "- [ 1", "Esc 2"]]);
+});
+
+test("the keys of one command are joined, and a take that does not match the list is refused", () => {
+  const presses = [{ label: "," }, { label: "f" }, { label: "a" }, { label: "b" }, { label: "br", grows_label: true }, { label: "f" }];
+  const joined = join_commands(presses, [3, 1, 1], "pages").map((press: { joins_command?: boolean }) => press.joins_command ?? false);
+  assert.deepEqual(joined, [false, true, true, false, false, false]);
+  assert.throws(() => join_commands(presses, [3, 1], "pages"), /pages/);
+  const phrase = { text: "pages", start_frame: 0, end_frame: 1, key_presses: [{ label: ",", frame: 0 }, { label: "f", frame: 0, joins_command: true }] };
+  const [state] = band_states({ frame_count: 1, phrases: [phrase], captions: [], credits: [], titles: [] });
+  assert.deepEqual(state.keys.map((key: { joins_command?: boolean }) => key.joins_command ?? false), [false, true]);
 });

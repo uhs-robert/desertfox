@@ -58,4 +58,23 @@ export const beats = [
   return [...rows, { name, start_s, end_s, caption, short_cut, needs_theme, credit, title, phrase }];
 }, []);
 
+// How many keys of a phrase's row make up each of its commands, in order, so the band can set the commands apart. Typed text is one key, and each letter of a hint label is one.
+export const PHRASE_COMMANDS = {
+  task_open_board: [1, 1], // f, label
+  drag: [3, 1, 1, 1, 1, 1, 1], // ;Gg, label, l four times, Enter
+  task_edit: [1, 1], // f, label
+  task_word: [1, 3, 1, 1, 1], // Esc, ciw, the new word, Esc twice
+  task_save: [1, 1], // f, label
+  grid: [1, 1, 1, 1], // l l j h
+  items_list: [1, 1], // j j
+  items_mark: [1, 1, 1], // v j j
+  open: [1], // Ctrl+Enter
+  macro_record: [2, 1, 1, 1, 1, 1], // qa, I, the text, Esc, j, q
+  replay: [3], // 3@a
+  tabs: [1, 1, 1, 1, 1, 1], // T, Tab, Space three times, x
+  pages_addons: [3, 1, 2], // ,fa, f, label
+  pages_settings: [3, 1, 2], // ,fs, f, label
+  addon: [2, 2, 1, 1], // ;C, label, f, label
+};
+
 export const END_CARD_TEXT = { name: "DesertFox", promise: "keys and vim commands for all of Firefox", search: "Search for DesertFox on Firefox Add-ons" };

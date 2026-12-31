@@ -1,5 +1,5 @@
 // The sand band below the browser in the launch video, and its end card: the only places where the film itself speaks, in the colors of the fox logo, which no DesertFox panel uses.
-// `band_states` works out what each frame of a cut shows, and `render_band` draws every different state once, as HTML in a headless Firefox on a throwaway profile. So the layout is CSS, and the keys and captions are measured and never cut off.
+// `band_states` works out what each frame of a cut shows, and `render_band` draws every different state once, as HTML in a headless Firefox on a throwaway profile. So the layout is CSS, and the keys are measured and never cut off.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,15 +18,17 @@ const BAND_HEIGHT = LAYOUT.band_height * SCALE;
 // The opacity of a new key, caption or title in its first frames. From then on it is whole.
 const ENTRANCE = [0.35, 0.7];
 const entrance_at = (frame, start_frame) => ENTRANCE[frame - start_frame] ?? 1;
+// Where every caption starts: as far right as the longest one can stand and still end inside the band. A longer caption needs a smaller number here.
+const CAPTION_LEFT = 502;
 
 // Presses of one phrase, each as the key row that it leaves in the band. A repeat counts up, and typed text is one key that grows.
 export function key_rows(presses) {
   let row = [];
-  return presses.map(({ label, grows_label, frame }) => {
+  return presses.map(({ label, grows_label, joins_command, frame }) => {
     const last = row.at(-1);
     if (grows_label) row = [...row.slice(0, -1), { ...last, label }];
     else if (last?.label === label) row = [...row.slice(0, -1), { ...last, count: last.count + 1 }];
-    else row = [...row, { label, count: 1, since: frame }];
+    else row = [...row, { label, count: 1, since: frame, ...(joins_command && { joins_command }) }];
     return row;
   });
 }
@@ -43,7 +45,7 @@ export function band_states({ frame_count, phrases, captions, credits, titles })
     const caption = text_at(captions, frame);
     const credit = text_at(credits, frame);
     return {
-      keys: row.map(({ label, count, since }) => ({ label, count, opacity: entrance_at(frame, since) })),
+      keys: row.map(({ since, ...key }) => ({ ...key, opacity: entrance_at(frame, since) })),
       ...(caption && { caption: caption.text, caption_opacity: entrance_at(frame, caption.start_frame) }),
       ...(credit && { credit: credit.text }),
     };
@@ -57,38 +59,29 @@ body{color:var(--ink);font-family:Jura;font-weight:700;white-space:nowrap}`;
 const BAND_STYLE = `
 body{display:grid}.band{position:relative;width:${LAYOUT.width}px;height:${LAYOUT.band_height}px;overflow:hidden;background:var(--sand)}
 .band>*{position:absolute;top:50%;translate:0 -50%}
-.keys{left:28px;display:flex;gap:9px;align-items:center;font:400 48px/1 "Share Tech Mono"}.key{display:flex;gap:9px;align-items:center}
+.keys{left:28px;display:flex;gap:9px;align-items:center;font:400 48px/1 "Share Tech Mono"}.key{display:flex;gap:9px;align-items:center}.key+.key:not(.joins){margin-left:16px}
 .keys b{font-weight:400;min-width:58px;height:60px;padding:0 14px 4px;display:grid;place-items:center;background:var(--ink);color:#fff3d6;border-radius:9px;white-space:pre}.keys i{font-style:normal;padding:0 5px}
-.text{left:300px;font-size:36px;line-height:1;margin-top:-2px}.credit{right:28px;font-size:20px;line-height:1}
+.text{left:${CAPTION_LEFT}px;font-size:36px;line-height:1;margin-top:-2px}.credit{right:28px;font-size:20px;line-height:1}
 .title{left:28px;display:flex;align-items:center}.title img{width:68px}.name{margin:-3px 0 0 20px;font-size:56px;line-height:1}.sub{margin-left:44px;font-size:34px}`;
 const END_CARD_STYLE = `
 body{position:relative;width:${LAYOUT.width}px;height:${LAYOUT.height}px;display:grid;place-content:center;justify-items:center}
 .top{display:flex;align-items:center;gap:34px}.top img{width:180px}.name{font-size:124px;line-height:1}.promise{margin-top:30px;font-size:40px}
 .search{margin-top:52px;padding:20px 30px;border-radius:10px;background:var(--ink);color:#fff3d6;font:400 34px/1 "Share Tech Mono"}`;
 
-// Runs in the drawn page. A caption keeps one place for as long as it shows, right of the widest key row beside it. Where a row would push it out of the band, the oldest keys go.
+// Runs in the drawn page. The oldest keys leave a row that would reach the caption beside it, or else the edge of the band.
 function lay_out_bands() {
   const RIGHT_EDGE = 1252;
   const GAP = 30;
-  const places = new Map();
-  const right_of = (element) => element.offsetLeft + element.offsetWidth;
-  const bands = [...document.querySelectorAll(".band")].filter((band) => band.querySelector(".keys"));
-  const with_caption = bands.filter((band) => band.querySelector(".text"));
-  for (const band of bands) {
+  for (const band of document.querySelectorAll(".band")) {
     const [keys, text] = [band.querySelector(".keys"), band.querySelector(".text")];
-    const text_room = text ? GAP + text.offsetWidth : 0;
-    while (keys.children.length > 1 && right_of(keys) + text_room > RIGHT_EDGE) keys.firstElementChild.remove();
-    if (text) places.set(text.textContent, Math.max(places.get(text.textContent) ?? text.offsetLeft, right_of(keys) + GAP));
-  }
-  for (const band of with_caption) {
-    const text = band.querySelector(".text");
-    const free_left = RIGHT_EDGE - text.offsetWidth;
-    text.style.left = `${Math.min(places.get(text.textContent), free_left)}px`;
+    if (!keys) continue;
+    const room_end = text ? text.offsetLeft - GAP : RIGHT_EDGE;
+    while (keys.children.length > 1 && keys.offsetLeft + keys.offsetWidth > room_end) keys.firstElementChild.remove();
   }
 }
 
 const escape_html = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("'", "’");
-const key_html = ({ label, count, opacity }) => `<span class="key" style="opacity:${opacity}">${(label.length > 1 && !label.includes(" ") ? label.split("+") : [label]).map((cap) => `<b>${escape_html(cap)}</b>`).join("")}${count > 1 ? `<i>×${count}</i>` : ""}</span>`;
+const key_html = ({ label, count, joins_command, opacity }) => `<span class="key${joins_command ? " joins" : ""}" style="opacity:${opacity}">${(label.length > 1 && !label.includes(" ") ? label.split("+") : [label]).map((cap) => `<b>${escape_html(cap)}</b>`).join("")}${count > 1 ? `<i>×${count}</i>` : ""}</span>`;
 function band_html(state) {
   if (state.title) return `<div class="band"><div class="title" style="opacity:${state.title_opacity}"><img src="${LOGO}"><div class="name">${state.title.name}</div><div class="sub">${state.title.subtitle}</div></div></div>`;
   return `<div class="band"><div class="keys">${state.keys.map(key_html).join("")}</div>${state.caption ? `<div class="text" style="opacity:${state.caption_opacity}">${escape_html(state.caption)}</div>` : ""}${state.credit ? `<div class="credit">${escape_html(state.credit)}</div>` : ""}</div>`;
