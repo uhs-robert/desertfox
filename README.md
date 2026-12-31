@@ -80,13 +80,16 @@ Open the [DesertFox listing](https://addons.mozilla.org/en-US/firefox/addon/4655
 
 For all the latest features and bug fixes, a beta build is built nightly from `main`, signed by Mozilla, and updates itself. You may experience some bugs if you opt-in to the beta but you will also get the latest features without having to wait for the next stable release.
 
-#### Installing the beta
+<details>
+<summary><b>📦 Install the Beta</b></summary>
 
 You only have to do this once and then you'll receive automatic beta updates.
 
 1. Open the [latest beta](https://github.com/uhs-robert/desertfox/releases?q=prerelease%3Atrue) release
 2. Open the `desertfox-<version>.xpi` file under Assets in Firefox.
 3. Firefox will ask you to confirm the permissions, then adds the add-on. If Firefox asks for a restart, restart it.
+
+</details>
 
 <details>
 <summary><b>🚮 Uninstall the Beta / Going back to Stable</b></summary>
@@ -111,7 +114,8 @@ With this small Linux helper, DesertFox can:
 - **Open Firefox's own pages with a key:** `,fs` opens the settings, `,fa` the add-ons, `,fd` the downloads, etc.
 - **Take commands from a terminal, script, or AI agent:** see [The desertfox shell command](#-the-desertfox-shell-command).
 
-#### Installing the native host
+<details>
+<summary><b>📦 Install the native host</b></summary>
 
 1. Run `:native.install` in DesertFox.
 2. Press `Allow it` and confirm the permission in Firefox.
@@ -122,6 +126,8 @@ With this small Linux helper, DesertFox can:
    ```toml
    argv = ["kitty", "nvim", "{file}"]
    ```
+
+</details>
 
 <details>
 <summary><b>🚮 Uninstall the native host</b></summary>
@@ -155,13 +161,16 @@ With the browser module, you can:
 > [!NOTE]
 > It needs `sudo`, because it installs into the Firefox folder.
 
-#### Installing the browser module
+<details>
+<summary><b>📦 Install the browser module</b></summary>
 
 1. Run `:browser_module.install` in DesertFox.
 2. Copy the command on the page and run it in a terminal.
 3. In `about:config`, set `desertfox.browser_module.enabled` to `true`. If it does not exist, create it as a Boolean.
 4. Run `:set browser_module true` in DesertFox.
 5. Restart Firefox.
+
+</details>
 
 <details>
 <summary><b>🚮 Uninstall the browser module</b></summary>
