@@ -23,7 +23,7 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 **The keys teach themselves.** Press a key that starts a longer sequence, such as `g` (the "Go" command), and wait. A which-key popup (a popup that lists which keys can follow next and what each one does) opens after a short pause. Press `<A-?>` from almost any mode to open it and see every keybind for that mode. A Quick Start page opens when you first install DesertFox, and a Practice page has 15 short lessons that teach you how to use it. Press `g?` to open the help page to see every key and edit your settings.
 
-<p align="center"><img src="./docs/images/which-key.png" width="800" alt="The Practice page with the which-key popup open after the t key. The popup lists the tab keys, such as d for duplicate tab and T for switch tab."/></p>
+<p align="center"><img src="./docs/images/which-key.gif" width="800" alt="On a project board, g is pressed, and after a short pause the which-key popup lists the keys that can follow, such as u for Parent URL. u then goes up from the board to the project's overview page."/></p>
 
 **Edit text with Vim keys.** Press `<A-n>` in a text box to activate vim text editing such as: `ciw`, `.`, macros, visual block and the rest. The text stays in the page's own box. [How it works](#-edit-text-with-vim-keys).
 
