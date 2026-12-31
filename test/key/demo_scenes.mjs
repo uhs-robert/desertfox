@@ -7,13 +7,13 @@ import { ALT, CTRL } from "./harness.mjs";
 import { evaluate_in_chrome } from "./rdp.mjs";
 import { OUTPUT } from "./session.mjs";
 
-// The Firefox window is floated to this size, and the stills and the film cover exactly this area.
+// The Firefox window is floated to this size, and the film covers exactly this area.
 const SIZE = { width: 1280, height: 800 };
 const FRAME_RATE_OF_FILM = 24;
 // The recorder is asked to stop and then fed frames until it does. A recorder that is not done by then is a failure.
 const RECORDER_STOP_LIMIT_MS = 20000;
 
-// Everything the run makes lands here first, so a failed run leaves docs/images as it was. demo.mjs makes the folder, copies the results out and removes it.
+// Everything the run makes lands here first, so a failed run leaves the output folder as it was. demo.mjs makes the folder, copies the results out and removes it.
 export let stage_dir;
 export function set_stage_dir(dir) { stage_dir = dir; }
 
@@ -50,7 +50,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await open_page("page", "demo_config", {});
   await load_config_dir(demo_config);
 
-  // Float the window to the still size. The rest of the output stays the dark backdrop.
+  // Float the window to the film size. The rest of the output stays the dark backdrop.
   await run_client(["sh", "-c", "hyprctl dispatch 'hl.dsp.window.float({ action = \"enable\" })'; hyprctl dispatch 'hl.dsp.window.resize({ x = " + SIZE.width + ", y = " + SIZE.height + ", exact = true })'; hyprctl dispatch 'hl.dsp.window.center()'"]);
   await sleep(800);
   // Firefox stripes the address bar while a debugger is connected. The attribute is the only cause, so removing it hides the stripes.
@@ -60,10 +60,6 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await run_client(["sh", "-c", `hyprctl clients -j > ${clients_path}`]);
   const window = JSON.parse(readFileSync(clients_path, "utf8")).find((client) => client.class.startsWith("firefox") && client.mapped);
   const region = `${window.at[0]},${window.at[1]} ${window.size[0]}x${window.size[1]}`;
-  const still = async (name) => {
-    await sleep(250);
-    await run_client(["grim", "-g", region, join(stage_dir, `${name}.png`)]);
-  };
 
   // Every press goes through here, so the overlay lists exactly what the film shows.
   let key_presses = [];
@@ -166,8 +162,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   const practice_link = '.builtin-links a[href="home.html#/practice"]';
   await press("f");
   await poll_until("the hint mode on the new tab page", async () => (await read_mode()) === "hint");
-  await sleep(1400);
-  await still("hints");
+  await sleep(1650);
   let link_label;
   await poll_until("the label on the Practice link", async () => (link_label = await in_background(`(() => { const view = ${extension_view("newtab.html")}; const target = view.document.querySelector(${JSON.stringify(practice_link)}).getBoundingClientRect(); const labels = [...view.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])]).filter((label) => label.style.display !== "none"); const near = labels.map((label) => { const box = label.getBoundingClientRect(); return { text: label.textContent, far: Math.hypot(box.left - target.left, box.top - target.top) }; }).sort((a, b) => a.far - b.far)[0]; return near && near.far < 40 ? near.text : null; })()`)) !== null);
   await press(link_label);
@@ -190,11 +185,10 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await press("-k", "Escape");
   await poll_until("the which-key panel to close", async () => !(await in_practice(panel_open)));
   await sleep(300);
-  // The still shows the panel of the t prefix, the tab actions with their keys, which opens after the key delay.
+  // The panel of the t prefix, the tab actions with their keys, opens after the key delay.
   await press("t");
   await poll_until("the t panel to open", async () => await in_practice(panel_open));
-  await sleep(1500);
-  await still("which-key");
+  await sleep(1750);
   await press("-k", "Escape");
   await poll_until("the t panel to close", async () => !(await in_practice(panel_open)));
   await sleep(300);
@@ -224,7 +218,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await press("-k", "Return");
   await sleep(900);
   // The board below the slider: ;gg grabs the card, the second pass labels every place it can go.
-  // The slider's "Grab dropped" toast must be gone, so the still shows only the board.
+  // The slider's "Grab dropped" toast must be gone, so drag.gif shows only the board.
   await poll_until("the Grab dropped toast to clear", async () => await in_practice(`return ![...view.document.documentElement.children].some((child) => (child.openOrClosedShadowRoot?.textContent ?? "").includes("Grab dropped"));`), { timeout_ms: 30000 });
   const card_column = (id) => in_practice(`return view.document.getElementById(${JSON.stringify(id)}).parentElement.id;`);
   const target_labels_up = () => in_practice(`return [...view.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])]).filter((label) => label.style.display !== "none" && label.style.visibility !== "hidden" && label.textContent.length > 1).length > 0;`);
@@ -233,7 +227,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   const board_scene = { start_s: (Date.now() - film_started_ms) / 1000 };
   await hint(";gg", fix_card, 600);
   await wait_in_page("the labels of the drop targets", target_labels_up);
-  await still("drag");
+  await sleep(250);
   await pick("#practice-column-doing", 900);
   await poll_until("the card to land in Doing", async () => (await card_column("practice-card-fix-the-bug")) === "practice-column-doing");
   await sleep(1000);
@@ -288,12 +282,9 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await type("set theme cat");
   await sleep(600);
   await press("-k", "Tab");
-  await sleep(1000);
-  await still("command-line");
+  await sleep(1250);
   await press("-k", "Return");
-  await sleep(2500);
-  await still("theme-switch");
-  await sleep(500);
+  await sleep(3250);
 
   console.log("shot 8: :set ui_style modern, the live style switch that ends the film");
   await press(":");
