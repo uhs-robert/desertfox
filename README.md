@@ -424,7 +424,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
-- [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
+- [docs/browser-module.md](docs/browser-module.md): the optional browser module: what you get, risks, update, settings, limits and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
 - [docs/site_rows.md](docs/site_rows.md): the keys DesertFox adds on named sites.
