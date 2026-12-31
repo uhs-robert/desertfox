@@ -116,7 +116,7 @@ On a page where keys never reach DesertFox, such as an `about:` page or the PDF 
 
 ## 🔍 How it compares
 
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Of the tools compared, only DesertFox has keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and built-in keys for specific sites. It is also the only extension here with macros.
+Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Of the tools compared, only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
 
 | Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
 | --- | --- | --- | --- | --- | --- | --- |
