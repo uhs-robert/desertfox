@@ -48,10 +48,14 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 ## 🔍 How it compares
 
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up.
+**You don't have to pick which features to give up.** Tridactyl has containers, a command line, and a config file, but no popup that shows you the keys. Surfingkeys has the popup, but no macros. qutebrowser has both, but you leave Firefox and your add-ons behind. DesertFox gives you all of it without compromise.
 
-> [!NOTE]
-> Only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
+**You also get what none of the others have:**
+
+- **Drag and drop** from the keyboard.
+- **Vim text editing** right inside the page's own text boxes with modes and macros.
+- **[Item mode](docs/item_mode.md)** to step through grids, posts and search results.
+- **Ready-made keys** for specific sites.
 
 | Feature                                                                            | DesertFox                | Vimium    | Vimium C      | Surfingkeys                                     | Tridactyl                          | qutebrowser (a whole browser, not an extension) |
 | ---------------------------------------------------------------------------------- | ------------------------ | --------- | ------------- | ----------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
