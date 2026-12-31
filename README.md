@@ -116,31 +116,34 @@ On a page where keys never reach DesertFox, such as an `about:` page or the PDF 
 
 ## 🔍 How it compares
 
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Of the tools compared, only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
+Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up.
 
-| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Hints with modifiers | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Hint filters | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Built-in keyboard drag (`;Gg`, `;gg`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Vim editing of text boxes | ✅ in the page's own box | ❌ | ❌ | 🟡 in an editor it opens over the page | 🟡 in an external editor | 🟡 in an external editor |
-| Step through a page's items with `j` and `k` (item mode) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Built-in key integrations for specific sites](docs/compatibility.md) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
-| Hints for open menus and tooltips on very large pages | ✅ | ✅ | 🟡 skips them | not checked | ✅ | ✅ |
-| Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Generated help | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ |
-| Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
-| Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
-| Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
-| Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
-| Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
-| Helper program outside the browser | optional, fixed requests | ❌ | ❌ | optional, runs Neovim and reads a settings file | optional, runs shell commands | n/a |
-| Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
+> [!NOTE]
+> Only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
+
+| Feature                                                                            | DesertFox                | Vimium    | Vimium C      | Surfingkeys                                     | Tridactyl                          | qutebrowser (a whole browser, not an extension) |
+| ---------------------------------------------------------------------------------- | ------------------------ | --------- | ------------- | ----------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Hints with modifiers                                                               | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Hint filters                                                                       | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Built-in keyboard drag (`;Gg`, `;gg`)                                              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| Vim editing of text boxes                                                          | ✅ in the page's own box | ❌        | ❌            | 🟡 in an editor it opens over the page          | 🟡 in an external editor           | 🟡 in an external editor                        |
+| Step through a page's items with `j` and `k` (item mode)                           | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Built-in key integrations for specific sites](docs/compatibility.md)              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅                       | 🟡        | 🟡            | 🟡                                              | ❌                                 | not checked                                     |
+| Hints for open menus and tooltips on very large pages                              | ✅                       | ✅        | 🟡 skips them | not checked                                     | ✅                                 | ✅                                              |
+| Key popup (which-key)                                                              | ✅                       | ❌        | ❌            | ✅                                              | ❌                                 | ✅                                              |
+| Generated help                                                                     | ✅                       | 🟡        | 🟡            | ✅                                              | ✅                                 | ✅                                              |
+| Command line with completion                                                       | ✅                       | 🟡        | 🟡            | 🟡                                              | ✅                                 | ✅                                              |
+| Caret mode                                                                         | ✅                       | 🟡        | 🟡            | ✅                                              | ❌                                 | ✅                                              |
+| Visual mode                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡                                 | ✅                                              |
+| Page search                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡 own `:find`, unbound by default | ✅                                              |
+| Macros                                                                             | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ✅                                              |
+| Per-site keys and settings                                                         | ✅                       | keys only | 🟡            | keys and settings                               | ✅                                 | ✅                                              |
+| Containers                                                                         | ✅                       | ❌        | 🟡            | 🟡                                              | ✅                                 | ❌                                              |
+| Config file                                                                        | ✅                       | ❌        | ❌            | 🟡                                              | ✅                                 | ✅                                              |
+| Helper program outside the browser                                                 | optional, fixed requests | ❌        | ❌            | optional, runs Neovim and reads a settings file | optional, runs shell commands      | n/a                                             |
+| Works with other Firefox add-ons                                                   | ✅                       | ✅        | ✅            | ✅                                              | ✅                                 | ❌                                              |
+| Script loaded on every page and frame                                              | 28 KB                    | 254 KB    | 94 KB         | 162 KB                                          | 1.5 MB (top page only)             | n/a                                             |
 
 ✅ yes · ❌ no · 🟡 partial
 
@@ -150,9 +153,9 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 <summary><b>🧭 Where another tool fits better</b></summary>
 
 - **You use Chrome, Edge or Safari:** Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
-- **You want keys on Firefox's own pages on macOS or Windows:** qutebrowser, which is a browser of its own. On Linux, DesertFox's optional [browser module](#browser-module-optional) covers most of them.
+- **You want to control the whole browser from the keyboard:** qutebrowser is built for that, but you give up Firefox add-ons. On Linux, DesertFox's optional [browser module](#browser-module-optional) gives you nearly the same control inside Firefox, and you keep your password manager, Dark Reader and everything else.
 - **You want to run shell commands from the browser:** Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
-- **You only want link hints and scrolling:** Vimium, which has less to learn. DesertFox needs no setup either, and its key popup shows you the rest when you want it.
+- **You only want link hints and scrolling:** Vimium has fewer keys to learn, but you learn them from its help page, and on some sites, such as Google Maps, [they don't work](docs/compatibility.md). DesertFox shows you the keys as you go.
 
 </details>
 
