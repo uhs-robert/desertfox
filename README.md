@@ -146,10 +146,13 @@ You only have to do this once and then you'll receive automatic beta updates.
 
 #### Removing the beta
 
-1. In DesertFox, open Settings, go to "Export and import", and export your config.
-2. In about:addons, remove DesertFox.
-3. Install it again from addons.mozilla.org.
-4. Import your config.
+1. In DesertFox, open Settings and go to "Advanced: back up and restore".
+2. Press `Export settings`. If you use snippets or saved sessions, press `Export snippets` and `Export sessions` too.
+3. In `about:addons`, remove DesertFox.
+4. Install it again from addons.mozilla.org.
+5. Go back to "Advanced: back up and restore". Use `Import a zip` for the settings and snippets, and `Import sessions` for the sessions.
+
+Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the browser module or the shell command, turn their settings on again.
 
 </details>
 
@@ -186,8 +189,8 @@ With this small Linux helper, DesertFox can:
 
    ```sh
    rm -f ~/.mozilla/native-messaging-hosts/desert{fox,bird}_{host,bridge}.json
-   rm -f ~/.local/share/desertfox/{desertfox-host,desertfox-bridge,desertfox,update.lock}
-   rm -f ~/.local/bin/desertfox
+   rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/desertfox/{desertfox-host,desertfox-bridge,desertfox,update.lock}
+   [ -L ~/.local/bin/desertfox ] && rm ~/.local/bin/desertfox
    ```
 
 2. Restart Firefox.
