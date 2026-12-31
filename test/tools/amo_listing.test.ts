@@ -349,7 +349,7 @@ test("the command line refuses to run without a key", async () => {
 
 test("amo/previews.json lists existing 1280x800 PNG stills with a caption each", () => {
   const previews = read_wanted_previews(`${repo_root}amo/previews.json`, repo_root);
-  assert.equal(previews.length, 5);
+  assert.equal(previews.length, 6);
   for (const preview of previews) assert.deepEqual(preview.size, [1280, 800], preview.file_name);
   assert.ok(existsSync(`${repo_root}docs/privacy.md`));
 });

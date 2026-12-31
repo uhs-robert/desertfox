@@ -103,7 +103,7 @@ test("a deleted or renamed file selects by its old path", () => {
 
 test("a path that cannot affect a key test selects nothing", () => {
   const no_effect = [
-    "AGENTS.md", "README.md", "LICENSE", "docs/design.md", "docs/keymap.md", "docs/images/hints.png", "amo/metadata.json", ".plans/desertfox/x.md", ".logs/x.txt", "test/key/README.md", "browser_module/README.md", "src/help/README.md",
+    "AGENTS.md", "README.md", "LICENSE", "docs/design.md", "docs/keymap.md", "docs/images/listing_hints.png", "amo/metadata.json", ".plans/desertfox/x.md", ".logs/x.txt", "test/key/README.md", "browser_module/README.md", "src/help/README.md",
     ".github/workflows/x.yml", ".claude/pre-merge", "eslint.config.mjs",
     "test/key/areas.test.ts", "test/background/x.test.ts", "test/background/fakes.ts", "test/support/stub_send.ts", "host/test_host.py",
     "test/key/demo.mjs", "test/key/flakes.mjs", "test/key/lifecycle_probe.mjs", "tools/build_themes.ts", "themes/nord.toml", "tools/owner_test/cli.ts", "tools/measure/bench.mjs",
