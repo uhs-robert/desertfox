@@ -12,7 +12,7 @@
 </p>
 
 <p align="center"><i>Desert the mouse. Browse the web with your keyboard. The keys teach themselves.</i></p>
-<p align="center"><img src="./docs/images/demo.gif" width="800" alt="A demo of DesertFox on its Practice page. It shows link hints, the which-key panel, a form filled with gi and ]i, a radio button and a slider picked by hint, a card dragged to another column of a board, a sentence copied in caret mode, the tab finder, the switch to Catppuccin and a live switch from the Reticle look to the Modern look."/></p>
+<p align="center"><img src="./docs/images/demo.gif" width="800" alt="A project board worked from the keyboard in DesertFox. f and g open the board, ;Gg and a grab the card “Fix the slow login page”, l moves it to Doing and Enter drops it. f and h open the card to edit it, ciw changes slow to broken, Esc leaves the box, and f and g save the card."/></p>
 <p align="center"><b>Vim keys for Firefox:</b> link hints, command line, Vim editing in text boxes, drag and drop, and a popup that shows what every key does.</p>
 
 ## 🦊 What it is
@@ -29,13 +29,13 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 **Drag and drop from the keyboard.** Press `;Gg`, type the label on a slider or a card, and move it with `h` `j` `k` `l`. Press `;gg` to pick an element and then pick the place to drop it.
 
-<p align="center"><img src="./docs/images/drag.gif" width="800" alt="One card on the Practice page work board is grabbed with ;gg and dropped on the Doing column picked by hint, then grabbed again and dropped on Done."/></p>
+<p align="center"><img src="./docs/images/drag.gif" width="800" alt="On a project board, ;Gg labels the cards and a grabs “Fix the slow login page”. l moves it from To do to Doing, and Enter drops it there."/></p>
 
-**Walk a page one item at a time.** Press `I` on a page with a list or a grid, such as search results. `j` and `k` move to the next and previous item, and `h` and `l` move across a grid. `Enter` opens the item's link and `Escape` goes back to normal mode. [Item mode guide](docs/item_mode.md).
+**Walk a page one item at a time.** Press `I` on a page with a list or a grid, such as search results. `j` and `k` move to the next and previous item, and `h` and `l` move across a grid. `Enter` opens the item's link and `Escape` goes back to normal mode. Press `v` to mark several items and `Ctrl+Enter` to open them all in background tabs. [Item mode guide](docs/item_mode.md).
 
-<p align="center"><img src="./docs/images/item_brave_images.gif" width="800" alt="Brave image results for desertfox. Pressing I starts item mode, and l, j, h and k move a box from picture to picture across the grid."/></p>
+<p align="center"><img src="./docs/images/item_brave_images.gif" width="800" alt="Brave image results for desertfox in item mode. l twice, j and then h move a box from picture to picture across the grid."/></p>
 
-<p align="center"><img src="./docs/images/item_ddg.gif" width="800" alt="DuckDuckGo web results for desertfox firefox. Pressing I starts item mode, and j and k move a box from result to result."/></p>
+<p align="center"><img src="./docs/images/item_ddg.gif" width="800" alt="DuckDuckGo results for can foxes climb trees in item mode. j moves to a result, v starts marking, j twice marks three results, and Ctrl+Enter opens all three in new tabs."/></p>
 
 ## 🏆 Why DesertFox
 
@@ -343,7 +343,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 
 ## 📝 Edit text with Vim keys
 
-<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
+<p align="center"><img src="./docs/images/vim.gif" width="800" alt="Vim keys in a text box holding a weekend list. qa starts a macro, I types “- [ ]” before the first line, Esc, j and q end it, and 3@a adds the same checkbox to the other three lines."/></p>
 
 Press `<A-n>` while you type in a text box to start Vim editing. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
 
