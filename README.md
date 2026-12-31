@@ -41,7 +41,7 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 ## 🏆 Why DesertFox
 
 - **You learn it as you go.** A popup shows the keys that can follow a key that starts a sequence. A Quick Start page and a Practice page teach the rest. [Details](docs/design/interfaces_pages.md#which-key).
-- **You drag and drop without the mouse.** Grab a slider, a card or a list item with a hint and move it with keys. [Details](#-how-it-compares).
+- **You drag and drop without the mouse.** Grab a slider, a card or a list item with a hint and move it with keys. [Details](docs/design/interfaces_hints.md#grab).
 - **You edit text with Vim keys.** Normal, visual and block mode work in the page's own text boxes. [Details](#-edit-text-with-vim-keys).
 - **It checks what you give it.** A typo is an error with a message, never a silent no-op. [Details](docs/design/registry.md#registry).
 - **It stays light on every page.** The script on each page is small, and the heavy parts load on first use. [Details](docs/design.md#content-script-size).
@@ -118,67 +118,30 @@ On a page where keys never reach DesertFox, such as an `about:` page or the PDF 
 
 Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Keyboard drag is built in and is DesertFox's alone among the extensions compared.
 
-| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
+| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a browser) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Hints with modifiers | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Hint filters | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Built-in keyboard drag (`;Gg`, `;gg`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Vim editing of text boxes | ✅ in the page's own box | ❌ | ❌ | 🟡 in an editor it opens over the page | 🟡 in an external editor | 🟡 in an external editor |
-| Step through a page's items with `j` and `k` (item mode) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Built-in key integrations for specific sites](docs/compatibility.md) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
-| Hints for open menus and tooltips on very large pages | ✅ | ✅ | 🟡 skips them | not checked | ✅ | ✅ |
-| Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Generated help | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ |
-| Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
-| Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
+| Built-in keyboard drag | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Vim editing of text boxes | ✅ in page | ❌ | ❌ | 🟡 overlay editor | 🟡 external editor | 🟡 external editor |
+| [Item mode](docs/item_mode.md) (`j`/`k` through items) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
-| Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
+| Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
+| Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
+| Per-site keys and settings | ✅ | keys only | 🟡 | ✅ | ✅ | ✅ |
 | Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
-| Helper program outside the browser | optional, fixed requests | ❌ | ❌ | optional, runs Neovim and reads a settings file | optional, runs shell commands | n/a |
+| [Frames from other sites](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
 | Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
 
 ✅ yes · ❌ no · 🟡 partial
 
-Page search. Tridactyl has its own `:find` and `:findnext`, but binds no key to them by default, so `/` opens Firefox's quick find.
-
-Item mode. None of the five documents a command that steps through a page's list items, comments or sections. The closest keys are the `n` and `N` keys of Vimium and Surfingkeys for find matches, Tridactyl's `hint -c` to hint chosen elements, and qutebrowser's caret moves by block of text. This comes from reading each project's docs and command source, not from running each one. See the [item mode guide](docs/item_mode.md).
-
-Vim editing. Surfingkeys opens the text in a built-in Vim editor (Ace), or in Neovim, and writes it back when you save. That editor has `:` commands, which DesertFox's text boxes do not. Tridactyl and qutebrowser open an external editor, as DesertFox does with `<C-o>`. Vimium and Vimium C document no Vim editing of text boxes.
-
-Keyboard drag keys. `;` starts the hint keys, and `;g` and `;G` are modifiers that turn the hint into a grab. The letter after the modifier picks which elements get hints.
-- `;Gg` grabs a draggable element and moves it with keys (grab and move). In grab mode, `h` `j` `k` `l` move it, `[` and `]` halve and double the step, `Enter` drops it and `Escape` cancels.
-- `;gg` grabs a draggable element, then hints the page again so you pick the target to drop it on (grab and choose a target).
-- The trailing `g` is the draggable filter: elements that declare drag, sliders, scrollbars and sortable handles. Another letter picks another filter, so `;ga` grabs any element and `;Ga` moves any element.
-- `;s` swipes a carousel or slider with the same `h` `j` `k` `l` keys.
-- A drag stays inside one frame, and a page that accepts only real mouse input ignores it.
-
-Hints typically appear in under a tenth of a second.
-
-Sources, read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
-
-- Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
-- Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
-- Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
-- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
-- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
-- qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
-
-> [!NOTE]
-> The last row shows size, not page speed. The sizes are as shipped.
-> DesertFox, Vimium C and Surfingkeys are minified, and Vimium and Tridactyl are not. DesertFox defers loading hint and caret code to first use.
+[The full comparison](docs/comparison.md) has more features, notes, and sources with their dates.
 
 <details>
 <summary><b>🧭 Where another tool fits better</b></summary>
 
-- You use Chrome, Edge or Safari. DesertFox runs on desktop Firefox only. Vimium, Vimium C and Surfingkeys cover the other browsers.
-- You want keys on every page, with no exception. Only a browser built for the keyboard, such as qutebrowser, gives that. The [browser module](#browser-module-optional) covers most of Firefox's own pages, on Linux only.
-- You want to run shell commands or your own scripting language from the browser. Tridactyl allows both, and Surfingkeys maps keys to your own JavaScript. DesertFox leaves them out on purpose.
-- You want the smallest set of keys and nothing to configure. Vimium has the fewest commands, but you learn them from its help page. DesertFox shows the next keys in its which-key popup after a short pause.
+- DesertFox runs on desktop Firefox only, while Vimium, Vimium C and Surfingkeys cover other browsers.
+- For keys on every page with no exception, you need a keyboard browser such as qutebrowser.
+- Tridactyl runs shell commands and your own scripts, which DesertFox leaves out on purpose.
+- Vimium has the fewest commands, if you want the smallest set of keys and nothing to configure.
 
 </details>
 
@@ -321,6 +284,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 - [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
+- [docs/comparison.md](docs/comparison.md): DesertFox next to other keyboard tools, feature by feature, with sources.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
