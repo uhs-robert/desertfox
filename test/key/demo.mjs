@@ -1,18 +1,14 @@
 // The README demo: plays the scenes of demo_scenes.mjs in a key-test session, burns the key overlay into the film and turns it into a looping GIF.
-// Run through `just readme-demo`. The stills land in docs/images, or with the GIFs in DEMO_OUT_DIR, and are written only after the whole run worked. The README's own GIFs are cut from the launch video.
+// Run through `just readme-demo`. The GIFs land in DEMO_OUT_DIR and are written only after the whole run worked. The README's own GIFs are cut from the launch video.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { create_session } from "./harness.mjs";
 import * as scenes from "./demo_scenes.mjs";
 import { create_timings } from "./timings.mjs";
 
-const repo_dir = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const output_dir = process.env.DEMO_OUT_DIR ?? join(repo_dir, "docs", "images");
-const STILL_NAMES = ["hints", "drag", "which-key", "command-line", "theme-switch"];
-const STILL_SIZE = "1280x800";
+const output_dir = process.env.DEMO_OUT_DIR;
 
 const GIF_MAX_BYTES = 5 * 1024 * 1024;
 // The board scene alone.
@@ -54,12 +50,6 @@ function make_gif(film_path, gif_path, max_bytes = GIF_MAX_BYTES, cut = []) {
   throw new Error(`no setting fits the ${max_bytes} byte cap`);
 }
 
-// A wrong region (the window not floated) gives the wrong size, so the stills are checked before they are kept.
-function check_still_size(path) {
-  const size = run_tool("ffprobe", ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", path]).trim();
-  if (size !== STILL_SIZE) throw new Error(`${path} is ${size}, not ${STILL_SIZE}`);
-}
-
 // The film is cut at film_seconds, so a film that is shorter than that is a recorder that stopped early.
 const FILM_LENGTH_SLACK_S = 2;
 function check_film_length(film_path, film_seconds) {
@@ -68,6 +58,7 @@ function check_film_length(film_path, film_seconds) {
 }
 
 async function main() {
+  if (!output_dir) throw new Error("set DEMO_OUT_DIR to the folder for the demo GIFs");
   const session = await create_session({ name: `demo${process.pid.toString(36)}`, timings: create_timings(), print_summary: false });
   try {
     scenes.set_stage_dir(mkdtempSync(join(tmpdir(), "desertfox-demo-")));
@@ -94,11 +85,8 @@ async function main() {
       make_gif(side_burned_path, join(scenes.stage_dir, `${side_film.name}.gif`), ITEM_GIF_MAX_BYTES);
       side_gifs.push(`${side_film.name}.gif`);
     }
-    for (const name of STILL_NAMES) check_still_size(join(scenes.stage_dir, `${name}.png`));
     mkdirSync(output_dir, { recursive: true });
-    // docs/images holds GIFs cut from the launch video, which a default run must not overwrite.
-    const gif_names = process.env.DEMO_OUT_DIR === undefined ? [] : ["demo.gif", "drag.gif", ...side_gifs];
-    for (const file of [...STILL_NAMES.map((name) => `${name}.png`), ...gif_names]) copyFileSync(join(scenes.stage_dir, file), join(output_dir, file));
+    for (const file of ["demo.gif", "drag.gif", ...side_gifs]) copyFileSync(join(scenes.stage_dir, file), join(output_dir, file));
   } finally {
     rmSync(scenes.stage_dir, { recursive: true, force: true });
   }

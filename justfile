@@ -235,8 +235,17 @@ test-all: install_deps
     echo "test-all: $((SECONDS - start_s)) s"
     exit "$failed"
 
-# Record the README demo: five 1280x800 stills, written to docs/images, and demo GIFs (eight shots with a key overlay, the board scene, item mode on two live sites, Vim editing), kept only with DEMO_OUT_DIR, where the stills then go too. Nothing is written unless the whole run worked. The README GIFs in docs/images are cut from the launch video instead. Plays real key presses in a key-test session and films it with wf-recorder, so it needs wf-recorder, ffmpeg, grim and the key-test tools. Takes the key-test lock, so never wrap it in `flock`. About 2 minutes.
-readme-demo: build build-key-test
+# A dependency of readme-demo, listed first so it stops before the builds.
+[private]
+require_demo_out_dir:
+    #!/usr/bin/env bash
+    if [ -z "${DEMO_OUT_DIR:-}" ]; then
+        echo "readme-demo: set DEMO_OUT_DIR to the folder for the demo GIFs" >&2
+        exit 1
+    fi
+
+# Record the demo GIFs into DEMO_OUT_DIR: eight shots with a key overlay, the board scene, item mode on two live sites and Vim editing. Nothing is written unless the whole run worked, and without DEMO_OUT_DIR the recipe stops at once. The README GIFs in docs/images are cut from the launch video instead. Plays real key presses in a key-test session and films it with wf-recorder, so it needs wf-recorder, ffmpeg, grim and the key-test tools. Takes the key-test lock, so never wrap it in `flock`. About 2 minutes.
+readme-demo: require_demo_out_dir build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
     lock_file=/tmp/desertfox-key-test.lock
