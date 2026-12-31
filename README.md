@@ -12,23 +12,22 @@
 </p>
 
 <p align="center"><i>Desert the mouse. Browse the web with your keyboard. The keys teach themselves.</i></p>
-<p align="center">Vim keys for Firefox: link hints, command line, Vim editing in text boxes, drag and drop, and a popup that shows what every key does.</p>
-
 <p align="center"><img src="./docs/images/demo.gif" width="800" alt="A demo of DesertFox on its Practice page. It shows link hints, the which-key panel, a form filled with gi and ]i, a radio button and a slider picked by hint, a card dragged to another column of a board, a sentence copied in caret mode, the tab finder, the switch to Catppuccin and a live switch from the Reticle look to the Modern look."/></p>
+<p align="center"><b>Vim keys for Firefox:</b> link hints, command line, Vim editing in text boxes, drag and drop, and a popup that shows what every key does.</p>
 
 ## 🦊 What it is
 
 DesertFox puts Vim keys in Firefox. Press `f` and a short label appears next to every link and button. Type the label to click it. Press `j` and `k` to scroll, `/` to search the page, and `:` to run any command by name, with completion.
 
-If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, counts, registers, marks, macros and `.` work as you expect. If you do not know Vim, the first day needs five keys. If you come from another keyboard tool for the browser, see [Switching to DesertFox](docs/switching.md).
+If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, counts, registers, marks, macros and `.` work as you expect. And if you don't know Vim, [the first day needs only five keys to get started](#-try-it). If you're coming from another keyboard tool for the browser, see [Switching to DesertFox](docs/switching.md).
 
-**The keys teach themselves.** Press a key that starts a longer sequence, such as `g`, and wait. A which-key popup (a popup that lists the keys that can follow and what each does) opens after a short pause. Press `<A-?>` in normal, hint, caret or visual mode to open it with the top-level keys of that mode. A Quick Start page opens when you install DesertFox, and a Practice page has 15 short lessons that you do on the page. Press `g?` to open the help page, which lists every key.
+**The keys teach themselves.** Press a key that starts a longer sequence, such as `g` (the "Go" command), and wait. A which-key popup (a popup that lists which keys can follow next and what each one does) opens after a short pause. Press `<A-?>` from almost any mode to open it and see every keybind for that mode. A Quick Start page opens when you first install DesertFox, and a Practice page has 15 short lessons that teach you how to use it. Press `g?` to open the help page to see every key and edit your settings.
 
 <p align="center"><img src="./docs/images/which-key.png" width="800" alt="The Practice page with the which-key popup open after the t key. The popup lists the tab keys, such as d for duplicate tab and T for switch tab."/></p>
 
-**Edit text with Vim keys.** Press `<A-n>` in a text box and it takes Vim commands: `ciw`, `.`, macros, visual block and the rest. The text stays in the page's own box. [How it works](#-edit-text-with-vim-keys).
+**Edit text with Vim keys.** Press `<A-n>` in a text box to activate vim text editing such as: `ciw`, `.`, macros, visual block and the rest. The text stays in the page's own box. [How it works](#-edit-text-with-vim-keys).
 
-**Drag and drop from the keyboard.** Press `;Gg`, type the label on a slider or a card, and move it with `h` `j` `k` `l`. Press `;gg` to pick an element and then pick the place to drop it. Keyboard drag is built in and needs no script.
+**Drag and drop from the keyboard.** Press `;Gg`, type the label on a slider or a card, and move it with `h` `j` `k` `l`. Press `;gg` to pick an element and then pick the place to drop it.
 
 <p align="center"><img src="./docs/images/drag.gif" width="800" alt="One card on the Practice page work board is grabbed with ;gg and dropped on the Doing column picked by hint, then grabbed again and dropped on Done."/></p>
 
@@ -40,145 +39,71 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 ## 🏆 Why DesertFox
 
-- **You learn it as you go.** A popup shows the keys that can follow a key that starts a sequence. A Quick Start page and a Practice page teach the rest. [Details](docs/design/interfaces_pages.md#which-key).
-- **You drag and drop without the mouse.** Grab a slider, a card or a list item with a hint and move it with keys. [Details](#-how-it-compares).
-- **You edit text with Vim keys.** Normal, visual and block mode work in the page's own text boxes. [Details](#-edit-text-with-vim-keys).
-- **It checks what you give it.** A typo is an error with a message, never a silent no-op. [Details](docs/design/registry.md#registry).
-- **It stays light on every page.** The script on each page is small, and the heavy parts load on first use. [Details](docs/design.md#content-script-size).
-- **It is always ready.** A page gets its keys within milliseconds of starting to load. [Details](docs/design.md#constraints-from-firefox).
-- **It grows with you.** The first day needs a few keys. Macros, per-site rules and your own commands wait until you want them. See [Features](#-features).
-- **It is safe by design.** DesertFox never runs the keys, commands or config lines you type as code, and its optional helper program takes a fixed set of requests. It has no account, telemetry or analytics ([privacy policy](docs/privacy.md)). [Details](docs/design.md#decisions).
-- **It is tested with real key presses.** A test suite presses real keys in a real Firefox.
-
-## 📝 Edit text with Vim keys
-
-<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
-
-Press `<A-n>` while you type in a text box to start Vim editing. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
-
-- **Where it works.** Plain text fields, rich text boxes such as a chat message, Slate editors such as Discord's message box, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. Draft.js editors are not supported. An editor that runs its own Vim keeps its keys.
-- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
-- **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
-- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
-- **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
-
-For everything else, press `<C-o>` while you type to open the text in your own editor, such as Neovim. This needs the [native host](#native-host-optional) and an `editor.toml` that names your editor ([setup](host/README.md)).
-
-## 📦 Install
-
-DesertFox runs in Firefox 153 and later on desktop. The native host is Linux only.
-
-On Firefox 161 and later, turn on the local files switch for DesertFox. Open `about:addons`, select DesertFox and find the switch for local files in its permissions. It is Firefox's own switch, and an add-on cannot turn it on itself. Without it, no DesertFox key works on `file:///` pages.
-
-### From addons.mozilla.org
-
-Open the [DesertFox listing](https://addons.mozilla.org/en-US/firefox/addon/465571e2162d4af9894a/) and select Add to Firefox. Firefox updates the add-on itself.
-
-### Beta
-
-A beta build is signed by Mozilla, built nightly from `main` and updates itself. Open the [latest beta](https://github.com/uhs-robert/desertfox/releases?q=prerelease%3Atrue) release, then open the `desertfox-<version>.xpi` file under Assets in Firefox. Firefox asks you to confirm the permissions, then adds the add-on. If Firefox asks for a restart, restart it. To pin the beta in a policy file, see [Release channels](docs/design.md#release-channels).
-
-### Native host (optional)
-
-The native host is a small Linux helper program. You do not need it. In the browser you can change settings with `:set` or on the settings page, edit the config files in the files editor, import and export a zip, and rebind keys.
-
-Firefox does not let extensions read files or start programs, so the host adds three things: editing a text field in your own editor with `<C-o>` in insert mode, the `,f` keys that open Firefox pages, and config files in `~/.config/desertfox/` that `config.reload` reads.
-
-To install it, run `:native.install` in DesertFox and paste the command it shows in a terminal. Then grant the `nativeMessaging` permission with the button on that page. See [host/README.md](host/README.md) for what the host can and cannot do, the config folder rule and the bridge setup.
-
-The host also installs a `desertfox` shell command. See [The desertfox shell command](#-the-desertfox-shell-command).
-
-### Browser module (optional)
-
-Firefox blocks extensions on its own pages, so a key like `J` does nothing on the settings page, a PDF or addons.mozilla.org. The browser module lifts that limit and takes your keys into Firefox itself:
-
-- Move through locked pages. Tab, scroll, search and most other keys work on `about:` pages, in the PDF viewer, in Reader View and on addons.mozilla.org. Tab and scroll keys also work on a tab that has not started loading.
-- Press the Firefox buttons that `;C` labels from the keyboard. It labels the toolbars, tabs, menus, dialogs and the downloads panel.
-- Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
-- Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
-- Get a Vim-like status bar in place of the mode badge, and a colored edge on the focused region, like an active pane.
-
-It runs on Linux and installs with `sudo`. See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
-
-### From source
-
-See [AGENTS.md](AGENTS.md) for the build and install commands.
-
-## 🚀 Try it
-
-After you install DesertFox, the Quick Start page opens. It teaches scrolling, hints, the command line, the which-key popup, modes, page search, caret and visual mode, and help, with the keys read from your keymap. It also sits in the help sidebar.
-
-Then open the Practice page from the help sidebar or the new tab page. It has 15 short lessons, from scrolling to keyboard drag, list walking and video. You do each task on the page, and the page ticks it off.
-
-The first day needs five keys: `j` and `k` to scroll, `f` to click, `:` for the command line and `g?` for help. Press `g?`, `,h` or `<F1>` on a normal page to open the help page. Press `g` and wait: a short pause after a key that starts a sequence shows the keys that can follow. Press `<A-?>` to see every top-level key.
-
-On a page where keys never reach DesertFox, such as an `about:` page or the PDF viewer, press `<A-j>` or `<A-k>` to switch to the next or previous tab. With the browser module, `J` and `K` switch tabs there, and `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move the focus between the page, a split view, the sidebar and DevTools. Pass-next and a site's off and only rules do not stop them on web pages. A site row that passes one of them drops it on every site.
+- **It stays light on every page.** The script on each page is small, and the heavy parts load on first use.
+- **It is always ready.** A page gets its keys within milliseconds of starting to load.
+- **It grows with you.** Day 1 requires just a few keys to get started. Macros, per-site rules and your own commands can wait until you want them. See [Features](#-features).
+- **It is safe by design.** DesertFox never runs the keys, commands or config lines you type as code, and its optional helper program takes a fixed set of requests. It has no account, telemetry or analytics ([privacy policy](docs/privacy.md)).
+- **It is tested with real key presses.** A test suite presses real keys in a real Firefox and checks daily for issues in Firefox Beta.
+- **It checks what you give it.** A typo is always an error with a message.
 
 ## 🔍 How it compares
 
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Keyboard drag is built in and is DesertFox's alone among the extensions compared.
+**🙎 You don't have to pick which features to give up.** Tridactyl has containers, a command line, and a config file, but no popup that shows you the keys. Surfingkeys has the popup, but no macros. qutebrowser has both, but you leave Firefox and your add-ons behind. DesertFox gives you all of it without compromise.
 
-| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Hints with modifiers | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Hint filters | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Built-in keyboard drag (`;Gg`, `;gg`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Vim editing of text boxes | ✅ in the page's own box | ❌ | ❌ | 🟡 in an editor it opens over the page | 🟡 in an external editor | 🟡 in an external editor |
-| Step through a page's items with `j` and `k` (item mode) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Built-in key integrations for specific sites](docs/compatibility.md) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
-| Hints for open menus and tooltips on very large pages | ✅ | ✅ | 🟡 skips them | not checked | ✅ | ✅ |
-| Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Generated help | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ |
-| Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
-| Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
-| Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
-| Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
-| Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
-| Helper program outside the browser | optional, fixed requests | ❌ | ❌ | optional, runs Neovim and reads a settings file | optional, runs shell commands | n/a |
-| Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
+**💁 You also get what none of the others have:**
+
+- **Drag and drop** from the keyboard.
+- **Vim text editing** right inside the page's own text boxes with modes and macros.
+- **[Item mode](docs/item_mode.md)** to step through grids, posts and search results.
+- **Ready-made keys** for specific sites.
+
+| Feature                                                                            | DesertFox                | Vimium    | Vimium C      | Surfingkeys                                     | Tridactyl                          | qutebrowser (a whole browser, not an extension) |
+| ---------------------------------------------------------------------------------- | ------------------------ | --------- | ------------- | ----------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Hints with modifiers                                                               | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Hint filters                                                                       | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Built-in keyboard drag (`;Gg`, `;gg`)                                              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| Vim editing of text boxes                                                          | ✅ in the page's own box | ❌        | ❌            | 🟡 in an editor it opens over the page          | 🟡 in an external editor           | 🟡 in an external editor                        |
+| Step through a page's items with `j` and `k` (item mode)                           | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Built-in key integrations for specific sites](docs/compatibility.md)              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅                       | 🟡        | 🟡            | 🟡                                              | ❌                                 | not checked                                     |
+| Hints for open menus and tooltips on very large pages                              | ✅                       | ✅        | 🟡 skips them | not checked                                     | ✅                                 | ✅                                              |
+| Key popup (which-key)                                                              | ✅                       | ❌        | ❌            | ✅                                              | ❌                                 | ✅                                              |
+| Generated help                                                                     | ✅                       | 🟡        | 🟡            | ✅                                              | ✅                                 | ✅                                              |
+| Command line with completion                                                       | ✅                       | 🟡        | 🟡            | 🟡                                              | ✅                                 | ✅                                              |
+| Caret mode                                                                         | ✅                       | 🟡        | 🟡            | ✅                                              | ❌                                 | ✅                                              |
+| Visual mode                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡                                 | ✅                                              |
+| Page search                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡 own `:find`, unbound by default | ✅                                              |
+| Macros                                                                             | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ✅                                              |
+| Per-site keys and settings                                                         | ✅                       | keys only | 🟡            | keys and settings                               | ✅                                 | ✅                                              |
+| Containers                                                                         | ✅                       | ❌        | 🟡            | 🟡                                              | ✅                                 | ❌                                              |
+| Config file                                                                        | ✅                       | ❌        | ❌            | 🟡                                              | ✅                                 | ✅                                              |
+| Helper program outside the browser                                                 | optional, fixed requests | ❌        | ❌            | optional, runs Neovim and reads a settings file | optional, runs shell commands      | n/a                                             |
+| Works with other Firefox add-ons                                                   | ✅                       | ✅        | ✅            | ✅                                              | ✅                                 | ❌                                              |
+| Script loaded on every page and frame                                              | 28 KB                    | 254 KB    | 94 KB         | 162 KB                                          | 1.5 MB (top page only)             | n/a                                             |
 
 ✅ yes · ❌ no · 🟡 partial
 
-Page search. Tridactyl has its own `:find` and `:findnext`, but binds no key to them by default, so `/` opens Firefox's quick find.
+<details>
+<summary><b>📚 Sources</b></summary>
 
-Item mode. None of the five documents a command that steps through a page's list items, comments or sections. The closest keys are the `n` and `N` keys of Vimium and Surfingkeys for find matches, Tridactyl's `hint -c` to hint chosen elements, and qutebrowser's caret moves by block of text. This comes from reading each project's docs and command source, not from running each one. See the [item mode guide](docs/item_mode.md).
-
-Vim editing. Surfingkeys opens the text in a built-in Vim editor (Ace), or in Neovim, and writes it back when you save. That editor has `:` commands, which DesertFox's text boxes do not. Tridactyl and qutebrowser open an external editor, as DesertFox does with `<C-o>`. Vimium and Vimium C document no Vim editing of text boxes.
-
-Keyboard drag keys. `;` starts the hint keys, and `;g` and `;G` are modifiers that turn the hint into a grab. The letter after the modifier picks which elements get hints.
-- `;Gg` grabs a draggable element and moves it with keys (grab and move). In grab mode, `h` `j` `k` `l` move it, `[` and `]` halve and double the step, `Enter` drops it and `Escape` cancels.
-- `;gg` grabs a draggable element, then hints the page again so you pick the target to drop it on (grab and choose a target).
-- The trailing `g` is the draggable filter: elements that declare drag, sliders, scrollbars and sortable handles. Another letter picks another filter, so `;ga` grabs any element and `;Ga` moves any element.
-- `;s` swipes a carousel or slider with the same `h` `j` `k` `l` keys.
-- A drag stays inside one frame, and a page that accepts only real mouse input ignores it.
-
-Hints typically appear in under a tenth of a second.
-
-Sources, read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
+Read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
 
 - Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
 - Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
 - Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
 - Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
-- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
 - qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
+- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
 
-> [!NOTE]
-> The last row shows size, not page speed. The sizes are as shipped.
-> DesertFox, Vimium C and Surfingkeys are minified, and Vimium and Tridactyl are not. DesertFox defers loading hint and caret code to first use.
+</details>
 
 <details>
 <summary><b>🧭 Where another tool fits better</b></summary>
 
-- You use Chrome, Edge or Safari. DesertFox runs on desktop Firefox only. Vimium, Vimium C and Surfingkeys cover the other browsers.
-- You want keys on every page, with no exception. Only a browser built for the keyboard, such as qutebrowser, gives that. The [browser module](#browser-module-optional) covers most of Firefox's own pages, on Linux only.
-- You want to run shell commands or your own scripting language from the browser. Tridactyl allows both, and Surfingkeys maps keys to your own JavaScript. DesertFox leaves them out on purpose.
-- You want the smallest set of keys and nothing to configure. Vimium has the fewest commands, but you learn them from its help page. DesertFox shows the next keys in its which-key popup after a short pause.
+- **You use Chrome, Edge or Safari:** Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
+- **You want to control the whole browser from the keyboard:** qutebrowser is built for that, but you give up Firefox add-ons. On Linux, DesertFox's optional [browser module](#browser-module-optionallinux-only) gives you nearly the same control inside Firefox, and you keep your password manager, Dark Reader and everything else.
+- **You want to run shell commands from the browser:** Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
+- **You only want link hints and scrolling:** Vimium has fewer keys to learn, but you learn them from its help page, and on some sites, such as Google Maps, [they don't work](docs/compatibility.md). DesertFox shows you the keys as you go.
 
 </details>
 
@@ -186,12 +111,150 @@ Sources, read in November 2026: each project's documentation, source code and sh
 
 ### 🔀 Switching from another keyboard tool
 
-[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim, what works differently, what DesertFox does not have and how to move a config. Check two things first: `J` is the next tab and `K` the previous one, and a new window is `WW`, because `wo` closes your other workspaces.
+[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim.
+
+## 📦 Install
+
+DesertFox runs in Firefox 153 and later on desktop. The optional native host and browser module are Linux only.
+
+> [!NOTE]
+> **On Firefox 161 and later:** Turn on the local files switch for DesertFox. Without it, no DesertFox key works on `file:///` pages.
+>
+> Open `about:addons`, select DesertFox and find the switch for local files in its permissions.
+
+### From addons.mozilla.org
+
+Open the [DesertFox listing](https://addons.mozilla.org/en-US/firefox/addon/465571e2162d4af9894a/) and select `Add to Firefox`. Firefox will update the add-on itself.
+
+### Beta
+
+For all the latest features and bug fixes, a beta build is built nightly from `main`, signed by Mozilla, and updates itself. You may experience some bugs if you opt-in to the beta but you will also get the latest features without having to wait for the next stable release.
+
+<details>
+<summary><b>📦 Install the Beta</b></summary>
+
+You only have to do this once and then you'll receive automatic beta updates.
+
+1. Open the [latest beta](https://github.com/uhs-robert/desertfox/releases?q=prerelease%3Atrue) release
+2. Open the `desertfox-<version>.xpi` file under Assets in Firefox.
+3. Firefox will ask you to confirm the permissions, then adds the add-on. If Firefox asks for a restart, restart it.
+
+</details>
+
+<details>
+<summary><b>🚮 Uninstall the Beta / Going back to Stable</b></summary>
+
+#### Removing the beta
+
+1. In DesertFox, open Settings and go to "Advanced: back up and restore".
+2. Press `Export settings`. If you use snippets or saved sessions, press `Export snippets` and `Export sessions` too.
+3. In `about:addons`, remove DesertFox.
+4. Install it again from addons.mozilla.org.
+5. Go back to "Advanced: back up and restore". Use `Import a zip` for the settings and snippets, and `Import sessions` for the sessions.
+
+Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the browser module or the shell command, turn their settings on again.
+
+</details>
+
+### Native host (optional/Linux only)
+
+The native host connects DesertFox to the rest of your computer. Firefox keeps extensions inside the browser, so they cannot open your editor, read your config files or take commands from a terminal.
+
+With this small Linux helper, DesertFox can:
+
+- **Open your own editor:** press `<C-o>` while you type in a text field to edit the text there.
+- **Read your config from files:** keep it in `~/.config/desertfox/`, and run `:config.reload` after you edit one.
+- **Open Firefox's own pages with a key:** `,fs` opens the settings, `,fa` the add-ons, `,fd` the downloads, etc.
+- **Take commands from a terminal, script, or AI agent:** see [The desertfox shell command](#-the-desertfox-shell-command).
+
+<details>
+<summary><b>📦 Install the native host</b></summary>
+
+1. Run `:native.install` in DesertFox.
+2. Press `Allow it` and confirm the permission in Firefox.
+3. Copy the command on the page and run it in a terminal.
+4. _Optional: press `Install and keep the native host updated` to get host updates automatically._
+5. To use your own editor, name it in `~/.config/desertfox/editor.toml`. For Neovim in kitty:
+
+   ```toml
+   argv = ["kitty", "nvim", "{file}"]
+   ```
+
+</details>
+
+<details>
+<summary><b>🚮 Uninstall the native host</b></summary>
+
+1. Run this in a terminal:
+
+   ```sh
+   rm -f ~/.mozilla/native-messaging-hosts/desert{fox,bird}_{host,bridge}.json
+   rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/desertfox/{desertfox-host,desertfox-bridge,desertfox,update.lock}
+   [ -L ~/.local/bin/desertfox ] && rm ~/.local/bin/desertfox
+   ```
+
+2. Restart Firefox.
+
+Your config in `~/.config/desertfox/` stays. If you use DesertBird in Thunderbird, this removes its native host too.
+
+</details>
+
+### Browser module (optional/Linux only)
+
+The browser module makes your keys work everywhere in Firefox, not only on web pages. Firefox blocks extensions on its own pages, so without the module a key like `J` does nothing on the settings page, in a PDF or on addons.mozilla.org.
+
+With the browser module, you can:
+
+- **Use your keys on locked pages and add-ons:** switch tabs, scroll, search and follow hints on `about:` pages, in PDFs, in Reader View and on addons.mozilla.org.
+- **Press Firefox's own buttons:** `;C` labels the toolbars, tabs, menus, dialogs, add-ons, and the downloads panel. Type a label to press that button.
+- **Walk Firefox's own lists:** `j` and `k` move through the sidebar, vertical tabs, menus, the Library, DevTools trees and the print dialog.
+- **Work in splits:** `en` opens a split, `eu` closes it, and `e<` and `e>` resize it. `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move between the page, the other pane, the sidebar and DevTools.
+- **See your mode in a status bar:** a Vim-like bar replaces the mode badge, and a colored edge marks the part of Firefox that has the focus.
+
+> [!NOTE]
+> It needs `sudo`, because it installs into the Firefox folder.
+
+<details>
+<summary><b>📦 Install the browser module</b></summary>
+
+1. Run `:browser_module.install` in DesertFox.
+2. Copy the command on the page and run it in a terminal.
+3. In `about:config`, set `desertfox.browser_module.enabled` to `true`. If it does not exist, create it as a Boolean.
+4. Run `:set browser_module true` in DesertFox.
+5. Restart Firefox.
+
+</details>
+
+<details>
+<summary><b>🚮 Uninstall the browser module</b></summary>
+
+1. Run `:browser_module.install` in DesertFox and copy the command.
+2. Paste it in a terminal, but do not run it yet. Add `--uninstall` after `bash install.sh`, before the last quote.
+3. Run the command.
+4. Restart Firefox.
+
+</details>
+
+To update it or fix a problem, see [the browser module guide](docs/browser-module.md).
+
+### From source
+
+See [AGENTS.md](AGENTS.md) for the build and install commands.
+
+## 🚀 Try it
+
+After you install DesertFox, the Quick Start page opens. It teaches basic usage with the actual keys from your keymap configuration.
+
+You can also access the Practice page from the help sidebar for the full course: it has 15 short lessons. Think of it as your vim tutor!
+
+The first day only needs five keys: `j` and `k` to scroll, `f` to click, `:` for the command line and `g?` for help. As a bonus, press `<A-?>` to see every top-level key from almost any mode to continue learning.
+
+Some privileged pages, such as an `about:` page or the PDF viewer, block DesertFox keys. You can [install the browser module on Linux](#browser-module-optionallinux-only) to bypass those restrictions. For those who do not install it, you can press `<A-j>` or `<A-k>` to switch to the next or previous tab.
 
 ## ✨ Features
 
 - Click anything with `f`, and scroll, search, select text and drag without the mouse.
-- Edit text boxes with [Vim keys](#-edit-text-with-vim-keys), or in your own editor.
+- Edit text boxes with [built-in Vim text editing](#-edit-text-with-vim-keys), or in your own editor.
 - Run any command by name with `:`, with completion for every flag and value.
 - Manage tabs, bookmarks, history, containers and tab sessions.
 - Walk a page's lists and grids one item at a time with `I`, `j` and `k`. [Item mode guide](docs/item_mode.md).
@@ -241,7 +304,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 - Run commands by name: `:` opens a line that completes commands, flags, tabs, bookmarks, history and search engines.
 - Open a page or search with `o`, or in a new tab with `O`.
 - Search the web: bind a key to any search engine. An engine can read the page you are on, for example to search inside the current GitHub repository.
-- Open Firefox's own pages, such as settings, add-ons and downloads, with the `,f` keys. They need the native host (see [Install](#-install)). Without it, DesertFox copies the address for you to paste.
+- Open Firefox's own pages, such as settings, add-ons and downloads, with the `,f` keys. They need the native host or the browser module (see [Install](#-install)). Without either, DesertFox copies the address for you to paste.
 - Open bookmarks, add them and file them in folders from the keyboard.
 
 </details>
@@ -278,6 +341,25 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 
 </details>
 
+## 📝 Edit text with Vim keys
+
+<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
+
+Press `<A-n>` while you type in a text box to start Vim editing. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
+
+<details>
+<summary><b>📖 Where it works, macros and what is missing</b></summary>
+
+- **Where it works.** Plain text fields, rich text boxes such as a chat message, Slate editors such as Discord's message box, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. Draft.js editors are not supported. An editor that runs its own Vim keeps its keys.
+- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
+- **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
+- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
+- **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
+
+</details>
+
+For everything else, press `<C-o>` while you type to open the text in your own editor, such as Neovim. This needs the [native host](#native-host-optionallinux-only) and an `editor.toml` that names your editor.
+
 ## 💻 The `desertfox` shell command
 
 `desertfox` is a command-line program that the native host installs. Scripts, other programs and agents use it to drive Firefox through DesertFox.
@@ -293,7 +375,19 @@ desertfox theme oasis_moonlight # set the theme (with theme = "desktop")
 
 Run `desertfox list` for the commands a program may run, and `desertfox --help` for every verb.
 
-It is off by default and safe by design:
+It is off by default and safe by design.
+
+<details>
+<summary><b>📦 Turn it on (Linux only)</b></summary>
+
+1. [Install the native host](#native-host-optionallinux-only).
+2. Run `:set bridge true` in DesertFox.
+3. To let programs list, switch, capture and close your tabs, run `:set bridge_share_tabs true` too.
+
+</details>
+
+<details>
+<summary><b>🔒 What a program can and cannot do</b></summary>
 
 - It needs `bridge = true` and the `nativeMessaging` permission. Tab verbs such as `tabs`, `capture` and `close` also need `bridge_share_tabs`.
 - Each command carries a `bridge` flag. A program can run a command only when the flag is true, and DesertFox checks every argument with the same validator as the keys.
@@ -301,32 +395,41 @@ It is off by default and safe by design:
 - Private tabs and their ids are never shared. A private window shows only its mode.
 - The bridge has no shell verb. Its socket is readable only by your user.
 
-It works on Linux only and needs the native host and the bridge setup. See [host/README.md](host/README.md) for setup.
+</details>
 
 ## 🏜️ Known limits
 
-- Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints on `about:` pages run only on a fixed list, and other `about:` pages show a notice. The Browser Toolbox and the options page of another add-on inside `about:addons` get no keys.
-- Without the module, a plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
-- Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
-- On Firefox 161 and later, DesertFox keys work on `file:///` pages only after you turn on its local files switch in `about:addons` (see [Install](#-install)). Firefox asks for this opt-in for every add-on.
-- Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab, in a sidebar panel and in a toolbar popup (`browser_module_addons`), and not in an options page inside `about:addons`. A panel and a popup each take a smaller set of keys of their own.
-- Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
+### Without the [browser module](#browser-module-optionallinux-only)
+
+- **Firefox's own pages:** most keys do not work on `about:` pages, in PDFs, in Reader View or on addons.mozilla.org. You can still switch tabs with `<A-j>` and `<A-k>`, or type `df` and a command in the address bar, such as `df tab.next`.
+- **Tabs that have not started loading:** a key such as `J` does nothing there. Use `<A-j>` and `<A-k>`.
+- **Pages of other add-ons:** DesertFox keys do not work there.
+
+### With the browser module
+
+- **A few `about:` pages have no hints.** DesertFox tells you when you are on one.
+- **Two places get no keys:** the Browser Toolbox, and another add-on's options inside `about:addons`.
+- **Sidebar panels and popups of other add-ons** have a smaller set of keys.
+
+### Always
+
+- **Keyboard drag:** some pages may accept only a real mouse and ignore it. You cannot drag out of a frame, a tab or a window.
+- **Local files:** On Firefox 160 and earlier, DesertFox cannot open a `file://` link so you must copy the address and paste it into the address bar. On Firefox 161 and later, keys do work on local files but only after you [turn on the local files switch](#-install).
 
 ## 💛 Support
 
-DesertFox is free. If it saves you time, you can sponsor its development on [GitHub Sponsors](https://github.com/sponsors/uhs-robert). The toolbar popup has the same link. Nothing in the add-on asks for it.
+DesertFox is free. If it saves you time, you can sponsor its development on [GitHub Sponsors](https://github.com/sponsors/uhs-robert).
 
 ## 🧭 Docs
 
-- [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
 - [docs/site_rows.md](docs/site_rows.md): the keys DesertFox adds on named sites.
-- [docs/firefox-behavior.md](docs/firefox-behavior.md): what Firefox allows, measured.
-- [src/README.md](src/README.md): a code map for contributors.
+
+Contributing: see the [design](docs/design.md), [what Firefox allows](docs/firefox-behavior.md) and the [code map](src/README.md).
 
 ## License
 
