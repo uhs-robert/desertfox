@@ -471,4 +471,4 @@ Default keys of the other tools, read on 2026-12-29:
 - Surfingkeys: [default.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js), [normal.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/normal.js) and, for its features, the [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md).
 - qutebrowser: [qutebrowser/config/configdata.yml](https://github.com/qutebrowser/qutebrowser/blob/main/qutebrowser/config/configdata.yml).
 
-Built-in keyboard drag comes from the [full comparison](comparison.md), which lists its own sources.
+Built-in keyboard drag comes from the README comparison, which has its own [sources](comparison.md#sources).

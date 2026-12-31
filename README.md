@@ -116,30 +116,42 @@ On a page where keys never reach DesertFox, such as an `about:` page or the PDF 
 
 ## 🔍 How it compares
 
-DesertFox next to the other keyboard tools for Firefox, and qutebrowser, which is a browser of its own.
+Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up. Keyboard drag is built in and is DesertFox's alone among the extensions compared.
 
-| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a browser) |
+| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Built-in keyboard drag | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Vim editing of text boxes | ✅ in page | ❌ | ❌ | 🟡 overlay editor | 🟡 external editor | 🟡 external editor |
-| [Item mode](docs/item_mode.md) (`j`/`k` through items) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Hints with modifiers | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
+| Hint filters | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
+| Built-in keyboard drag (`;Gg`, `;gg`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Vim editing of text boxes | ✅ in the page's own box | ❌ | ❌ | 🟡 in an editor it opens over the page | 🟡 in an external editor | 🟡 in an external editor |
+| Step through a page's items with `j` and `k` (item mode) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| [Built-in key integrations for specific sites](docs/compatibility.md) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
+| Hints for open menus and tooltips on very large pages | ✅ | ✅ | 🟡 skips them | not checked | ✅ | ✅ |
 | Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
+| Generated help | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ |
 | Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| Per-site keys and settings | ✅ | keys only | 🟡 | ✅ | ✅ | ✅ |
+| Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
+| Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
+| Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
+| Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
 | Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
+| Helper program outside the browser | optional, fixed requests | ❌ | ❌ | optional, runs Neovim and reads a settings file | optional, runs shell commands | n/a |
 | Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
 
 ✅ yes · ❌ no · 🟡 partial
 
-[The full comparison](docs/comparison.md) has more features, notes, and sources with their dates.
+[Notes and sources](docs/comparison.md) for this table.
 
 <details>
 <summary><b>🧭 Where another tool fits better</b></summary>
 
 - DesertFox runs on desktop Firefox only, while Vimium, Vimium C and Surfingkeys cover other browsers.
 - For keys on every page with no exception, you need a keyboard browser such as qutebrowser.
-- Tridactyl runs shell commands and your own scripts, which DesertFox leaves out on purpose.
+- Tridactyl runs shell commands from the browser, which DesertFox leaves out on purpose.
 - Vimium has the fewest commands, if you want the smallest set of keys and nothing to configure.
 
 </details>
@@ -283,7 +295,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 - [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
 - [docs/switching.md](docs/switching.md): coming from Tridactyl, Vimium, Surfingkeys, qutebrowser or Vim.
-- [docs/comparison.md](docs/comparison.md): DesertFox next to other keyboard tools, feature by feature, with sources.
+- [docs/comparison.md](docs/comparison.md): notes and sources for the README's comparison table.
 - [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.

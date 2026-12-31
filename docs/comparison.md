@@ -1,32 +1,6 @@
-# How DesertFox compares
+# Notes and sources for the comparison table
 
-DesertFox next to the Vimium, Vimium C, Surfingkeys and Tridactyl extensions and the qutebrowser browser. [Where another tool fits better](#where-another-tool-fits-better) says when to pick one of them, and [Switching to DesertFox](switching.md) has the key tables. [Sources](#sources) says where each claim comes from and when it was read.
-
-| Feature | DesertFox | Vimium | Vimium C | Surfingkeys | Tridactyl | qutebrowser (a whole browser, not an extension) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Hints with modifiers | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Hint filters | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ |
-| Built-in keyboard drag (`;Gg`, `;gg`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Vim editing of text boxes | ✅ in the page's own box | ❌ | ❌ | 🟡 in an editor it opens over the page | 🟡 in an external editor | 🟡 in an external editor |
-| Step through a page's items with `j` and `k` (item mode) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Built-in key integrations for specific sites](compatibility.md) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| [Works in frames from other sites (sign-in popups, embeds)](compatibility.md) | ✅ | 🟡 | 🟡 | 🟡 | ❌ | not checked |
-| Hints for open menus and tooltips on very large pages | ✅ | ✅ | 🟡 skips them | not checked | ✅ | ✅ |
-| Key popup (which-key) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Generated help | ✅ | 🟡 | 🟡 | ✅ | ✅ | ✅ |
-| Command line with completion | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ |
-| Caret mode | ✅ | 🟡 | 🟡 | ✅ | ❌ | ✅ |
-| Visual mode | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
-| Page search | ✅ | ✅ | ✅ | ✅ | 🟡 own `:find`, unbound by default | ✅ |
-| Macros | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Per-site keys and settings | ✅ | keys only | 🟡 | keys and settings | ✅ | ✅ |
-| Containers | ✅ | ❌ | 🟡 | 🟡 | ✅ | ❌ |
-| Config file | ✅ | ❌ | ❌ | 🟡 | ✅ | ✅ |
-| Helper program outside the browser | optional, fixed requests | ❌ | ❌ | optional, runs Neovim and reads a settings file | optional, runs shell commands | n/a |
-| Works with other Firefox add-ons | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Script loaded on every page and frame | 28 KB | 254 KB | 94 KB | 162 KB | 1.5 MB (top page only) | n/a |
-
-✅ yes · ❌ no · 🟡 partial
+These notes belong to the table under [How it compares](../README.md#-how-it-compares) in the README. [Sources](#sources) says where each claim comes from and when it was read, [Where another tool fits better](#where-another-tool-fits-better) says when to pick another tool, and [Switching to DesertFox](switching.md) has the key tables.
 
 ## Vim editing of text boxes
 
@@ -42,7 +16,7 @@ Tridactyl has its own `:find` and `:findnext`, but binds no key to them by defau
 
 ## Script size
 
-The table's last row shows size, not page speed. The sizes are as shipped. DesertFox, Vimium C and Surfingkeys are minified, and Vimium and Tridactyl are not. DesertFox defers loading hint and caret code to first use.
+The last row of the README table shows size, not page speed. The sizes are as shipped. DesertFox, Vimium C and Surfingkeys are minified, and Vimium and Tridactyl are not. DesertFox defers loading hint and caret code to first use.
 
 ## Where another tool fits better
 
