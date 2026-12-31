@@ -149,10 +149,10 @@ Power without a manual to memorize, a new browser to learn, or your Firefox add-
 <details>
 <summary><b>🧭 Where another tool fits better</b></summary>
 
-- You use Chrome, Edge or Safari: Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
-- You want keys on Firefox's own pages on macOS or Windows: qutebrowser, which is a browser of its own. On Linux, DesertFox's optional [browser module](#browser-module-optional) covers most of them.
-- You want to run shell commands from the browser: Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
-- You only want link hints and scrolling: Vimium, which has less to learn. DesertFox needs no setup either, and its key popup shows you the rest when you want it.
+- **You use Chrome, Edge or Safari:** Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
+- **You want keys on Firefox's own pages on macOS or Windows:** qutebrowser, which is a browser of its own. On Linux, DesertFox's optional [browser module](#browser-module-optional) covers most of them.
+- **You want to run shell commands from the browser:** Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
+- **You only want link hints and scrolling:** Vimium, which has less to learn. DesertFox needs no setup either, and its key popup shows you the rest when you want it.
 
 </details>
 
