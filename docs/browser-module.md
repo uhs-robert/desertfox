@@ -53,7 +53,7 @@ Change these on the settings page or with `:set`.
 ## What it cannot do
 
 - **No keys** in the Browser Toolbox or on another add-on's options inside `about:addons`.
-- **No hints on a few `about:` pages or on the pages of Firefox's privileged add-ons.** DesertFox says "Hints do not run on this page".
+- **No hints on a few `about:` pages or on the pages of Firefox's privileged add-ons.** On those `about:` pages DesertFox says "Hints do not run on this page"; on the add-on pages nothing happens.
 - **Some buttons need your own `Enter`.** A hint on a button that grants access or deletes something only marks it.
 
 ## When it does not work
@@ -70,7 +70,7 @@ Change these on the settings page or with `:set`.
 <summary><b>🛟 Turn it off or remove it by hand</b></summary>
 
 1. In DesertFox, run `:set browser_module false`.
-2. In `about:config`, set `desertfox.browser_module.enabled` to `false` and restart. If Firefox does not start, add this line to `user.js` in your profile folder. To turn the module back on, remove that line, set `desertfox.browser_module.enabled` to `true` in `about:config` and restart.
+2. In `about:config`, set `desertfox.browser_module.enabled` to `false` and restart. If Firefox does not start, add this line to `user.js` in your profile folder. To turn the module back on, remove that line, set `desertfox.browser_module.enabled` to `true` in `about:config`, run `:set browser_module true` and restart.
 
    ```js
    user_pref("desertfox.browser_module.enabled", false);
