@@ -39,9 +39,6 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 
 ## 🏆 Why DesertFox
 
-- **You learn it as you go.** A popup reminds you which keys do what while you use it. A Quick Start page and a Practice page teach the rest.
-- **You drag and drop without the mouse.** Grab a slider, a card or a list item with a hint and move it with keys.
-- **You edit text with Vim keys/modes/macros.** Normal, visual and block mode work in the page's own text boxes. [Details](#-edit-text-with-vim-keys).
 - **It stays light on every page.** The script on each page is small, and the heavy parts load on first use.
 - **It is always ready.** A page gets its keys within milliseconds of starting to load.
 - **It grows with you.** Day 1 requires just a few keys to get started. Macros, per-site rules and your own commands can wait until you want them. See [Features](#-features).
@@ -49,19 +46,68 @@ If you know Vim, you already know DesertFox. Modes, `hjkl`, `gg` and `G`, `yy`, 
 - **It is tested with real key presses.** A test suite presses real keys in a real Firefox and checks daily for issues in Firefox Beta.
 - **It checks what you give it.** A typo is always an error with a message.
 
-## 📝 Edit text with Vim keys
+## 🔍 How it compares
 
-<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
+Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up.
 
-Press `<A-n>` while you type in a text box to start Vim editing. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
+> [!NOTE]
+> Only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
 
-- **Where it works.** Plain text fields, rich text boxes such as a chat message, Slate editors such as Discord's message box, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. Draft.js editors are not supported. An editor that runs its own Vim keeps its keys.
-- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
-- **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
-- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
-- **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
+| Feature                                                                            | DesertFox                | Vimium    | Vimium C      | Surfingkeys                                     | Tridactyl                          | qutebrowser (a whole browser, not an extension) |
+| ---------------------------------------------------------------------------------- | ------------------------ | --------- | ------------- | ----------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Hints with modifiers                                                               | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Hint filters                                                                       | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
+| Built-in keyboard drag (`;Gg`, `;gg`)                                              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| Vim editing of text boxes                                                          | ✅ in the page's own box | ❌        | ❌            | 🟡 in an editor it opens over the page          | 🟡 in an external editor           | 🟡 in an external editor                        |
+| Step through a page's items with `j` and `k` (item mode)                           | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Built-in key integrations for specific sites](docs/compatibility.md)              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
+| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅                       | 🟡        | 🟡            | 🟡                                              | ❌                                 | not checked                                     |
+| Hints for open menus and tooltips on very large pages                              | ✅                       | ✅        | 🟡 skips them | not checked                                     | ✅                                 | ✅                                              |
+| Key popup (which-key)                                                              | ✅                       | ❌        | ❌            | ✅                                              | ❌                                 | ✅                                              |
+| Generated help                                                                     | ✅                       | 🟡        | 🟡            | ✅                                              | ✅                                 | ✅                                              |
+| Command line with completion                                                       | ✅                       | 🟡        | 🟡            | 🟡                                              | ✅                                 | ✅                                              |
+| Caret mode                                                                         | ✅                       | 🟡        | 🟡            | ✅                                              | ❌                                 | ✅                                              |
+| Visual mode                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡                                 | ✅                                              |
+| Page search                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡 own `:find`, unbound by default | ✅                                              |
+| Macros                                                                             | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ✅                                              |
+| Per-site keys and settings                                                         | ✅                       | keys only | 🟡            | keys and settings                               | ✅                                 | ✅                                              |
+| Containers                                                                         | ✅                       | ❌        | 🟡            | 🟡                                              | ✅                                 | ❌                                              |
+| Config file                                                                        | ✅                       | ❌        | ❌            | 🟡                                              | ✅                                 | ✅                                              |
+| Helper program outside the browser                                                 | optional, fixed requests | ❌        | ❌            | optional, runs Neovim and reads a settings file | optional, runs shell commands      | n/a                                             |
+| Works with other Firefox add-ons                                                   | ✅                       | ✅        | ✅            | ✅                                              | ✅                                 | ❌                                              |
+| Script loaded on every page and frame                                              | 28 KB                    | 254 KB    | 94 KB         | 162 KB                                          | 1.5 MB (top page only)             | n/a                                             |
 
-For everything else, press `<C-o>` while you type to open the text in your own editor, such as Neovim. This needs the [native host](#native-host-optionallinux-only) and an `editor.toml` that names your editor.
+✅ yes · ❌ no · 🟡 partial
+
+<details>
+<summary><b>📚 Sources</b></summary>
+
+Read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
+
+- Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
+- Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
+- Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
+- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
+- qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
+- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
+
+</details>
+
+<details>
+<summary><b>🧭 Where another tool fits better</b></summary>
+
+- **You use Chrome, Edge or Safari:** Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
+- **You want to control the whole browser from the keyboard:** qutebrowser is built for that, but you give up Firefox add-ons. On Linux, DesertFox's optional [browser module](#browser-module-optionallinux-only) gives you nearly the same control inside Firefox, and you keep your password manager, Dark Reader and everything else.
+- **You want to run shell commands from the browser:** Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
+- **You only want link hints and scrolling:** Vimium has fewer keys to learn, but you learn them from its help page, and on some sites, such as Google Maps, [they don't work](docs/compatibility.md). DesertFox shows you the keys as you go.
+
+</details>
+
+<a id="switching-from-tridactyl-vimium-or-vim"></a>
+
+### 🔀 Switching from another keyboard tool
+
+[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim.
 
 ## 📦 Install
 
@@ -198,69 +244,6 @@ The first day only needs five keys: `j` and `k` to scroll, `f` to click, `:` for
 
 Some privileged pages, such as an `about:` page or the PDF viewer, block DesertFox keys. You can [install the browser module on Linux](#browser-module-optionallinux-only) to bypass those restrictions. For those who do not install it, you can press `<A-j>` or `<A-k>` to switch to the next or previous tab.
 
-## 🔍 How it compares
-
-Power without a manual to memorize, a new browser to learn, or your Firefox add-ons to give up.
-
-> [!NOTE]
-> Only DesertFox has built-in keyboard drag and drop, Vim editing right in the page's own text boxes, [item mode](docs/item_mode.md) to step through a page's posts and results, and ready-made keys for specific sites. It is also the only extension here with macros.
-
-| Feature                                                                            | DesertFox                | Vimium    | Vimium C      | Surfingkeys                                     | Tridactyl                          | qutebrowser (a whole browser, not an extension) |
-| ---------------------------------------------------------------------------------- | ------------------------ | --------- | ------------- | ----------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
-| Hints with modifiers                                                               | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
-| Hint filters                                                                       | ✅                       | 🟡        | ✅            | ✅                                              | ✅                                 | ✅                                              |
-| Built-in keyboard drag (`;Gg`, `;gg`)                                              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
-| Vim editing of text boxes                                                          | ✅ in the page's own box | ❌        | ❌            | 🟡 in an editor it opens over the page          | 🟡 in an external editor           | 🟡 in an external editor                        |
-| Step through a page's items with `j` and `k` (item mode)                           | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
-| [Built-in key integrations for specific sites](docs/compatibility.md)              | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ❌                                              |
-| [Works in frames from other sites (sign-in popups, embeds)](docs/compatibility.md) | ✅                       | 🟡        | 🟡            | 🟡                                              | ❌                                 | not checked                                     |
-| Hints for open menus and tooltips on very large pages                              | ✅                       | ✅        | 🟡 skips them | not checked                                     | ✅                                 | ✅                                              |
-| Key popup (which-key)                                                              | ✅                       | ❌        | ❌            | ✅                                              | ❌                                 | ✅                                              |
-| Generated help                                                                     | ✅                       | 🟡        | 🟡            | ✅                                              | ✅                                 | ✅                                              |
-| Command line with completion                                                       | ✅                       | 🟡        | 🟡            | 🟡                                              | ✅                                 | ✅                                              |
-| Caret mode                                                                         | ✅                       | 🟡        | 🟡            | ✅                                              | ❌                                 | ✅                                              |
-| Visual mode                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡                                 | ✅                                              |
-| Page search                                                                        | ✅                       | ✅        | ✅            | ✅                                              | 🟡 own `:find`, unbound by default | ✅                                              |
-| Macros                                                                             | ✅                       | ❌        | ❌            | ❌                                              | ❌                                 | ✅                                              |
-| Per-site keys and settings                                                         | ✅                       | keys only | 🟡            | keys and settings                               | ✅                                 | ✅                                              |
-| Containers                                                                         | ✅                       | ❌        | 🟡            | 🟡                                              | ✅                                 | ❌                                              |
-| Config file                                                                        | ✅                       | ❌        | ❌            | 🟡                                              | ✅                                 | ✅                                              |
-| Helper program outside the browser                                                 | optional, fixed requests | ❌        | ❌            | optional, runs Neovim and reads a settings file | optional, runs shell commands      | n/a                                             |
-| Works with other Firefox add-ons                                                   | ✅                       | ✅        | ✅            | ✅                                              | ✅                                 | ❌                                              |
-| Script loaded on every page and frame                                              | 28 KB                    | 254 KB    | 94 KB         | 162 KB                                          | 1.5 MB (top page only)             | n/a                                             |
-
-✅ yes · ❌ no · 🟡 partial
-
-<details>
-<summary><b>📚 Sources</b></summary>
-
-Read in November 2026: each project's documentation, source code and shipped add-on. Script sizes, containers and text editing were read again on 25 December 2026. Tridactyl's page search was read on 29 December 2026.
-
-- Vimium: [README](https://github.com/philc/vimium/blob/master/README.md) and its [command list](https://github.com/philc/vimium/blob/master/background_scripts/all_commands.js).
-- Vimium C: [README](https://github.com/gdh1995/vimium-c/blob/master/README.md), its [command descriptions](https://github.com/gdh1995/vimium-c/blob/master/i18n/en/help_dialog.json) and the 2.13.3 add-on.
-- Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
-- Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
-- qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
-- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
-
-</details>
-
-<details>
-<summary><b>🧭 Where another tool fits better</b></summary>
-
-- **You use Chrome, Edge or Safari:** Vimium, Vimium C or Surfingkeys. DesertFox runs on desktop Firefox only.
-- **You want to control the whole browser from the keyboard:** qutebrowser is built for that, but you give up Firefox add-ons. On Linux, DesertFox's optional [browser module](#browser-module-optionallinux-only) gives you nearly the same control inside Firefox, and you keep your password manager, Dark Reader and everything else.
-- **You want to run shell commands from the browser:** Tridactyl. DesertFox chooses not to, so a bad page or config can't use it to run programs on your computer.
-- **You only want link hints and scrolling:** Vimium has fewer keys to learn, but you learn them from its help page, and on some sites, such as Google Maps, [they don't work](docs/compatibility.md). DesertFox shows you the keys as you go.
-
-</details>
-
-<a id="switching-from-tridactyl-vimium-or-vim"></a>
-
-### 🔀 Switching from another keyboard tool
-
-[Switching to DesertFox](docs/switching.md) has key tables for Tridactyl, Vimium, Surfingkeys, qutebrowser and Vim.
-
 ## ✨ Features
 
 - Click anything with `f`, and scroll, search, select text and drag without the mouse.
@@ -351,15 +334,28 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 
 </details>
 
+## 📝 Edit text with Vim keys
+
+<p align="center"><img src="./docs/images/vim.gif" width="800" alt="A chat message edited with Vim keys. Alt+N starts normal mode, ciw changes Monday to Friday, cw changes bring to pack and the dot key repeats that on two more lines. A macro recorded with qa turns pack slides into pack the slides today, 2@a plays it on the other two lines, and a visual block puts a dash in front of all three."/></p>
+
+Press `<A-n>` while you type in a text box to start Vim editing. `i` types again, `Escape` returns to Vim's normal mode, and a second `Escape` leaves the box. To start it with `Escape` too, run `:set vim_on_escape true`, or set that for one site in a site rule.
+
+<details>
+<summary><b>📖 Where it works, macros and what is missing</b></summary>
+
+- **Where it works.** Plain text fields, rich text boxes such as a chat message, Slate editors such as Discord's message box, CodeMirror, Ace and Monaco editors, and DesertFox's own command line. Draft.js editors are not supported. An editor that runs its own Vim keeps its keys.
+- **What works.** Motions, counts, operators, text objects such as `iw`, `i"` and `ip`, registers, `.`, `u` and `<C-r>`. `v`, `V` and `<C-v>` select, `R` replaces, and `"+y` and `"+p` use the clipboard. The command line has no macros, visual block or indent. [Every key](docs/keymap.md#vim).
+- **Macros.** Press `q` and a letter to record what you do in the box, `q` to stop, and `@` with the letter to play it back. `3@a` plays it three times, and one `u` undoes a whole replay.
+- **Long lines.** In plain and rich text boxes, `j` and `k` move by the rows you see. A count (`2j`), an operator (`dj`) and a `V` or `<C-v>` selection still go by whole lines, and `gj` and `gk` always go by row. Run `:set vim_wrapped_rows false` to move by whole lines, as Vim does.
+- **What is missing.** There is no `:`, `/`, `gu` or `>>` inside a box. To indent, select with `V` and press `>`.
+
+</details>
+
+For everything else, press `<C-o>` while you type to open the text in your own editor, such as Neovim. This needs the [native host](#native-host-optionallinux-only) and an `editor.toml` that names your editor.
+
 ## 💻 The `desertfox` shell command
 
 `desertfox` is a command-line program that the native host installs. Scripts, other programs and agents use it to drive Firefox through DesertFox.
-
-To turn it on (Linux only):
-
-1. [Install the native host](#native-host-optionallinux-only).
-2. Run `:set bridge true` in DesertFox.
-3. To let programs list, switch, capture and close your tabs, run `:set bridge_share_tabs true` too.
 
 ```sh
 desertfox run tab.next          # run one DesertFox command in the focused window
@@ -372,13 +368,27 @@ desertfox theme oasis_moonlight # set the theme (with theme = "desktop")
 
 Run `desertfox list` for the commands a program may run, and `desertfox --help` for every verb.
 
-It is off by default and safe by design:
+It is off by default and safe by design.
+
+<details>
+<summary><b>📦 Turn it on (Linux only)</b></summary>
+
+1. [Install the native host](#native-host-optionallinux-only).
+2. Run `:set bridge true` in DesertFox.
+3. To let programs list, switch, capture and close your tabs, run `:set bridge_share_tabs true` too.
+
+</details>
+
+<details>
+<summary><b>🔒 What a program can and cannot do</b></summary>
 
 - It needs `bridge = true` and the `nativeMessaging` permission. Tab verbs such as `tabs`, `capture` and `close` also need `bridge_share_tabs`.
 - Each command carries a `bridge` flag. A program can run a command only when the flag is true, and DesertFox checks every argument with the same validator as the keys.
 - A fixed never-list wins over the flag. It covers config, settings, sessions, the clipboard, debugging, the native host, permissions, page reload and save, the hint picker and replaying macros or repeats, among others. Snippets never run from outside.
 - Private tabs and their ids are never shared. A private window shows only its mode.
 - The bridge has no shell verb. Its socket is readable only by your user.
+
+</details>
 
 ## 🏜️ Known limits
 
@@ -411,9 +421,8 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 - [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
 - [docs/site_rows.md](docs/site_rows.md): the keys DesertFox adds on named sites.
-- [docs/firefox-behavior.md](docs/firefox-behavior.md): what Firefox allows, measured.
-- [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
-- [src/README.md](src/README.md): a code map for contributors.
+
+Contributing: see the [design](docs/design.md), [what Firefox allows](docs/firefox-behavior.md) and the [code map](src/README.md).
 
 ## License
 
