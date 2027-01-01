@@ -1,78 +1,79 @@
 # Site compatibility
 
-The sites DesertFox was checked on, what it does there, and how three other keyboard extensions for Firefox do on the same checks. A different design choice is not a defect, and the notes say so where it applies.
+DesertFox worked by keyboard alone on every site scored in this test except Excalidraw, a drawing app where all four tools failed. The test compared it with Vimium, Vimium C and Tridactyl, each with its default settings, in November 2026.
 
-## How to read the table
+On ten of the rows below, such as YouTube, GitHub and Wikipedia, all four tools did equally well. The differences are in web apps that handle keys themselves: Google Docs and Sheets, Google Maps, Gmail and AI chats. No other tool got a better mark than DesertFox on any row, but each of them matched it on several.
 
-Each result cell is a mark and an evidence tag, such as `✅ R`.
+The results are a snapshot. They come mostly from DesertFox 0.1.24 and have not been rerun on the current release. [How it was tested](#how-it-was-tested) has the details.
 
-| Mark | Meaning |
-| --- | --- |
-| ✅ | The site's main tasks work by keyboard alone. |
-| ⚠️ | The main tasks work by keyboard, but a step needs one click first, for example into a pane, or movement works only with some keys. The note says which. |
-| ❌ | A main task has no lasting key path. Keys stay trapped, or every step needs a click again, or an action such as selecting items has no key. The note says which. |
-| n/a | The check does not apply. |
+## Results
 
-| Tag | Meaning |
-| --- | --- |
-| R | Rig run on the live site, or on a local test page where the row says so. `PAGES=sites PASSES=3 just measure-rivals`, see [`tools/measure/rivals/README.md`](../tools/measure/rivals/README.md). |
-| H | Hand check in a real browser session. Steps in [`tools/measure/rivals/hand_checks.md`](../tools/measure/rivals/hand_checks.md). |
-| A | Automated test on a local stand-in page, never the live site. |
-| S | Source check: the project's code was read, nothing was run. |
+✅ the main tasks work by keyboard alone · ⚠️ they work, but a step needs a click first or only some keys move · ❌ a main task has no lasting way to do it by keyboard · n/a not scored
 
-All R cells: 2026-11-14, Firefox 160.0 (headless, fresh profile per tool, default keys and settings), DesertFox 0.1.24, Vimium 2.4.2, Vimium C 2.12.3, Tridactyl 1.25.1, three passes per site and tool. A cell shows the result most passes gave. Run 7b covers every site (rig commit `88b037dc`, extension build `eb5086b1`). Run 8b (build `c77c6e05`) reran Reddit and X. The rival Reddit and X cells come from run 8b. A later rerun of Reddit and X on main `0f4b1821` (3 passes, same rival versions) supplies DesertFox's cells on those two rows. A later rerun of Amazon on main `65a2a75d` (3 passes, same rival versions) supplies the R cells on the Amazon row. The run 7b build predates #656, which affects only the embed `play` result. The H cells come from hand checks. Hand checks on 2026-11-14 covered the three rivals on Sheets (view), and all four tools on Sheets (editing), Docs (view), Docs (editing), Reddit, Amazon, Google Drive, Gmail, Discord, ChatGPT and Claude web. DesertFox on Docs (view) was also checked on 2026-11-13, and DesertFox on Sheets (view) on earlier builds (0.1.20 and 0.1.21). Hand checks on 2026-11-14 also covered all four tools on Google Maps, DesertFox, Vimium and Vimium C on Excalidraw, and all four tools on the StackBlitz lodash page. The rivals ran the same pinned versions as the R cells. Later rig runs on the same day with the same versions supply the changed R cells: Hacker News activation from `rig-hn-activate` run 1, Maps and Excalidraw movement from `rig-canvas-scroll` run 4, and StackBlitz movement from `rig-canvas-scroll` run 6. A rig run is a dated snapshot, not a test, because sites change.
+| Site | DesertFox | Vimium | Vimium C | Tridactyl | What you would notice |
+| --- | --- | --- | --- | --- | --- |
+| YouTube (watch page) | ✅ | ✅ | ✅ | ✅ | DesertFox also has keys for play and volume. The others have none by default. |
+| Google Sheets (public sheet, view) | ✅ | ⚠️ | ⚠️ | ⚠️ | In DesertFox, `h` `j` `k` `l` move between cells. In the others, `j` and `k` do not, and the arrow keys work while the sheet has focus. |
+| Google Sheets (sheet open for editing) | ✅ | ❌ | ❌ | ⚠️ | In Vimium and Vimium C, no key gets you back to the sheet after `Escape`. In Tridactyl, `gi` does, but you need it again after every `Enter` or `Escape`, and you cannot select several cells. |
+| Google Docs (public doc, view) | ✅ | ⚠️ | ❌ | ⚠️ | In DesertFox, press `Escape` once, then scrolling and hints work. In Vimium and Tridactyl, `j` does not scroll, but the arrow keys move through the document. In Vimium C, the document keeps every key, even the ones that switch tabs ([a way out](#vimium-c-in-google-docs)). |
+| Google Docs (doc open for editing) | ✅ | ❌ | ❌ | ❌ | In Vimium, no key returns to the document after `Escape`. In Vimium C, no key leaves the text ([a way out](#vimium-c-in-google-docs)). In Tridactyl, you can leave the text and return to it, but no key scrolls. DesertFox's Vim text editing does not support Google Docs. |
+| Wikipedia | ✅ | ✅ | ✅ | ✅ | |
+| GitHub | ✅ | ✅ | ✅ | ✅ | |
+| Hacker News | ✅ | ✅ | ✅ | ✅ | |
+| Reddit (logged out) | ✅ | ✅ | ⚠️ | ⚠️ | The difference is Google's sign-in popup. DesertFox can close it and put hints on its buttons. In Vimium C, no key reaches it, so closing it takes the mouse. In Tridactyl, its keys stop while the popup has focus. `Escape` closes the popup, but signing in takes the mouse. |
+| X (logged out) | ✅ | ✅ | ✅ | ✅ | DesertFox's hints reach the sign-in popup, and one hint closes it. |
+| Google Maps | ✅ | ❌ | ⚠️ | ⚠️ | In DesertFox, `h` `j` `k` `l` move the map. Vimium's keys do nothing here. In Vimium C, hints work and the arrow keys move the map, but only until you press `Escape`. In Tridactyl, `j` does not move the map, and a hint clicked the wrong thing. |
+| Excalidraw | ❌ | ❌ | ❌ | ❌ | The canvas moves only with the mouse. Hints in DesertFox and Vimium C can still pick tools and items. Vimium's keys do nothing here. |
+| StackBlitz | ✅ | ❌ | ⚠️ | ⚠️ | In DesertFox, you can focus the code editor and move in it. Vimium's keys do nothing here. Vimium C scrolls the editor but cannot focus it. Tridactyl focuses it only with extra hint options, and a hint clicked the wrong thing. |
+| Local page with a frame from another site | ✅ | ⚠️ | ✅ | ❌ | See [Frames from other sites](#frames-from-other-sites). |
+| Google Search | ✅ | ✅ | ✅ | ✅ | |
+| Amazon | ✅ | ✅ | ✅ | ✅ | Tridactyl passed by hand. In the automated runs, its hint opened a different link than the one it labeled. |
+| Stack Overflow | ✅ | ✅ | ✅ | ✅ | |
+| MDN | ✅ | ✅ | ✅ | ✅ | |
+| Firefox PDF viewer | n/a | n/a | n/a | n/a | Firefox keeps extensions out of its PDF viewer, so no tool has hints there on its own. The viewer's own `j` scrolls. On Linux, DesertFox's optional [browser module](browser-module.md), which came after this test, adds hints and the rest of its keys. |
+| YouTube video embedded in another site | ✅ | ✅ | ✅ | ✅ | The test found no Tridactyl hints on this page, so its mark does not cover hints. |
+| Google Drive (login) | ✅ | ❌ | ✅ | ✅ | Vimium cannot select files to act on. |
+| Gmail (login) | ✅ | ❌ | ❌ | ✅ | No Vimium or Vimium C key works. Vimium turns itself off in Gmail by default, and you can [change that in its settings](https://github.com/philc/vimium/wiki/Disabling-Vimium). |
+| Discord (login) | ✅ | ⚠️ | ✅ | ✅ | Vimium's hints miss the channel list, so you click to change channel. |
+| ChatGPT (login) | ✅ | ❌ | ❌ | ✅ | In DesertFox, `;fs` labels only the two areas that scroll. Vimium cannot scroll the chat or reach the side panel. Vimium C scrolls the chat but cannot reach the side panel. Tridactyl reaches both, but you pick from about 900 labels and a pick can miss. |
+| Claude web (login) | ✅ | ❌ | ❌ | ✅ | The same as ChatGPT, with hundreds of labels in Tridactyl. |
 
-A site is scored by whether a keyboard user can get around it with the tool. The three core tasks are: move around the site, open links and controls by hint, and leave a text field. Any keys count, with default settings: the tool's own keys or the site's own keys, with the tool active. A key path counts only if a user can find it without reading the extension's docs. If a main task has no lasting key path, because keys stay trapped or every step needs a click again, the mark is ❌. If the main tasks work but a step needs one click first, or movement works only with some keys, the mark is ⚠️. If the main tasks work by keyboard alone, the mark is ✅.
+### Vimium C in Google Docs
 
-DesertFox lets a user override key bindings for one site. A `site_rules` row in the user's config matches a site by address pattern and binds keys for it, for example `h` to `page send_key ArrowLeft`. A user can fix a site this way on their own machine. The rows DesertFox ships live in `src/background/default_site_rows.ts`. A pull request that adds a row shares a fix with every user. How to set a row is in [Site table](design/config.md#site-table).
+Vimium C's [release notes](https://github.com/gdh1995/vimium-c/blob/master/RELEASE-NOTES.md) (1.75.8) say to press `Escape` "for a while" to move focus out of the document. The marks do not count this, because you would not find it without reading the docs.
 
-Site extras that the site's own keys already cover, such as YouTube play and volume, stay out of the mark. Starting in insert mode where the site focused a field is correct and is not scored. A check the rig cannot score on a page is left out of the mark, and the note names it.
+## Ready-made keys for some sites
 
-The rig cannot log in, so sites behind a login are checked by hand.
+DesertFox ships keys for sites that need them. Of the sites above, these have them today: Google Sheets, Google Maps, Google Search, Google Drive, YouTube, Reddit, Hacker News, and the search results or question lists of Wikipedia, Amazon and Stack Overflow. The Sheets and Maps keys were part of this test, and so were the play and volume keys on YouTube. The rest came later. [Site rows](site_rows.md) lists every site and key.
 
-The site integration cells were updated on 2026-11-17 to match the rows that ship today. The result cells and their dates are unchanged.
+Vimium, Vimium C and Tridactyl ship no keys for specific sites. Vimium does have hint rules for Google Drive and the Google Docs file list.
 
-## Sites
+You can add keys for any site with a rule in your settings file. This one makes `j` press the down arrow on a site that only listens to arrow keys:
 
-| Site | DesertFox | Site integration | Vimium | Vimium C | Tridactyl | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| YouTube (watch page) | ✅ R | Yes: `src/content/media/`, `src/content/quality/youtube.ts`. A: `test/key/p23_media_keys.mjs` | ✅ R | ✅ R | ✅ R | Play and volume pass for DesertFox. The rivals have no default key for them. |
-| Google Sheets (public sheet, view) | ✅ R H | Yes: row `sheets` in `src/background/default_site_rows.ts`, `src/content/site_actions/`. A: `test/key/p25_site_keys.mjs` | ⚠️ R H | ⚠️ R H | ⚠️ R H | DesertFox: `h`, `j`, `k` and `l`, counts and a held `j` move around the grid. For the rivals, `j` and `k` do not move cells and the arrow keys do, while the sheet has focus. In the rig, every tool reaches the grid after five `Tab` presses, and this table does not count that as a pass. The marks are the ones from the hand checks. The rig does not score activation here. |
-| Google Sheets (sheet open for editing) | ✅ H | Yes: row `sheets` in `src/background/default_site_rows.ts`, `src/content/site_actions/`. A: `test/key/p25_site_keys.mjs` | ❌ H | ❌ H | ⚠️ H | DesertFox: every action works from the keyboard. Vimium: after `Escape` no key returns focus to the sheet, and it scrolls left and right only. Vimium C: after `Escape` no key returns focus to the sheet, and it does not scroll. Tridactyl: `gi` focuses the sheet, the arrow keys move and `i` types in a cell, but `Enter` or `Escape` loses the focus, so each move needs `gi` again, and there is no multi-select. |
-| Google Docs (public doc, view) | ✅ R H | No: generic code, see [`firefox-behavior.md`](firefox-behavior.md) | ⚠️ R H | ❌ R H | ⚠️ R H | Insert mode on load is correct. Vimium C: keys stay trapped in the document. No tool key works, including tab switching, so only the mouse gets out. The Vimium C release notes (1.75.8) say to press `Escape` "for a while" to move focus out of the document ([release notes](https://github.com/gdh1995/vimium-c/blob/master/RELEASE-NOTES.md)), and issue [#211](https://github.com/gdh1995/vimium-c/issues/211) covers the yellow border. This table does not count it, because a user cannot find it without reading the extension's docs. Vimium and Tridactyl: `j` does not scroll. The arrow keys move through the document. DesertFox: scroll, hints and the rest work after `Escape`. |
-| Google Docs (doc open for editing) | ✅ H | No: generic code, see [`firefox-behavior.md`](firefox-behavior.md) | ❌ H | ❌ H | ❌ H | Vimium: after `Escape`, no key puts focus back in the document. Vimium C: stays in insert mode, and no key leaves it. The 1.75.8 release notes say to press `Escape` "for a while", and issue [#211](https://github.com/gdh1995/vimium-c/issues/211) covers the yellow border. This table does not count it, for the same reason. Tridactyl: leaves and re-enters the text, but no key scrolls. Each ❌ needs the mouse to continue. |
-| Wikipedia | ✅ R | Yes: row `wikipedia` in `src/background/default_site_rows.ts` binds `j`, `k`, `gg` and `G` to `page.item` on result pages. A: `test/key/p44_item_rows.mjs` | ✅ R | ✅ R | ✅ R | |
-| GitHub | ✅ R | No | ✅ R | ✅ R | ✅ R | |
-| Hacker News | ✅ R | Yes: row `hackernews` in `src/background/default_site_rows.ts` binds `j`, `k`, `gg` and `G` to `page.item` on every page, which scrolls where no story or comment is. A: `test/key/p44_item_rows.mjs` | ✅ R | ✅ R | ✅ R | Activation passes for all four tools, 12 of 12 passes. |
-| Reddit (logged out) | ✅ R H | No | ✅ R H | ⚠️ R H | ⚠️ R H S | DesertFox dismisses the Google sign-in popup by keyboard, and its hints reach the popup's buttons. Vimium C: no key reaches the popup, so it cannot be dismissed without the mouse. Tridactyl: while focus is in the sign-in popup, no Tridactyl key works, because it runs only in the top page. `Escape`, the popup's own key, closes it. Signing in needs the mouse. |
-| X (logged out) | ✅ R | No | ✅ R | ✅ R | ✅ R | DesertFox hints reach the sign-in popup's buttons, and one hint dismisses it. |
-| Google Maps | ✅ H | Yes: row `maps` in `src/background/default_site_rows.ts`. A: `test/key/p25_site_maps.mjs` | ❌ H | ⚠️ H | ⚠️ H | DesertFox: `h`, `j`, `k` and `l` pan the map from load and after `Escape`. Vimium: runs no commands on the page. Vimium C: `j` does not move the map, and the arrow keys pan it only until `Escape`. Hints work. Tridactyl: `j` does not move the map. Its activation hit the wrong target. |
-| Excalidraw | ❌ R H | No | ❌ H | ❌ R H | ❌ R | Movement is pointer-only for every tool: the canvas has no pan key, and the rig finds no tool key that moves it. Hints select tools and items for DesertFox and Vimium C. Vimium runs no commands on the page. No hand check covers Tridactyl. |
-| StackBlitz | ✅ H | No | ❌ H | ⚠️ R H | ⚠️ R H | Checked on the lodash project page. DesertFox focuses the editor and moves in it. Vimium runs no commands on the page. Vimium C: its scroll key moves the editor view, but a keyboard user cannot select the editor. Tridactyl: focuses the editor only with hint flags. The rig reads its movement blocked. Tridactyl activation hit the wrong target. |
-| Local page with a frame from another site | ✅ R | No: generic code, see [Frames from other sites](#frames-from-other-sites). A: `test/key/p6_frame_hybrid.mjs` | ⚠️ R | ✅ R | ❌ R | The page has a frame on another origin that takes the focus on load. DesertFox rig run 2026-11-14 on main `97b99348`, the rivals on the pinned versions above. DesertFox: `j` scrolls the page from load, `f` labels the frame's button, a hint into it enters frame mode, and `Escape` then `gF` leaves it. Vimium: `j` does nothing until `gF` returns focus to the page, and the other steps pass. Vimium C: every step passes. Tridactyl: `j` does nothing, no hint reaches the frame, and no default key leaves it. |
-| Google Search | ✅ R | Yes: row `google` in `src/background/default_site_rows.ts` binds `j`, `k`, `gg` and `G` to `page.item` on result pages. A: `test/key/p44_item_rows.mjs` | ✅ R | ✅ R | ✅ R | |
-| Amazon | ✅ R H | No | ✅ R H | ✅ R H | ✅ H | The rig now gets past Amazon's interstitial page. Earlier runs often stopped there, so the marks came from the hand check alone. The rig scored Tridactyl's link check blocked in all 3 passes. Later runs that record the click showed Tridactyl open a different link than the one it labeled. The hand check passed, so the cell keeps the hand check. |
-| Stack Overflow | ✅ R | Yes: row `stackoverflow` in `src/background/default_site_rows.ts` binds `j` and `k` to `page.item` on question lists. A: `test/key/p44_item_rows.mjs` | ✅ R | ✅ R | ✅ R | |
-| MDN | ✅ R | No | ✅ R | ✅ R | ✅ R | |
-| Firefox PDF viewer | n/a | No | n/a | n/a | n/a | Firefox limit: it runs no extension content script in its PDF viewer, so hints do not work for any tool. Scroll works through the viewer's own `j`. Sources: [`design.md`](design.md) and "Keys in PDF files" in [`firefox-behavior.md`](firefox-behavior.md). |
-| YouTube video embedded in another site | ✅ R | Yes: the YouTube media code | ✅ R | ✅ R | ✅ R | The rig loads the live player into a local fixture page. Hint and activation checks target the link beside the player. The rig found no hints for Tridactyl there, so its hints and activation are not scored. |
-| Google Drive (login) | ✅ H | Yes: row `drive` in `src/background/default_site_rows.ts` moves through files with Drive's own arrow keys and binds `gg` and `G` to the first and last file. A: `test/key/p45_drive_rows.mjs` | ❌ H | ✅ H | ✅ H | Vimium: cannot select items to act on. Source check: Vimium has hint rules for Drive and the Docs file list, and no key rules. |
-| Gmail (login) | ✅ H | No | ❌ H | ❌ H | ✅ H | Vimium and Vimium C: no key works in Gmail. Vimium excludes `mail.google.com` by default ([`lib/settings.js`, v2.4.2](https://github.com/philc/vimium/blob/v2.4.2/lib/settings.js#L42)). Its documented fix is a pass-keys rule in its settings, which this table does not count because it scores default settings ([Disabling Vimium](https://github.com/philc/vimium/wiki/Disabling-Vimium)). |
-| Discord (login) | ✅ H | No | ⚠️ H | ✅ H | ✅ H | Vimium: hints miss the channel list, so choosing a channel needs a click. |
-| ChatGPT (login) | ✅ H | No | ❌ H | ❌ H | ✅ H | Only DesertFox has a built-in command to focus a scrollable area, and it shows only the two scrollable areas. Vimium: cannot scroll the chat and cannot focus the side panel. Vimium C: scrolls the chat, and the side panel has no key path. Tridactyl: its focus hint (`;;`) shows about 900 labels, the scroll areas are reached only through a label, a pick even inside the right area can miss, and a miss does not focus. |
-| Claude web (login) | ✅ H | No | ❌ H | ❌ H | ✅ H | Only DesertFox has a built-in command to focus a scrollable area, and it shows only the two scrollable areas. Vimium: cannot scroll the chat and cannot focus the side panel. Vimium C: scrolls the chat, and the side panel has no key path. Tridactyl: its focus hint (`;;`) shows hundreds of labels (about 900 on ChatGPT), the scroll areas are reached only through a label, a pick even inside the right area can miss, and a miss does not focus. |
+```toml
+[[site_rules]]
+site = "*://*.example.com/*"
+bind = { j = "page.send_key --key=ArrowDown --key_code=40" }
+```
+
+[Write your own rule](site_rows.md#write-your-own-rule) shows what else a rule can do. If yours would help other people, a pull request can add it for everyone.
 
 ## Frames from other sites
 
-A frame from another site that takes the focus on its own, such as a sign-in popup or an embed, is parked: DesertFox hands the focus back to the page, so page keys such as `j` work at once. The frame is parked once, and only when no click or key reached it and its focus is not on a text field. A frame from the same site, or one that focuses a field, keeps the keys as before.
+Some pages hold a piece of another site, such as a sign-in popup or an embed. When that frame takes the focus by itself, DesertFox hands the focus back to the page, so `j` scrolls at once. `f` then labels both the page and the frame. If you click or hint into the frame, your keys act there and the badge reads FRAME. Press `gF` to return to the page. A frame that puts the cursor in a text field keeps your keys.
 
-Hints reach into the parked frame, so `f` labels the page and that frame. A click or a hint into the frame enters frame mode, and the badge reads FRAME. `gF` returns to the page. The design is in [`design/interfaces_hints.md`](design/interfaces_hints.md), "Hints across frames".
+On a local test page with such a frame, the other tools did this:
 
-## Source checks of the rivals
+- **Vimium:** `j` does nothing until you press `gF`. Everything else works.
+- **Vimium C:** everything works. The [README](../README.md#-how-it-compares) still marks it partial, because on Reddit no key reaches Google's sign-in popup.
+- **Tridactyl:** `j` does nothing, hints do not reach the frame, and no default key leaves it. Tridactyl runs only in the top page.
 
-These are code reads, not runs. The full text is in "Table rows from source" in [`tools/measure/rivals/README.md`](../tools/measure/rivals/README.md).
+## How it was tested
 
-- Vimium has hint rules for Google Drive and the Docs file list and no per-site key rules. DesertFox ships key rows for Google Sheets, Google Maps, Google Drive and result pages and lists on Google, DuckDuckGo, Bing, Kagi, Brave, Wikipedia, Hacker News, Lobsters, Stack Overflow and more. [`site_rows.md`](site_rows.md) lists them all.
-- Vimium C has no per-site rule table.
-- Tridactyl treats `role=application` elements, which Google Sheets uses, as handling their own keys and stops capturing there. The rule is generic, with no `hjkl` and no clipboard keys.
-- Tridactyl 1.25.1's manifest sets no `all_frames`, so its script loads in the top page only and no key works while focus is in a frame. Its hints skip frames from other sites: `getAllDocumentFrames` and `getElemsBySelector` in [`src/lib/dom.ts`](https://github.com/tridactyl/tridactyl/blob/1.25.1/src/lib/dom.ts) read each iframe's `contentDocument` and drop the frame when that read fails, and `:hint -c` uses the same function.
+- **When:** 14 November 2026 in Firefox 160.0. ChatGPT and Claude were checked on 15 November.
+- **Versions:** DesertFox 0.1.24, Vimium 2.4.2, Vimium C 2.12.3 and Tridactyl 1.25.1, all with default keys and settings. Some DesertFox results, such as those for Reddit, X, Amazon and the frame page, come from development builds made after 0.1.24. The hand check of the public sheet used 0.1.20 and 0.1.21.
+- **Automated runs:** a script ran each tool three times on most public sites, in a fresh Firefox profile. The mark is the result that most runs gave.
+- **Hand checks:** the script cannot log in, so the sites marked "login" and the two documents open for editing were checked by hand. So were Google Maps, StackBlitz, Reddit, Amazon and the public Sheets and Docs pages. Excalidraw was checked by hand in every tool but Tridactyl. On Sheets and Amazon, where the two disagreed, the mark is from the hand check.
+- **What counts:** you can move around the site, open links and controls with hints, and leave a text field. The tool's keys and the site's own keys both count, if you could find them without reading the tool's docs. Extras such as play and volume do not count.
+
+Sites change, so a result can be out of date.

@@ -120,7 +120,7 @@ Check with the keyboard alone, in every window, with each tool's default keys:
 - Leaving a field: focus a text field, type, and get back to the page keys.
 - Frames from other sites: hints and scrolling inside an embedded frame.
 
-Record each result in [`hand_checks.md`](hand_checks.md), the (H) cells in the rig's tables: one line per tool and check, `pass` or `fail`, plus a short reason when it fails.
+Record each result in [`hand_checks.md`](hand_checks.md), the H cells in [`site_results.md`](site_results.md): one line per tool and check, `pass` or `fail`, plus a short reason when it fails.
 
 ## Rerun
 
