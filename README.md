@@ -149,7 +149,7 @@ You only have to do this once and then you'll receive automatic beta updates.
 2. Press `Export settings`. If you use snippets or saved sessions, press `Export snippets` and `Export sessions` too.
 3. In `about:addons`, remove DesertFox.
 4. Install it again from addons.mozilla.org.
-5. Go back to "Advanced: back up and restore". Press `Import a zip`, pick the settings zip, check the list and press `Import`. Do the same with the snippets zip, ticking `Accept` for each snippet you want. Use `Import sessions` for the sessions.
+5. Go back to "Advanced: back up and restore". If you exported snippets, import them first, because your keys may use them: press `Import a zip`, pick the snippets zip, tick `Accept` for each snippet you want and press `Import`. Then import the settings zip the same way: check the list and press `Import`. Use `Import sessions` for the sessions.
 
 Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the native host, run `:native.install` and press `Allow it`. You do not need to run the command again. If you use the browser module, the shell command or automatic native host updates, turn their settings on again.
 
@@ -240,7 +240,7 @@ To update it or fix a problem, see [the browser module guide](docs/browser-modul
 
 ### From source
 
-Run `npm ci && npm run build` in a clone (Node 22.18 or later), then open `about:debugging#/runtime/this-firefox`, choose `Load Temporary Add-on…` and pick `dist/manifest.json`. Firefox removes it when it restarts.
+Run `npm ci && npm run build` in a clone (Node 24 or later), then open `about:debugging#/runtime/this-firefox`, choose `Load Temporary Add-on…` and pick `dist/manifest.json`. Firefox removes it when it restarts.
 
 ## 🚀 Try it
 
