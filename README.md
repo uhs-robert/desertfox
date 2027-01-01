@@ -151,7 +151,7 @@ You only have to do this once and then you'll receive automatic beta updates.
 4. Install it again from addons.mozilla.org.
 5. Go back to "Advanced: back up and restore". Press `Import a zip`, pick the settings zip, check the list and press `Import`. Do the same with the snippets zip, ticking `Accept` for each snippet you want. Use `Import sessions` for the sessions.
 
-Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the native host, run `:native.install` and press `Allow it`. You do not need to run the command again. If you use the browser module or the shell command, turn their settings on again.
+Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the native host, run `:native.install` and press `Allow it`. You do not need to run the command again. If you use the browser module, the shell command or automatic native host updates, turn their settings on again.
 
 </details>
 
