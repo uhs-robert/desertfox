@@ -229,6 +229,17 @@ test("a repair sends only the captions that are missing", async () => {
   }
 });
 
+test("a repair keeps each live position, so tied positions do not reorder the pictures", async () => {
+  const stub = await start_stub([live_row(1, "a", 0), uncaptioned(2, 0), live_row(3, "c", 0)], "x");
+  try {
+    assert.equal(await sync_previews(options_for(stub, wanted(["a", "b", "c"]))), "repaired");
+    assert.deepEqual(live_captions(stub), ["caption a", "caption b", "caption c"]);
+    assert.deepEqual(stub.previews.map((row) => row.position), [0, 0, 0]);
+  } finally {
+    await stub.close();
+  }
+});
+
 test("a caption with other text replaces the pictures, because the picture may have changed with it", async () => {
   const stub = await start_stub([live_row(1, "old", 0), uncaptioned(2, 1)], "x");
   try {

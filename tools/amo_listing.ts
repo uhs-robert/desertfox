@@ -178,7 +178,7 @@ async function unsettled_captions(options: ListingOptions, request: ReturnType<t
 const captions_not_kept = (problems: string[]) => `the previews did not keep their captions and order (${problems.join("; ")})`;
 
 async function repair_captions(options: ListingOptions, request: ReturnType<typeof make_request>, live: LivePreview[], wanted: WantedPreview[]): Promise<void> {
-  const targets = live.flatMap((preview, position) => (preview.caption === wanted[position]!.caption ? [] : [{ id: preview.id, caption: wanted[position]!.caption, position }]));
+  const targets = live.flatMap((preview, index) => (preview.caption === wanted[index]!.caption ? [] : [{ id: preview.id, caption: wanted[index]!.caption, position: preview.position }]));
   const problems = await unsettled_captions(options, request, targets);
   if (problems.length > 0) throw new StepFailure("previews", `${captions_not_kept(problems)}; nothing was uploaded or removed`);
   options.log(`previews: set ${targets.length} missing captions and confirmed them, uploaded nothing. The pictures were not compared, only their sizes. If a picture file changed since its upload, delete the previews on the AMO developer hub and run again.`);
