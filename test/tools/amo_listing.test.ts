@@ -23,10 +23,12 @@ function png(width: number, height: number): Buffer {
 }
 
 const wanted = (names: string[]): WantedPreview[] => names.map((name) => ({ caption: `caption ${name}`, image: png(1280, 800), size: [1280, 800], file_name: `${name}.png` }));
-const live_row = (id: number, name: string, position: number, size: [number, number] = [1280, 800]) => ({ id, caption: { "en-US": `caption ${name}` }, position, image_size: size });
+type Row = { id: number; caption: { "en-US": string } | null; position: number; image_size: number[] };
+const live_row = (id: number, name: string, position: number, size: [number, number] = [1280, 800]): Row => ({ id, caption: { "en-US": `caption ${name}` }, position, image_size: size });
+const uncaptioned = (id: number, position: number): Row => ({ id, caption: null, position, image_size: [1280, 800] });
 
 type Seen = { method: string; path: string; body: string; token: Record<string, unknown> };
-type Stub = { base: string; seen: Seen[]; previews: ReturnType<typeof live_row>[]; policy: { text: string | null }; fail_on: (method: string, pattern: RegExp, status?: number) => void; clear_failures: () => void; close: () => Promise<void> };
+type Stub = { base: string; seen: Seen[]; previews: Row[]; policy: { text: string | null }; drop_captions: () => void; fail_on: (method: string, pattern: RegExp, status?: number) => void; clear_failures: () => void; close: () => Promise<void> };
 
 function read_body(request: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
@@ -37,12 +39,14 @@ function read_body(request: IncomingMessage): Promise<string> {
 }
 
 // A stand-in for the AMO add-on API with real state: uploads add a preview, deletes remove it, so the end state of a run can be read.
-async function start_stub(previews: ReturnType<typeof live_row>[], policy: string | null, resize_gets = 0): Promise<Stub> {
+// Like AMO, it resizes after the upload answered, and the finished resize writes back the row as the upload left it, so a caption sent before that is lost.
+async function start_stub(previews: Row[], policy: string | null, resize_gets = 0): Promise<Stub> {
   const seen: Seen[] = [];
   const failures: { method: string; pattern: RegExp; status: number }[] = [];
   const state = { previews: [...previews], policy: { text: policy }, next_id: 900 };
-  // A new preview shows an empty image_size for this many reads of the add-on detail, as AMO does until its resize task ran.
-  const hidden = new Map<number, number>();
+  // The resize of a new preview is still running for this many reads of the add-on detail.
+  const resizing = new Map<number, { reads_left: number; position: number }>();
+  let captions_dropped = false;
   const server = createServer(async (request, response) => {
     const body = await read_body(request);
     const url = new URL(request.url ?? "/", "http://stub");
@@ -60,13 +64,14 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
     if (!url.pathname.startsWith(GUID_PATH)) return send(404);
     const rest = url.pathname.slice(GUID_PATH.length);
     if (method === "GET" && rest === "/") {
-      return send(200, {
-        previews: state.previews.map((row) => {
-          const left = hidden.get(row.id) ?? 0;
-          if (left > 0) hidden.set(row.id, left - 1);
-          return left > 0 ? { ...row, image_size: [] } : row;
-        }),
-      });
+      for (const row of state.previews) {
+        const resize = resizing.get(row.id);
+        if (!resize) continue;
+        if (resize.reads_left-- > 0) continue;
+        Object.assign(row, { caption: null, position: resize.position, image_size: [1280, 800] });
+        resizing.delete(row.id);
+      }
+      return send(200, { previews: state.previews });
     }
     if (rest === "/eula_policy/" && method === "GET") return send(200, { privacy_policy: state.policy.text === null ? null : { "en-US": state.policy.text } });
     if (rest === "/eula_policy/" && method === "PATCH") {
@@ -76,15 +81,16 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
     if (rest === "/previews/" && method === "POST") {
       const id = state.next_id++;
       assert.match(body, /name="image"; filename="[^"]+\.png"/);
-      hidden.set(id, resize_gets);
-      state.previews.push({ id, caption: { "en-US": "" }, position: Number(/name="position"\r\n\r\n(\d+)/.exec(body)?.[1] ?? "0"), image_size: [1280, 800] });
+      const position = Number(/name="position"\r\n\r\n(\d+)/.exec(body)?.[1] ?? "0");
+      resizing.set(id, { reads_left: resize_gets, position });
+      state.previews.push({ id, caption: null, position, image_size: [] });
       return send(201, { id });
     }
     const one = /^\/previews\/(\d+)\/$/.exec(rest);
     const row = one ? state.previews.find((entry) => entry.id === Number(one[1])) : undefined;
     if (one && method === "PATCH" && row) {
       const patch = JSON.parse(body) as { caption: { "en-US": string }; position: number };
-      row.caption = patch.caption;
+      if (!captions_dropped) row.caption = patch.caption;
       row.position = patch.position;
       return send(200, {});
     }
@@ -103,6 +109,7 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
       return state.previews;
     },
     policy: state.policy,
+    drop_captions: () => void (captions_dropped = true),
     fail_on: (method, pattern, status = 500) => void failures.push({ method, pattern, status }),
     clear_failures: () => void failures.splice(0, failures.length),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
@@ -114,7 +121,7 @@ function options_for(stub: Stub, wanted_previews: WantedPreview[], overrides: Pa
 }
 
 const writes = (stub: Stub) => stub.seen.filter((entry) => entry.method !== "GET");
-const live_captions = (stub: Stub) => [...stub.previews].sort((a, b) => a.position - b.position).map((row) => row.caption["en-US"]);
+const live_captions = (stub: Stub) => [...stub.previews].sort((a, b) => a.position - b.position).map((row) => row.caption?.["en-US"] ?? null);
 
 test("nothing is written when the policy and the previews already match", async () => {
   const stub = await start_stub([live_row(1, "a", 0), live_row(2, "b", 1)], "the policy");
@@ -140,19 +147,19 @@ test("a different policy is replaced with the file text as it is, a matching one
   }
 });
 
-test("different previews are uploaded and captioned before the first delete, and only the ids read first are deleted", async () => {
+test("different previews are uploaded, then captioned once resized, before the first delete, and only the ids read first are deleted", async () => {
   const stub = await start_stub([live_row(1, "old1", 0), live_row(2, "old2", 1)], "the policy");
   try {
     assert.equal(await sync_previews(options_for(stub, wanted(["a", "b", "c"]))), "replaced");
     const order = writes(stub).map((entry) => `${entry.method} ${entry.path.replace(GUID_PATH, "")}`);
-    assert.deepEqual(order, ["POST /previews/", "PATCH /previews/900/", "POST /previews/", "PATCH /previews/901/", "POST /previews/", "PATCH /previews/902/", "DELETE /previews/1/", "DELETE /previews/2/"]);
+    assert.deepEqual(order, ["POST /previews/", "POST /previews/", "POST /previews/", "PATCH /previews/900/", "PATCH /previews/901/", "PATCH /previews/902/", "DELETE /previews/1/", "DELETE /previews/2/"]);
     assert.deepEqual(live_captions(stub), ["caption a", "caption b", "caption c"]);
   } finally {
     await stub.close();
   }
 });
 
-test("a different caption order or image size triggers the replace, a same-count set with equal captions and sizes does not", async () => {
+test("a different image size triggers the replace, a same-count set with equal captions and sizes does not", async () => {
   const stub = await start_stub([live_row(1, "a", 0), live_row(2, "b", 1, [640, 400])], "x");
   try {
     assert.equal(await sync_previews(options_for(stub, wanted(["a", "b"]))), "replaced");
@@ -183,6 +190,97 @@ for (const [name, method, pattern] of [
     }
   });
 }
+
+const write_lines = (stub: Stub) => writes(stub).map((entry) => `${entry.method} ${entry.path.replace(GUID_PATH, "")}`);
+const six = ["a", "b", "c", "d", "e", "f"];
+const lost_captions = () => six.map((_, index) => uncaptioned(index + 1, index));
+
+test("captions sent to pictures AMO is still resizing are not lost", async () => {
+  const stub = await start_stub([], "x", 2);
+  try {
+    assert.equal(await sync_previews(options_for(stub, wanted(["a", "b"]))), "replaced");
+    assert.deepEqual(live_captions(stub), ["caption a", "caption b"]);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("six right pictures with no captions are repaired by PATCH alone, and the log says the pictures were not compared", async () => {
+  const stub = await start_stub(lost_captions(), "x");
+  try {
+    const logs: string[] = [];
+    assert.equal(await sync_previews(options_for(stub, wanted(six), { log: (line) => logs.push(line) })), "repaired");
+    assert.deepEqual(write_lines(stub), [1, 2, 3, 4, 5, 6].map((id) => `PATCH /previews/${id}/`));
+    assert.deepEqual(live_captions(stub), six.map((name) => `caption ${name}`));
+    assert.match(logs.join("\n"), /pictures were not compared/);
+    assert.equal(await sync_previews(options_for(stub, wanted(six))), "unchanged");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a repair sends only the captions that are missing", async () => {
+  const stub = await start_stub([live_row(1, "a", 0), uncaptioned(2, 1)], "x");
+  try {
+    await sync_previews(options_for(stub, wanted(["a", "b"])));
+    assert.deepEqual(write_lines(stub), ["PATCH /previews/2/"]);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a caption with other text replaces the pictures, because the picture may have changed with it", async () => {
+  const stub = await start_stub([live_row(1, "old", 0), uncaptioned(2, 1)], "x");
+  try {
+    assert.equal(await sync_previews(options_for(stub, wanted(["a", "b"]))), "replaced");
+    assert.deepEqual(stub.previews.map((row) => row.id), [900, 901]);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a repair whose captions never stick fails after bounded retries, uploads and removes nothing and logs no success", async () => {
+  const stub = await start_stub(lost_captions(), "x");
+  try {
+    stub.drop_captions();
+    const logs: string[] = [];
+    const sleeps: number[] = [];
+    await assert.rejects(sync_previews(options_for(stub, wanted(six), { log: (line) => logs.push(line), sleep: async (ms) => void sleeps.push(ms) })), /did not keep their captions and order \(id 1 has no caption.*nothing was uploaded or removed/);
+    assert.equal(writes(stub).length, 30, "each caption is sent five times");
+    assert.ok(writes(stub).every((entry) => entry.method === "PATCH"));
+    assert.equal(sleeps.length, 4);
+    assert.deepEqual(logs, []);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a new set whose captions never stick is rolled back and the old set stays", async () => {
+  const stub = await start_stub([live_row(1, "old", 0)], "x");
+  try {
+    stub.drop_captions();
+    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]))), /did not keep their captions and order.*the new previews were removed again/);
+    assert.deepEqual(stub.previews.map((row) => row.id), [1]);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a failed read between the captions and the deletes rolls the new set back", async () => {
+  const stub = await start_stub([live_row(1, "old", 0)], "x");
+  try {
+    let captioned = false;
+    const failing_fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (captioned && init?.method === "GET") return new Response(null, { status: 502 });
+      captioned ||= init?.method === "PATCH";
+      return fetch(input, init);
+    }) as typeof fetch;
+    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]), { fetch: failing_fetch })), /AMO answered 502 to GET.*the new previews were removed again/);
+    assert.deepEqual(stub.previews.map((row) => row.id), [1]);
+  } finally {
+    await stub.close();
+  }
+});
 
 test("a rollback that fails is named in the error with the stuck ids", async () => {
   const stub = await start_stub([live_row(1, "old", 0)], "x");

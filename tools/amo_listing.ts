@@ -119,8 +119,15 @@ function parse_live_previews(body: unknown): LivePreview[] {
     .sort((a, b) => a.position - b.position || a.id - b.id);
 }
 
+const same_size = (live: LivePreview, wanted: WantedPreview) => live.size?.[0] === wanted.size[0] && live.size?.[1] === wanted.size[1];
+
 export function previews_match(live: LivePreview[], wanted: WantedPreview[]): boolean {
-  return live.length === wanted.length && live.every((preview, index) => preview.caption === wanted[index]!.caption && preview.size?.[0] === wanted[index]!.size[0] && preview.size?.[1] === wanted[index]!.size[1]);
+  return live.length === wanted.length && live.every((preview, index) => preview.caption === wanted[index]!.caption && same_size(preview, wanted[index]!));
+}
+
+// Only a missing caption is repaired in place. Other text means previews.json was edited, maybe along with a picture of the same size, which sizes cannot show.
+function only_captions_missing(live: LivePreview[], wanted: WantedPreview[]): boolean {
+  return live.length === wanted.length && live.every((preview, index) => (preview.caption === "" || preview.caption === wanted[index]!.caption) && same_size(preview, wanted[index]!));
 }
 
 async function read_live_previews(request: ReturnType<typeof make_request>): Promise<LivePreview[]> {
@@ -134,9 +141,9 @@ async function unready_previews(options: ListingOptions, request: ReturnType<typ
     const live = await read_live_previews(request);
     problems = new_ids.flatMap((id, index) => {
       const have = live.find((preview) => preview.id === id);
+      if (have !== undefined && same_size(have, wanted[index]!)) return [];
       const size = have?.size;
       const expected = wanted[index]!.size;
-      if (size?.[0] === expected[0] && size?.[1] === expected[1]) return [];
       return [`id ${id} expected ${expected.join("x")}, AMO reported ${have === undefined ? "no such preview" : size === undefined ? "no size" : size.join("x")}`];
     });
     if (problems.length === 0) return [];
@@ -145,15 +152,51 @@ async function unready_previews(options: ListingOptions, request: ReturnType<typ
   return problems;
 }
 
-// Order matters for safety. Every new preview is uploaded, captioned and confirmed before the first delete, and the deletes name only the ids read before the first upload. A failure before the deletes removes what this run uploaded, so the old previews stay as they were. A rerun reads the live set and replaces it again.
-export async function sync_previews(options: ListingOptions): Promise<"unchanged" | "replaced"> {
+type CaptionTarget = { id: number; caption: string; position: number };
+
+// Sends each caption and reads the listing back, resending what did not stick. Only for previews whose image size AMO already reports: its resize task saves the whole preview, which drops a caption sent while it runs. Returns what is still wrong after the last try, one line per id.
+async function unsettled_captions(options: ListingOptions, request: ReturnType<typeof make_request>, targets: CaptionTarget[]): Promise<string[]> {
+  let pending = targets;
+  let problems: string[] = [];
+  for (let attempt = 1; attempt <= CONFIRM_ATTEMPTS; attempt++) {
+    for (const { id, caption, position } of pending) await request("PATCH", addon_path(`previews/${id}/`), { json: { caption: { [LOCALE]: caption }, position } });
+    const live = await read_live_previews(request);
+    problems = [];
+    // Every target is checked again, not only the resent ones, because a later read can show an earlier caption gone.
+    pending = targets.filter(({ id, caption, position }) => {
+      const have = live.find((preview) => preview.id === id);
+      if (have?.caption === caption && have.position === position) return false;
+      problems.push(have === undefined ? `id ${id} is not listed` : `id ${id} has ${have.caption === "" ? "no caption" : have.caption === caption ? "its caption" : "another caption"} at position ${have.position}, expected position ${position}`);
+      return true;
+    });
+    if (pending.length === 0) return [];
+    if (attempt < CONFIRM_ATTEMPTS) await options.sleep(CONFIRM_DELAY_MS);
+  }
+  return problems;
+}
+
+const captions_not_kept = (problems: string[]) => `the previews did not keep their captions and order (${problems.join("; ")})`;
+
+async function repair_captions(options: ListingOptions, request: ReturnType<typeof make_request>, live: LivePreview[], wanted: WantedPreview[]): Promise<void> {
+  const targets = live.flatMap((preview, position) => (preview.caption === wanted[position]!.caption ? [] : [{ id: preview.id, caption: wanted[position]!.caption, position }]));
+  const problems = await unsettled_captions(options, request, targets);
+  if (problems.length > 0) throw new StepFailure("previews", `${captions_not_kept(problems)}; nothing was uploaded or removed`);
+  options.log(`previews: set ${targets.length} missing captions and confirmed them, uploaded nothing. The pictures were not compared, only their sizes. If a picture file changed since its upload, delete the previews on the AMO developer hub and run again.`);
+}
+
+// Order matters for safety. Every new preview is uploaded, resized, captioned and confirmed before the first delete, and the deletes name only the ids read before the first upload. A failure before the deletes removes what this run uploaded, so the old previews stay as they were. A rerun reads the live set and converges from there.
+export async function sync_previews(options: ListingOptions): Promise<"unchanged" | "repaired" | "replaced"> {
   const step = "previews";
   const wanted = load_input(step, "amo/previews.json and its images", options.load_previews);
   const request = make_request(options, step);
   const live = await read_live_previews(request);
   if (previews_match(live, wanted)) {
-    options.log(`previews: the listing already shows these ${live.length}.`);
+    options.log(`previews: the listing already has these ${live.length} captions and sizes. The pictures were not compared.`);
     return "unchanged";
+  }
+  if (only_captions_missing(live, wanted)) {
+    await repair_captions(options, request, live, wanted);
+    return "repaired";
   }
   const old_ids = live.map((preview) => preview.id);
   const new_ids: number[] = [];
@@ -165,10 +208,11 @@ export async function sync_previews(options: ListingOptions): Promise<"unchanged
       const created = (await request("POST", addon_path("previews/"), { form })) as { id?: unknown } | undefined;
       if (typeof created?.id !== "number") throw new StepFailure(step, `AMO gave no id for the uploaded ${preview.file_name}`);
       new_ids.push(created.id);
-      await request("PATCH", addon_path(`previews/${created.id}/`), { json: { caption: { [LOCALE]: preview.caption }, position } });
     }
     const unready = await unready_previews(options, request, new_ids, wanted);
     if (unready.length > 0) throw new StepFailure(step, `the new previews did not show their image sizes in time (${unready.join("; ")})`);
+    const unsettled = await unsettled_captions(options, request, new_ids.map((id, position) => ({ id, caption: wanted[position]!.caption, position })));
+    if (unsettled.length > 0) throw new StepFailure(step, captions_not_kept(unsettled));
   } catch (error) {
     const problem = error instanceof StepFailure ? error.message : "the replace failed unexpectedly";
     const stuck: number[] = [];
@@ -183,7 +227,7 @@ export async function sync_previews(options: ListingOptions): Promise<"unchanged
     throw new StepFailure(step, `${problem}; ${rollback}`);
   }
   for (const id of old_ids) await request("DELETE", addon_path(`previews/${id}/`));
-  options.log(`previews: uploaded ${new_ids.length}, removed ${old_ids.length}.`);
+  options.log(`previews: uploaded ${new_ids.length} with their captions confirmed, removed ${old_ids.length}.`);
   return "replaced";
 }
 
