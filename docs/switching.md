@@ -65,7 +65,7 @@ Press `<A-n>` while you type in a text box. The box takes Vim commands and the t
 - **What is missing.** There is no `:`, `/`, `gu`, `>>` or marks in a box. To indent, select with `V` and press `>`. The command line has no macros, visual block or indent.
 - **Limits.** Draft.js editors are not supported. Google Docs is not supported or tested. An editor that runs its own Vim keeps its keys. Slate and Lexical support depends on internal names in those libraries and can break when they change. Password fields, and pages that refill a field after a delay, can still lose text on undo.
 
-[keymap.md](keymap.md#vim) lists every key. To write in your own editor instead, press `<C-o>` while you type. That needs the Linux [native host](../host/README.md).
+[keymap.md](keymap.md#vim) lists every key. To write in your own editor instead, press `<C-o>` while you type. That needs the Linux [native host](native-host.md#use-your-own-editor).
 
 ## From Tridactyl
 
@@ -439,7 +439,7 @@ A `vimrc` does not carry over. Rebind keys in `keymap.toml`, under `[normal]` fo
 
 ## Where the config lives
 
-Change settings with `:set` or on the settings page (`,s`), rebind keys there, edit the TOML files in its files editor, or import a zip. With the Linux [native host](../host/README.md), the files can live in `~/.config/desertfox/`, and `,r` applies an edit.
+Change settings with `:set` or on the settings page (`,s`), rebind keys there, edit the TOML files in its files editor, or import a zip. With the Linux [native host](native-host.md#keep-your-config-in-files), the files can live in `~/.config/desertfox/`, and `,r` applies an edit.
 
 | File | Holds |
 | --- | --- |
@@ -471,4 +471,4 @@ Default keys of the other tools, read on 2026-12-29:
 - Surfingkeys: [default.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js), [normal.js](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/normal.js) and, for its features, the [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md).
 - qutebrowser: [qutebrowser/config/configdata.yml](https://github.com/qutebrowser/qutebrowser/blob/main/qutebrowser/config/configdata.yml).
 
-Built-in keyboard drag comes from the [README comparison](../README.md#-how-it-compares), which lists its own sources.
+Built-in keyboard drag comes from the [README comparison](../README.md#-how-it-compares).

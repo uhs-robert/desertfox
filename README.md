@@ -93,7 +93,6 @@ Read in November 2026: each project's documentation, source code and shipped add
 - Surfingkeys: [README](https://github.com/brookhong/Surfingkeys/blob/master/README.md), its [API](https://github.com/brookhong/Surfingkeys/blob/master/docs/API.md), its [default keys](https://github.com/brookhong/Surfingkeys/blob/master/src/content_scripts/common/default.js) and the 1.19.5 add-on from addons.mozilla.org.
 - Tridactyl: [command source](https://github.com/tridactyl/tridactyl/blob/master/src/excmds.ts) (`bindurl`, `seturl`, `exclaim`, `editor`, `find`), [default config](https://github.com/tridactyl/tridactyl/blob/master/src/lib/config.ts) and [README](https://github.com/tridactyl/tridactyl/blob/master/readme.md) (find mode).
 - qutebrowser: [command reference](https://github.com/qutebrowser/qutebrowser/blob/main/doc/help/commands.asciidoc).
-- Speed, coverage and drag checks: [performance comparison](tools/measure/rivals/README.md).
 
 </details>
 
@@ -150,9 +149,9 @@ You only have to do this once and then you'll receive automatic beta updates.
 2. Press `Export settings`. If you use snippets or saved sessions, press `Export snippets` and `Export sessions` too.
 3. In `about:addons`, remove DesertFox.
 4. Install it again from addons.mozilla.org.
-5. Go back to "Advanced: back up and restore". Use `Import a zip` for the settings and snippets, and `Import sessions` for the sessions.
+5. Go back to "Advanced: back up and restore". If you exported snippets, import them first, because your keys may use them: press `Import a zip`, pick the snippets zip, tick `Accept` for each snippet you want and press `Import`. Then import the settings zip the same way: check the list and press `Import`. Use `Import sessions` for the sessions.
 
-Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the browser module or the shell command, turn their settings on again.
+Marks, registers, recorded macros and workspaces have no export, so they are lost. If you use the native host, run `:native.install` and press `Allow it`. You do not need to run the command again. If you use the browser module, the shell command or automatic native host updates, turn their settings on again.
 
 </details>
 
@@ -241,7 +240,7 @@ To update it or fix a problem, see [the browser module guide](docs/browser-modul
 
 ### From source
 
-See [AGENTS.md](AGENTS.md) for the build and install commands.
+Run `npm ci && npm run build` in a clone (Node 24 or later), then open `about:debugging#/runtime/this-firefox`, choose `Load Temporary Add-on…` and pick `dist/manifest.json`. Firefox removes it when it restarts.
 
 ## 🚀 Try it
 
@@ -432,7 +431,7 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
 - [docs/site_rows.md](docs/site_rows.md): the keys DesertFox adds on named sites.
 
-Contributing: see the [design](docs/design.md), [what Firefox allows](docs/firefox-behavior.md) and the [code map](src/README.md).
+Contributing: start with [AGENTS.md](AGENTS.md#where-to-look), which maps the design docs and the code.
 
 ## License
 
