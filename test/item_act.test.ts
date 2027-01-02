@@ -101,7 +101,7 @@ test("the aria-expanded fallback skips menu buttons and text fields", () => {
 
 test("the item_act bundle registers page.item_action and page.item_focus, and registers once", async () => {
   const registered: string[] = [];
-  (globalThis as Record<string, unknown>).window = { desertfox_host: { register_handler_: (id: string) => void registered.push(id) } };
+  (globalThis as Record<string, unknown>).window = { addEventListener() {}, desertfox_host: { register_handler_: (id: string) => void registered.push(id) } };
   const bundle_url = new URL("../src/content/item_act/main.ts", import.meta.url).href;
   await import(`${bundle_url}?first`);
   await import(`${bundle_url}?second`);
@@ -213,6 +213,7 @@ test("Enter clicks the Tab-focused child of the current item, and the link when 
       register_handler_: (id: string, handler: never) => void handlers.set(id, handler),
       run_command_: async (_id: string, _bundle: string, args: { take: (item: unknown, link: unknown) => void }) => args.take(current.item, current.link),
       is_editable_: () => false,
+      pressed_keys_: () => 1,
     },
   };
   await import(`${new URL("../src/content/item_act/main.ts", import.meta.url).href}?enter_rule`);
@@ -226,15 +227,17 @@ test("Enter clicks the Tab-focused child of the current item, and the link when 
 });
 
 // Drives the real handler with a fake host. A row is a fake item. The host answers each row's link by the row's own rule (`addresses`), as the item bundle does, while the first a[href] of the row (`first_links`, a vote link) is a different address.
-async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }, match_target_?: () => unknown, repeat_ = false) {
+async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }, match_target_?: () => unknown, repeat = false) {
   const sent: { url: string; where: string }[] = [];
   const events: string[] = [];
   const row = (address: string | undefined, index: number) => ({ link: address === undefined ? undefined : { href: address, getAttribute: () => address, baseURI: "https://page/" }, matches: () => false, querySelector: () => ({ href: range.first_links?.[index] ?? "https://first-link/" }) });
   const rows = range.addresses.map(row);
   const link_of = (item: (typeof rows)[number]) => item.link;
-  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
+  const handlers = new Map<string, (args: Record<string, unknown>, repeat?: boolean) => Promise<unknown>>();
+  const presses = { count: 1 };
+  const listeners: ((event: KeyboardEvent) => void)[] = [];
   const host = {
-    register_handler_: (id: string, handler: (args: Record<string, unknown>) => Promise<unknown>) => handlers.set(id, handler),
+    register_handler_: (id: string, handler: (args: Record<string, unknown>, repeat?: boolean) => Promise<unknown>) => handlers.set(id, handler),
     run_command_: (id: string, _bundle: string, args: { take: (...taken: unknown[]) => void }) => {
       if (id === "item.range" && mode === "item_visual") args.take(rows, rows.map((_, index) => `i${index}`), range.from, range.to, range.from, link_of);
       if (id === "item.current") args.take(rows[range.from], rows[range.from] && link_of(rows[range.from]!));
@@ -243,10 +246,10 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
     set_mode_: (next: string) => events.push(`mode ${next}`),
     show_toast_: () => {},
     match_target_,
-    repeat_,
+    pressed_keys_: () => presses.count,
   };
   const globals = globalThis as Record<string, unknown>;
-  globals.window = { desertfox_host: host };
+  globals.window = { desertfox_host: host, addEventListener: (_type: string, listener: (event: KeyboardEvent) => void) => listeners.push(listener) };
   globals.browser = {
     runtime: {
       sendMessage: (message: { invocations: { args: { url: string; where: string } }[] }) => {
@@ -257,9 +260,39 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
     },
   };
   await import(`${new URL("../src/content/item_act/main.ts", import.meta.url).href}?open_${Math.random()}`);
-  const outcome = await handlers.get("page.item_action")!({ action }).then(() => "ok", (error: Error) => error.message);
-  return { sent, events, outcome };
+  const outcome = await handlers.get("page.item_action")!({ action }, repeat).then(() => "ok", (error: Error) => error.message);
+  // A keydown that content.js passed on. Answers whether the page and Firefox still get it.
+  const passes_on = (key: string, repeat_of_held: boolean): boolean => {
+    let kept = true;
+    for (const listener of listeners) listener({ key, repeat: repeat_of_held, preventDefault: () => (kept = false), stopImmediatePropagation: () => {} } as unknown as KeyboardEvent);
+    return kept;
+  };
+  return { sent, events, outcome, presses, passes_on };
 }
+
+const ONE_LINK = { addresses: ["https://a/"], from: 0, to: 0 };
+
+test("the repeats of the key that acted are swallowed once content.js passes them on, until the next press", async () => {
+  const { presses, passes_on } = await run_open("open_background", "item", ONE_LINK);
+  assert.deepEqual([passes_on("Enter", true), passes_on(" ", true)], [false, false]);
+  // content.js took the next press, so only its count tells.
+  presses.count++;
+  assert.equal(passes_on("Enter", true), true);
+});
+
+test("a press that content.js neither counts nor takes, as in an IME, ends the swallowing too", async () => {
+  const { passes_on } = await run_open("open_background", "item", ONE_LINK);
+  assert.equal(passes_on("Process", false), true);
+  assert.equal(passes_on("Enter", true), true);
+});
+
+test("the swallowing leaves presses, the repeats of other keys and a page with no action alone", async () => {
+  const { passes_on } = await run_open("open_background", "item", ONE_LINK);
+  for (const key of ["j", "ArrowDown", "Backspace"]) assert.equal(passes_on(key, true), true, key);
+  assert.equal(passes_on("Enter", false), true);
+  const refused_repeat = await run_open("open", "item", ONE_LINK, undefined, true);
+  assert.equal(refused_repeat.passes_on("Enter", true), true);
+});
 
 test("no action runs on a held key's repeat, and each refuses with no message so the rest of its binding stops too", async () => {
   for (const [action, mode] of [["open", "item"], ["open_background", "item"], ["toggle", "item"], ["open_range", "item_visual"], ["open_background", "item_visual"], ["toggle_range", "item_visual"]] as const) {

@@ -6,6 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
+import { read_while_held } from "./held_key_steps.mjs";
 
 export const areas = ["find", "module"];
 
@@ -1095,16 +1096,6 @@ export async function run_cases(context) {
     await box_is_on("side");
   });
 
-  // Reads while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press.
-  const read_while_enter_is_held = async (read) => {
-    const held = press_keys("-P", "Return", "-s", "2500", "-p", "Return");
-    await sleep(1500);
-    const seen = await read();
-    await held;
-    await sleep(CLICK_SETTLE_MS);
-    return seen;
-  };
-
   await run_case("in item mode holding the Enter that presses a found button presses it once, and a new Enter presses it again", async () => {
     await open_item_page("find_item_hold");
     await in_active_tab(`(() => {
@@ -1120,7 +1111,7 @@ export async function run_cases(context) {
       await search_in_items(`extra ${id}`);
       await wait_focused_id(id);
       const before = await presses();
-      const held = (await read_while_enter_is_held(presses)) - before;
+      const held = (await read_while_held({ press_keys, sleep }, "Return", presses)) - before;
       expect(held === 1, `${held} presses on ${id} while Enter was held`);
       const after = await presses();
       await press_keys(...ENTER);
@@ -1142,7 +1133,7 @@ export async function run_cases(context) {
     })()`);
     await search_in_items("extra press");
     await wait_focused_id("press");
-    const [presses, opened] = await read_while_enter_is_held(async () => [await in_active_tab("document.documentElement.dataset.presses"), await hash()]);
+    const [presses, opened] = await read_while_held({ press_keys, sleep }, "Return", async () => [await in_active_tab("document.documentElement.dataset.presses"), await hash()]);
     expect(presses === "1", `${presses} presses while Enter was held`);
     expect(opened === "", `the held Enter also opened ${opened}`);
   });

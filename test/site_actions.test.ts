@@ -262,14 +262,12 @@ test("a clipboard action queued behind a count of key pairs runs after the last 
 async function run_bundle({ mode = "item", found }: { mode?: string; found?: () => unknown } = {}) {
   const sent: unknown[] = [];
   const clicks: unknown[] = [];
-  let send!: (args: Record<string, unknown>) => Promise<unknown>;
+  let send!: (args: Record<string, unknown>, repeat?: boolean) => Promise<unknown>;
   const host = {
-    repeat_: false as boolean | undefined,
     register_handler_: (id: string, handler: typeof send) => void (id === "page.send_key" && (send = handler)),
     get_mode: () => mode,
     match_target_: found,
-    // Refuses a repeat as the item action does.
-    run_command_: async (id: string) => (host.repeat_ ? { ok: false, message: "" } : (clicks.push(id), { ok: true })),
+    run_command_: async (id: string) => (clicks.push(id), { ok: true }),
   };
   const element = { dispatchEvent: (event: Event) => (event.type === "keydown" && sent.push((event as KeyboardEvent).key), true) };
   Object.assign(globalThis, {
@@ -285,10 +283,7 @@ async function run_bundle({ mode = "item", found }: { mode?: string; found?: () 
     },
   });
   await import(`${new URL("../src/content/site_actions/main.ts", import.meta.url).href}?run_${Math.random()}`);
-  const press = (args: Record<string, unknown>, repeat: boolean) => {
-    host.repeat_ = repeat;
-    return send({ key_code: 13, ...args }).then(() => "ok", (error: Error) => error.message);
-  };
+  const press = (args: Record<string, unknown>, repeat: boolean) => send({ key_code: 13, ...args }, repeat).then(() => "ok", (error: Error) => error.message);
   return { sent, clicks, press };
 }
 

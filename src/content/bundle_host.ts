@@ -21,7 +21,8 @@ export type Sink = { on_token_: (token: string, physical?: string | null) => "ha
 
 // What a handler returns: nothing for done, or an Outcome. A promise stays pending while the handler waits on the user. A throw is failed.
 export type HandlerResult = void | Outcome | Promise<void | Outcome>;
-export type BundleHandler = (args: Record<string, unknown>) => HandlerResult;
+// `repeat` says that the key that runs it is a held key's repeat. It travels with the run, because a press and its repeats can wait on the same load.
+export type BundleHandler = (args: Record<string, unknown>, repeat?: boolean) => HandlerResult;
 
 // What ends a hold: the keys to run ahead of the held ones, none, or true to drop the held keys.
 export type HandBack = readonly string[] | boolean | void;
@@ -31,7 +32,7 @@ export type BundleHostApi = {
   // Without a sink the mode has none any more.
   register_sink_: (mode: Mode, sink: Sink | undefined) => void;
   // The args of an id in `bundle_calls.ts` are typed there. Any other id takes a record.
-  register_handler_: <Id extends string>(command_id: Id, handler: (args: ArgsOf<Id>) => HandlerResult) => void;
+  register_handler_: <Id extends string>(command_id: Id, handler: (args: ArgsOf<Id>, repeat?: boolean) => HandlerResult) => void;
   // Any mode, the same path as a key that changes mode. A bundle uses it to enter its own mode.
   set_mode_: (mode: Mode) => void;
   // No `_` suffix: the key test reads `desertfox_host.get_mode()` through the debugger.
@@ -52,12 +53,10 @@ export type BundleHostApi = {
   // Holds the keys that can bind until `handed_back` settles, then replays its keys ahead of them. The command line hands back this way the keys its frame got after the line ended.
   // `drop_on_hide` ends the hold, with no keys handed back, when the page goes away, so a reply lost to the page cache cannot leave the keys held.
   hold_keys_until_: (handed_back: Promise<HandBack>, drop_on_hide?: boolean) => void;
-  // What the current search match can click, while it has the focus, which Enter in item mode clicks in place of the item's own link. A promise while the hints bundle still looks for it. Throws with no message while the Enter that ended the search is still held, whose repeats can arrive without `repeat_`, because the search line hands them back. Set by the caret bundle, and cleared by the item bundle once a move draws the box.
+  // What the current search match can click, while it has the focus, which Enter in item mode clicks in place of the item's own link. A promise while the hints bundle still looks for it. Throws with no message while the Enter that ended the search is still held, whose repeats can arrive with no repeat flag, because the search line hands them back. Set by the caret bundle, and cleared by the item bundle once a move draws the box.
   match_target_?: (() => Element | false | undefined | Promise<Element | undefined>) | undefined;
   // In another add-on's panel: the which-key bundle asked the module for the key list over the page, which the next key closes.
   root_listed_?: boolean;
-  // The key that runs the current command is a held key's repeat. Every command of a bundle that the page runs writes it. A handler reads it before its first `await`, because the next key overwrites it.
-  repeat_?: boolean | undefined;
 };
 
 // What main.ts adds to the host a bundle sees: the frame's own answer to `is_editable_element`, which holds the per-site rules (a bundle's copy of editable.ts has none), and the `grab_step_px` the compiled keymap carries.
@@ -150,11 +149,11 @@ export function create_bundle_host() {
   // This call holds keys for the load only, never while the handler's promise is pending. A captured-key leaf holds them itself, through `hold_keys_until_`.
   // `args` reaches the handler as given. Nothing validates it, so it holds whatever the caller and the handler agree on, functions included. Take it only from bundle code, never from keymap or command-line input, which the registry validates first.
   // `hold` false is for drawing, which nobody awaits, so a failure there goes to `show_error_`.
-  function run_command_<Id extends string>(command_id: Id, name: BundleOf<Id>, args: ArgsOf<Id>, missing: string, hold?: boolean): Promise<Outcome>;
-  function run_command_(command_id: string, name: BundleName, args: Record<string, unknown>, missing: string, hold = true): Promise<Outcome> {
+  function run_command_<Id extends string>(command_id: Id, name: BundleOf<Id>, args: ArgsOf<Id>, missing: string, hold?: boolean, repeat?: boolean): Promise<Outcome>;
+  function run_command_(command_id: string, name: BundleName, args: Record<string, unknown>, missing: string, hold = true, repeat?: boolean): Promise<Outcome> {
     const run = !unanswered.has(name) && handlers.get(command_id);
     const answer = run
-      ? settle(() => run(args))
+      ? settle(() => run(args, repeat))
       : new Promise<Outcome>((resolve) =>
           after_load(
             name,
@@ -165,7 +164,7 @@ export function create_bundle_host() {
                   if (hidden) throw new RuntimeRefusal("");
                   const registered = handlers.get(command_id);
                   if (!registered) throw new RuntimeRefusal(loaded ? missing : `DesertFox could not load ${name}`);
-                  return registered(args);
+                  return registered(args, repeat);
                 }),
               ),
             hold,

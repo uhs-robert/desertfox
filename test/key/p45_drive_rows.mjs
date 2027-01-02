@@ -2,6 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { read_while_held } from "./held_key_steps.mjs";
 
 export const areas = ["keys", "config", "bundles", "hints"];
 
@@ -254,12 +255,7 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     const enters = async () => Number(await in_active_tab(`document.body.dataset.enters ?? 0`));
     for (const name of ["the first", "a second"]) {
       const before = await enters();
-      // Read while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press.
-      const held = press_keys("-P", "Return", "-s", "2500", "-p", "Return");
-      await sleep(1500);
-      const sent = (await enters()) - before;
-      await held;
-      await sleep(500);
+      const sent = (await read_while_held({ press_keys, sleep }, "Return", enters)) - before;
       expect(sent === 1, `the page got ${sent} Enters during ${name} hold`);
     }
   });

@@ -1,8 +1,10 @@
 // Item mode keys on a list of cards: Space toggles the checkbox of the current item (a native one and a role=checkbox div, a role=switch), else folds it (a details summary, an aria-expanded button), and the f hint pass gives the current item's targets the first labels.
 
+import { read_while_held, start_slow_server } from "./held_key_steps.mjs";
+
 export const areas = ["keys", "config", "bundles", "hints"];
 
-export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, poll_until, expect, sleep }) {
+export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, poll_until, on_teardown, expect, sleep }) {
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   const focused = () => in_active_tab("document.activeElement?.id ?? ''");
@@ -109,15 +111,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await poll_until("the fold opened and the video left alone", async () => (await in_active_tab(`String(document.getElementById("mfold1").open)`)) === "true" && (await paused("vid1")) === "true");
   });
 
-  // Reads while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press. The hold repeats the key about 24 times before the read.
-  const read_while_holding = async (key, read, ...modifiers) => {
-    const held = press_keys(...modifiers.flatMap((name) => ["-M", name]), "-P", key, "-s", "2500", "-p", key, ...modifiers.flatMap((name) => ["-m", name]));
-    await sleep(1500);
-    const seen = await read();
-    await held;
-    await sleep(500);
-    return seen;
-  };
+  const read_while_holding = (...args) => read_while_held({ press_keys, sleep }, ...args);
 
   // The first hold also loads the bundle, so its repeats wait for the load behind the press.
   await run_case("holding Space or Enter on an item acts once, and a new press acts again", async () => {
@@ -141,6 +135,38 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       const tabs = (await read_while_holding("Return", opened, "ctrl")) - before;
       expect(tabs === 1, `${tabs} tabs opened during ${name} hold of Ctrl+Enter`);
     }
+  });
+
+  // The load ends item mode while the old page still shows, and Firefox then gets the repeats.
+  const slow = await start_slow_server(on_teardown);
+  const requests_while_holding_enter = async () => {
+    slow.requests.length = 0;
+    return (await read_while_holding("Return", () => [...slow.requests])).join(", ");
+  };
+
+  await run_case("holding Enter on an item whose link loads slowly asks for the page once", async () => {
+    await open_page("item_list", "ia_slow_link", { new_tab: true });
+    await in_active_tab(`document.getElementById("c0").href = ${JSON.stringify(slow.url_of("/item"))}; 0`);
+    await press_keys("I");
+    await expect_focus("c0");
+    const requests = await requests_while_holding_enter();
+    expect(requests === "GET /item", `the held Enter sent ${requests}`);
+  });
+
+  await run_case("holding Enter on a submit button reached with Tab sends the form once", async () => {
+    await open_page("item_list", "ia_slow_form", { new_tab: true });
+    await in_active_tab(`(() => {
+      const form = Object.assign(document.createElement("form"), { method: "post", action: ${JSON.stringify(slow.url_of("/post"))} });
+      form.append(Object.assign(document.createElement("button"), { id: "send", textContent: "send" }));
+      document.querySelector(".card").append(form);
+      return true;
+    })()`);
+    await press_keys("I");
+    await expect_focus("c0");
+    await press_keys("-k", "Tab");
+    await expect_focus("send");
+    const requests = await requests_while_holding_enter();
+    expect(requests === "POST /post", `the held Enter sent ${requests}`);
   });
 
   await run_case("holding j still walks the items", async () => {

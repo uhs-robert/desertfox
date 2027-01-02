@@ -150,7 +150,7 @@ test("a repeat flag reaches the handler as given, and a run with none reaches it
   assert.deepEqual(seen, [true, false, false, false]);
 });
 
-// Each run of a bundle command in this file records what the handler reads on entry.
+// Each run of a bundle command in this file records the repeat flag its handler gets.
 const bundle_step = (id: string) => ({ invocation: { id, args: {} }, bundle: "item_act", runs_in: "content", count_rule: "ignore" }) as const;
 const api = bundles.api as BundleHostApi;
 
@@ -182,18 +182,30 @@ test("the keys held while a bundle loads keep their own repeat flag: the press f
   );
   for (const repeat of [false, true, true, false]) flow.handle_token_("<Enter>", repeat);
   assert.equal(seen.length, 0);
-  api.register_handler_("t.bundled", () => void seen.push(api.repeat_));
+  api.register_handler_("t.bundled", (_args, repeat) => void seen.push(repeat));
   finish_load(true);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(seen, [false, true, true, false]);
 });
 
-test("a bundle command reads the repeat flag of its own run, and a run with none clears the one before it", async () => {
+test("a bundle command gets the repeat flag of its own run, and a run with none gets false", async () => {
   const seen: unknown[] = [];
-  api.register_handler_("t.flagged", () => void seen.push(api.repeat_));
+  api.register_handler_("t.flagged", (_args, repeat) => void seen.push(repeat));
   await run_content_steps([bundle_step("t.flagged")], undefined, true);
   await run_in_order([{ id: "t.flagged", bundle: "item_act" }]);
   await run_in_order([{ id: "t.flagged", bundle: "item_act" }], true);
   await run_content_steps([bundle_step("t.flagged")], undefined);
   assert.deepEqual(seen, [true, false, true, false]);
+});
+
+// A binding with a background step reaches the page through the router, which does not hold the repeats behind the press.
+test("a routed press and its repeat that wait for the same bundle each keep their own flag", async () => {
+  let finish_load!: (loaded: boolean) => void;
+  const seen: unknown[] = [];
+  bundles.connect({ request_bundle_: () => new Promise<boolean>((resolve) => (finish_load = resolve)), on_idle_: () => {}, hold_first_: () => {}, drop_held_: () => {}, show_error_: assert.fail, set_mode_: () => {} });
+  const routed = [undefined, true, undefined].map((repeat) => run_in_order([{ id: "t.routed", bundle: "site_actions" }], repeat));
+  api.register_handler_("t.routed", (_args, repeat) => void seen.push(repeat));
+  finish_load(true);
+  await Promise.all(routed);
+  assert.deepEqual(seen, [false, true, false]);
 });
