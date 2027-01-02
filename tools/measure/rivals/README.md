@@ -95,7 +95,7 @@ PAGES=tabswitch RUNS=12 PASSES=2 just measure-rivals
 
 Read from source in November 2026 (Vimium 49a3942, Vimium C 3188526, Tridactyl a296f07, qutebrowser a2a9c9d).
 
-- **Key integrations for specific sites.** DesertFox ships one: Google Sheets, with `hjkl` cell movement, `x`, `y` and `p` through the page clipboard, and a visual range. Vimium has hint rules for Google Drive and the Docs file list (`siteSpecificClickables` in `link_hints.js`), which are not key integrations, so its cell is no. Vimium C has no per-site rule table. Tridactyl treats `role=application` elements, which Google Sheets uses, as handling their own keys and stops capturing there, a generic rule keyed on the element and not on a site, with no `hjkl` and no clipboard, so it counts as no. qutebrowser ships site quirks (`content.site_specific_quirks`), such as a user-agent change for Google Docs, and none changes keys, so it counts as no.
+- **Key integrations for specific sites.** DesertFox ships key rows for many sites, among them Google Sheets, Google Maps, Google Drive, YouTube and search result pages ([`site_rows.md`](../../../docs/site_rows.md) lists them all). Vimium has hint rules for Google Drive and the Docs file list (`siteSpecificClickables` in `link_hints.js`), which are not key integrations, so its cell is no. Vimium C has no per-site rule table. Tridactyl treats `role=application` elements, which Google Sheets uses, as handling their own keys and stops capturing there, a generic rule keyed on the element and not on a site, with no `hjkl` and no clipboard, so it counts as no. qutebrowser ships site quirks (`content.site_specific_quirks`), such as a user-agent change for Google Docs, and none changes keys, so it counts as no.
 - **Script on every page and frame.** From each tool's `manifest.json` (the pinned store builds for the rivals): DesertFox, Vimium and Vimium C set `all_frames` and so load their script in every frame. Tridactyl does not set it, so its script loads in the top page only. Sizes are as shipped.
 
 ## Compare by hand
@@ -120,7 +120,7 @@ Check with the keyboard alone, in every window, with each tool's default keys:
 - Leaving a field: focus a text field, type, and get back to the page keys.
 - Frames from other sites: hints and scrolling inside an embedded frame.
 
-Record each result in [`hand_checks.md`](hand_checks.md), the (H) cells in the rig's tables: one line per tool and check, `pass` or `fail`, plus a short reason when it fails.
+Record each result in [`hand_checks.md`](hand_checks.md), the H cells in [`site_results.md`](site_results.md): one line per tool and check, `pass` or `fail`, plus a short reason when it fails.
 
 ## Rerun
 
