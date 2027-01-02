@@ -1,6 +1,7 @@
 import type { CountBehavior, Invocation, LeafStep, Outcome } from "../shared/index.ts";
 import { bundles } from "./bundles.ts";
 import { settle } from "./bundle_host.ts";
+import type { BundleHostApi } from "./bundle_host.ts";
 import { content_handlers } from "./handler_map.ts";
 import type { ContentHandler } from "./handlers/types.ts";
 import { scroll_by } from "./handlers/scroll.ts";
@@ -10,7 +11,7 @@ import { COUNTS_ITSELF_IN_CONTENT, args_for_count } from "./invocation_args.ts";
 const lazy_handler = ({ id, bundle }: Invocation): ContentHandler => {
   if (!bundle) throw new Error(`${id} cannot run in the page`);
   // `id as string` lifts the page.item narrowing: the registry validated these args, so they need no map check.
-  return { run: (args) => (id === "page.item" && !args.selector ? scroll_if_refused(args, bundles.run_command_(id as string, bundle, args, `needs ${bundle}`)) : bundles.run_command_(id, bundle, args, `needs ${bundle}`)) };
+  return { run: (args, repeat) => ((bundles.api as BundleHostApi).repeat_ = repeat, id === "page.item" && !args.selector ? scroll_if_refused(args, bundles.run_command_(id as string, bundle, args, `needs ${bundle}`)) : bundles.run_command_(id, bundle, args, `needs ${bundle}`)) };
 };
 
 // The item finder binds j, k, h, l, gg and G on every page, so a page where the item bundle cannot load or run (one still loading, a privileged page) or that shows no list still scrolls. The ends take the plain scroll to the top or bottom. A bound row names its selector and keeps the refusal.

@@ -137,7 +137,7 @@ Behavior of the `src/content/site_actions` files, moved here from `src/content/s
 
 The `site_actions` bundle (`site_actions.js`, its limit is in `MAX_BYTES` in `tools/build.mjs`). The content script loads it on the first press of a command that site rows bind to keys, so these handlers stay out of `content.js`.
 
-- `main.ts`: registers the two handlers (`page.send_key` and `page.clipboard`) with the host. Not unit tested, it needs a DOM.
+- `main.ts`: registers the two handlers (`page.send_key` and `page.clipboard`) with the host. In item mode `page.send_key` refuses the repeats of a held Enter that has no `target` and no modifier, and hands an Enter to `page.item_action` while a page search holds a target.
 
 The `page.item` handler is not here: it lives in the `item` bundle (`src/content/item/`), because the move and its box do not fit this bundle's size limit.
 

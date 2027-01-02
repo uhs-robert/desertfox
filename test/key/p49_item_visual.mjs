@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const areas = ["keys", "tabs", "bundles"];
-export async function run_cases({ run_line, config_copy, load_config_dir, run_case, open_page, press_keys, in_active_tab, in_background, hint_label_count, wait_active_tab, open_cmdline, close_cmdline, poll_until, expect }) {
+export async function run_cases({ run_line, config_copy, load_config_dir, run_case, open_page, press_keys, in_active_tab, in_background, hint_label_count, wait_active_tab, open_cmdline, close_cmdline, poll_until, expect, sleep }) {
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   // The badge of a tab that is not the active one, found by its page id.
@@ -155,6 +155,20 @@ export async function run_cases({ run_line, config_copy, load_config_dir, run_ca
     await poll_until("the first item opened here", async () => (await here_hash()) === "#c0");
     await poll_until("the rest in background tabs", async () => (await background_hashes("iv_open_range_list")).split(",").sort().join(",") === "#c0,#c1,#c2");
     await expect_badge("ITEM");
+  });
+
+  // The repeats arrive in item mode, where Ctrl+Enter would open the current item once more each time. Enter is not held here: its first item opens in this tab, which ends item mode for a moment, and Firefox then takes a repeat itself.
+  await run_case("holding Ctrl+Enter opens the selected items and nothing more", async () => {
+    await start("iv_open_hold_list");
+    await press_keys("jj");
+    await expect_range(3);
+    // Read while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press.
+    const held = press_keys("-M", "ctrl", "-P", "Return", "-s", "2500", "-p", "Return", "-m", "ctrl");
+    await sleep(1500);
+    const [mode, tabs] = [await badge(), await background_hashes("iv_open_hold_list")];
+    await held;
+    expect(mode === "ITEM", `the badge says ${mode}`);
+    expect(tabs.split(",").sort().join(",") === "#c0,#c1,#c2", `the tabs are ${tabs}`);
   });
 
   // Last, since it rebinds f for the rest of the piece. The page reads the keymap again after the reload, and the background resolves the new item key into visual item mode.

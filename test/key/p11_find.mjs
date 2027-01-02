@@ -1095,6 +1095,16 @@ export async function run_cases(context) {
     await box_is_on("side");
   });
 
+  // Reads while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press.
+  const read_while_enter_is_held = async (read) => {
+    const held = press_keys("-P", "Return", "-s", "2500", "-p", "Return");
+    await sleep(1500);
+    const seen = await read();
+    await held;
+    await sleep(CLICK_SETTLE_MS);
+    return seen;
+  };
+
   await run_case("in item mode holding the Enter that presses a found button presses it once, and a new Enter presses it again", async () => {
     await open_item_page("find_item_hold");
     await in_active_tab(`(() => {
@@ -1106,17 +1116,35 @@ export async function run_cases(context) {
       return true;
     })()`);
     const presses = async () => Number(await in_active_tab("document.documentElement.dataset.presses"));
-    let expected = 0;
     for (const id of ["press", "above"]) {
       await search_in_items(`extra ${id}`);
       await wait_focused_id(id);
-      for (const [name, keys] of [["holding Enter", ["-P", "Return", "-s", "1500", "-p", "Return"]], ["a new Enter", ENTER]]) {
-        await press_keys(...keys);
-        await sleep(CLICK_SETTLE_MS);
-        expected++;
-        expect((await presses()) === expected, `${await presses()} presses after ${name} on ${id}, not ${expected}`);
-      }
+      const before = await presses();
+      const held = (await read_while_enter_is_held(presses)) - before;
+      expect(held === 1, `${held} presses on ${id} while Enter was held`);
+      const after = await presses();
+      await press_keys(...ENTER);
+      await poll_until(`a new Enter to press ${id}`, async () => (await presses()) === after + 1);
     }
+  });
+
+  // A disabled button loses the focus, which takes the found target away while Enter is still down.
+  await run_case("in item mode holding the Enter that presses a found button does not open the item when the button disables itself", async () => {
+    await open_item_page("find_item_hold_off");
+    await in_active_tab(`(() => {
+      const press = Object.assign(document.createElement("button"), { id: "press", textContent: "extra press" });
+      press.onclick = () => {
+        press.disabled = true;
+        document.documentElement.dataset.presses = String(Number(document.documentElement.dataset.presses ?? 0) + 1);
+      };
+      document.querySelectorAll(".card")[3].append(press);
+      return true;
+    })()`);
+    await search_in_items("extra press");
+    await wait_focused_id("press");
+    const [presses, opened] = await read_while_enter_is_held(async () => [await in_active_tab("document.documentElement.dataset.presses"), await hash()]);
+    expect(presses === "1", `${presses} presses while Enter was held`);
+    expect(opened === "", `the held Enter also opened ${opened}`);
   });
 
   await run_case("in item mode a j that scrolls a long item takes the focus back from a found link with the box", async () => {

@@ -2,7 +2,7 @@
 
 export const areas = ["keys", "config", "bundles", "hints"];
 
-export async function run_cases({ run_case, open_page, press_keys, in_active_tab, poll_until, expect }) {
+export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, poll_until, expect, sleep }) {
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   const focused = () => in_active_tab("document.activeElement?.id ?? ''");
@@ -107,6 +107,46 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await expect_focus("c1");
     await press_keys("-k", "space");
     await poll_until("the fold opened and the video left alone", async () => (await in_active_tab(`String(document.getElementById("mfold1").open)`)) === "true" && (await paused("vid1")) === "true");
+  });
+
+  // Reads while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press. The hold repeats the key about 24 times before the read.
+  const read_while_holding = async (key, read, ...modifiers) => {
+    const held = press_keys(...modifiers.flatMap((name) => ["-M", name]), "-P", key, "-s", "2500", "-p", key, ...modifiers.flatMap((name) => ["-m", name]));
+    await sleep(1500);
+    const seen = await read();
+    await held;
+    await sleep(500);
+    return seen;
+  };
+
+  // The first hold also loads the bundle, so its repeats wait for the load behind the press.
+  await run_case("holding Space or Enter on an item acts once, and a new press acts again", async () => {
+    await open_boxes("ia_hold");
+    await in_active_tab(`document.getElementById("c0").addEventListener("click", () => (document.documentElement.dataset.toggled += ",link")); 0`);
+    const clicks_on = async (target) => (await toggled()).split(",").filter((id) => id === target).length;
+    for (const [key, target] of [["space", "box0"], ["Return", "link"]]) {
+      for (const name of ["the first", "a second"]) {
+        const before = await clicks_on(target);
+        const clicks = (await read_while_holding(key, () => clicks_on(target))) - before;
+        expect(clicks === 1, `${clicks} clicks on ${target} during ${name} hold of ${key}`);
+      }
+    }
+  });
+
+  await run_case("holding Ctrl+Enter opens one background tab, and a new press opens another", async () => {
+    await open_boxes("ia_hold_tab");
+    const opened = () => in_background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => tab.url.endsWith("ia_hold_tab_boxes#c0")).length)`);
+    for (const name of ["the first", "a second"]) {
+      const before = await opened();
+      const tabs = (await read_while_holding("Return", opened, "ctrl")) - before;
+      expect(tabs === 1, `${tabs} tabs opened during ${name} hold of Ctrl+Enter`);
+    }
+  });
+
+  await run_case("holding j still walks the items", async () => {
+    await open_boxes("ia_hold_walk");
+    const reached = await read_while_holding("j", focused);
+    expect(Number(reached.slice(1)) >= 3, `holding j reached ${reached}`);
   });
 
   await run_case("f labels the page, and the current item's targets take the first labels", async () => {

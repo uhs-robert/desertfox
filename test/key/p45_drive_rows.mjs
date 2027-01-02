@@ -246,6 +246,24 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
   });
 
+  await run_case("list view: holding Enter sends the page one Enter, and a new press sends another", async () => {
+    await open_drive("list_enter_hold", "list");
+    await press_keys("j");
+    await poll_until("a file selected", async () => (await selected_file()) >= 1);
+    await in_active_tab(`document.addEventListener("keydown", (event) => { if (event.key === "Enter") document.body.dataset.enters = String(Number(document.body.dataset.enters ?? 0) + 1); }, true); 0`);
+    const enters = async () => Number(await in_active_tab(`document.body.dataset.enters ?? 0`));
+    for (const name of ["the first", "a second"]) {
+      const before = await enters();
+      // Read while the key is still down: under load Firefox can report one more keydown with no repeat flag as the key goes up, which counts as a new press.
+      const held = press_keys("-P", "Return", "-s", "2500", "-p", "Return");
+      await sleep(1500);
+      const sent = (await enters()) - before;
+      await held;
+      await sleep(500);
+      expect(sent === 1, `the page got ${sent} Enters during ${name} hold`);
+    }
+  });
+
   await run_case("list view: Enter after a search opens the link it landed on outside the files, and the selected file again after j", async () => {
     await open_drive("list_find", "list");
     await press_keys("j");

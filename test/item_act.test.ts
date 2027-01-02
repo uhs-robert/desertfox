@@ -226,7 +226,7 @@ test("Enter clicks the Tab-focused child of the current item, and the link when 
 });
 
 // Drives the real handler with a fake host. A row is a fake item. The host answers each row's link by the row's own rule (`addresses`), as the item bundle does, while the first a[href] of the row (`first_links`, a vote link) is a different address.
-async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }, match_target_?: () => unknown) {
+async function run_open(action: string, mode: "item" | "item_visual", range: { addresses: (string | undefined)[]; from: number; to: number; first_links?: string[] }, match_target_?: () => unknown, repeat_ = false) {
   const sent: { url: string; where: string }[] = [];
   const events: string[] = [];
   const row = (address: string | undefined, index: number) => ({ link: address === undefined ? undefined : { href: address, getAttribute: () => address, baseURI: "https://page/" }, matches: () => false, querySelector: () => ({ href: range.first_links?.[index] ?? "https://first-link/" }) });
@@ -243,6 +243,7 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
     set_mode_: (next: string) => events.push(`mode ${next}`),
     show_toast_: () => {},
     match_target_,
+    repeat_,
   };
   const globals = globalThis as Record<string, unknown>;
   globals.window = { desertfox_host: host };
@@ -259,6 +260,14 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
   const outcome = await handlers.get("page.item_action")!({ action }).then(() => "ok", (error: Error) => error.message);
   return { sent, events, outcome };
 }
+
+test("no action runs on a held key's repeat, and each refuses with no message so the rest of its binding stops too", async () => {
+  for (const [action, mode] of [["open", "item"], ["open_background", "item"], ["toggle", "item"], ["open_range", "item_visual"], ["open_background", "item_visual"], ["toggle_range", "item_visual"]] as const) {
+    let asked = 0;
+    const { sent, events, outcome } = await run_open(action, mode, { addresses: ["https://a/", "https://b/"], from: 0, to: 1 }, () => void asked++, true);
+    assert.deepEqual({ sent, events, outcome, asked }, { sent: [], events: [], outcome: "", asked: 0 }, `${action} in ${mode}`);
+  }
+});
 
 test("open_range opens the first item here, the rest in background tabs in order, then ends the selection", async () => {
   const { sent, events } = await run_open("open_range", "item_visual", { addresses: ["https://a/", "https://b/", "https://c/", "https://d/"], from: 0, to: 2 });

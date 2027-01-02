@@ -88,7 +88,7 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
   // A link takes the focus at once, so a quick second Enter finds it. The hints bundle then answers what `f` would click there, which can be another element or, by `hint_remove`, none.
   return (node?: Node, may_focus?: () => boolean): void => {
     // Only after the line: an Enter typed right behind `n` can be read once `n` has landed, and it must click the target.
-    let keys_used = lands_by_enter && host.pressed_keys_();
+    const keys_used = lands_by_enter && host.pressed_keys_();
     lands_by_enter = !node;
     // Focus in a frame would send the keys to that frame, and its `n` searches the frame alone.
     const own_node = node?.ownerDocument === document ? node : undefined;
@@ -99,10 +99,9 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
     link?.focus(FOCUS_IN_PLACE);
     const focused = host.focused_() as HTMLElement | null;
     let asked: Promise<Element | undefined> | undefined;
-    const answer = (claims?: boolean) => {
-      // Only repeats came since, which the count leaves out: the Enter that ended the search, or the key that acted on the target, is still held. A refusal with no message shows nothing.
+    const answer = () => {
+      // Only repeats came since, which the count leaves out: the Enter that ended the search is still held. A refusal with no message shows nothing.
       if (host.pressed_keys_() === keys_used) throw new RuntimeRefusal("");
-      if (claims) keys_used = host.pressed_keys_();
       // A removed element loses the focus with no blur, so the focus is read again.
       return landed ? has_focus(landed) && landed : asked;
     };

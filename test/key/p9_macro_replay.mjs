@@ -202,6 +202,17 @@ export async function run_cases({ wait_cmdline, close_cmdline, run_case, open_pa
   });
 
   // The replay's hold reaches a new page only after its load completes. The page asks for its keymap first, and the reply waits for the hold.
+  // A replay sends its page steps as a held key's repeats, which the item actions ignore.
+  await run_case("a macro that toggles one item and then the next clicks both checkboxes", async () => {
+    await open_page("item_list", "mr_items_dyn", { new_tab: true });
+    const next_item = { id: "page.item", args: { direction: "down" } };
+    const toggle = { id: "page.item_action", args: { action: "toggle" } };
+    // `@` is a key of normal mode, so the macro enters item mode itself.
+    await store_macro("i", [{ id: "mode.set", args: { mode: "item" } }, next_item, toggle, next_item, toggle]);
+    await press_keys("@", "i");
+    await poll_until("both boxes checked", async () => (await in_active_tab(`[...document.querySelectorAll("#dyn input:checked")].map((box) => box.id).join(",")`)) === "x0,x1");
+  });
+
   await run_case("a key typed on a page the replay is still loading waits for the macro, though the page script is ready", async () => {
     await open_page("aligned", "mr_arrival", { new_tab: true });
     await store_macro("t", [{ id: "open.url", args: { url: slow_url("/tall"), where: "here" } }, { id: "scroll.to", args: { percent: 100 } }]);

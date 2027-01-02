@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bundles } from "../../src/content/bundles.ts";
+import type { BundleHostApi } from "../../src/content/bundle_host.ts";
 import { content_handlers } from "../../src/content/handler_map.ts";
 import { counted_invocations, run_content_invocation, run_content_steps, run_in_order } from "../../src/content/run_content.ts";
 import { COUNTS_ITSELF_IN_CONTENT } from "../../src/content/invocation_args.ts";
+import { create_key_flow } from "../../src/content/key_flow.ts";
+import { create_matcher } from "../../src/shared/keys/index.ts";
+import { COMPILED_KEYMAP_VERSION } from "../../src/shared/index.ts";
 import type { Outcome } from "../../src/shared/messages/content.ts";
 
 // Test handlers join the real map under ids no command uses.
@@ -143,4 +148,52 @@ test("a repeat flag reaches the handler as given, and a run with none reaches it
   await run_content_invocation({ id: "t.repeat" }, "ignore");
   await run_in_order([{ id: "t.repeat" }]);
   assert.deepEqual(seen, [true, false, false, false]);
+});
+
+// Each run of a bundle command in this file records what the handler reads on entry.
+const bundle_step = (id: string) => ({ invocation: { id, args: {} }, bundle: "item_act", runs_in: "content", count_rule: "ignore" }) as const;
+const api = bundles.api as BundleHostApi;
+
+test("the keys held while a bundle loads keep their own repeat flag: the press first, then its repeats, then a new press", async () => {
+  let finish_load!: (loaded: boolean) => void;
+  const seen: unknown[] = [];
+  const flow = create_key_flow({
+    focused_: () => ({}),
+    user_input_seen_: () => false,
+    blur_window_open_: () => false,
+    get_mode_: () => "item",
+    take_pass_next_: () => false,
+    take_once_: () => false,
+    in_editable_field_: () => false,
+    escape_to_page_: () => false,
+    is_loading_: bundles.is_loading_,
+    loading_sink_bundles_: bundles.loading_sink_bundles_,
+    sink_of_: bundles.sink_of_,
+    on_prefix_: () => {},
+    leave_insert_: () => {},
+    run_leaf_: (leaf, count, repeat) => void run_content_steps(leaf.steps, count, repeat),
+  });
+  bundles.connect({ request_bundle_: () => new Promise<boolean>((resolve) => (finish_load = resolve)), on_idle_: flow.release, hold_first_: flow.hold_first_, drop_held_: flow.drop_held_, show_error_: assert.fail, set_mode_: () => {} });
+  flow.set_matcher_(
+    create_matcher({
+      format_version: COMPILED_KEYMAP_VERSION, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 3000, toast_error_ms: 6000,
+      modes: { item: { kind: "branch", children: { "<Enter>": { kind: "leaf", steps: [bundle_step("t.bundled")] } } } },
+    }),
+  );
+  for (const repeat of [false, true, true, false]) flow.handle_token_("<Enter>", repeat);
+  assert.equal(seen.length, 0);
+  api.register_handler_("t.bundled", () => void seen.push(api.repeat_));
+  finish_load(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(seen, [false, true, true, false]);
+});
+
+test("a bundle command reads the repeat flag of its own run, and a run with none clears the one before it", async () => {
+  const seen: unknown[] = [];
+  api.register_handler_("t.flagged", () => void seen.push(api.repeat_));
+  await run_content_steps([bundle_step("t.flagged")], undefined, true);
+  await run_in_order([{ id: "t.flagged", bundle: "item_act" }]);
+  await run_in_order([{ id: "t.flagged", bundle: "item_act" }], true);
+  await run_content_steps([bundle_step("t.flagged")], undefined);
+  assert.deepEqual(seen, [true, false, true, false]);
 });
