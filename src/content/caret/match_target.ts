@@ -24,8 +24,6 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
   // What had the focus before the first of the targets in a row that `n` went through, which in item mode is the current item's link.
   let focused_before: HTMLElement | null;
   let watching = new AbortController();
-  // A call with no node came last: a search line opened, so its Enter makes the next landing.
-  let lands_by_enter = false;
   const has_focus = (target: Element) => host.focused_() === target;
 
   const forget = () => {
@@ -86,10 +84,10 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
 
   // The search stands on a match that starts at `node`, or on none without it. A match outside any link takes the focus off every link, so Enter cannot open one the user has moved past. No match takes it off the target the search still holds only, and so does item mode: there the focus holds the box, and Enter is the item's anyway.
   // A link takes the focus at once, so a quick second Enter finds it. The hints bundle then answers what `f` would click there, which can be another element or, by `hint_remove`, none.
-  return (node?: Node, may_focus?: () => boolean): void => {
+  // `lands_by_enter`: the Enter that closed a search line made this landing, and not a step such as `n`.
+  return (node?: Node, may_focus?: () => boolean, lands_by_enter = false): void => {
     // Only after the line: an Enter typed right behind `n` can be read once `n` has landed, and it must click the target.
     const keys_used = lands_by_enter && host.pressed_keys_();
-    lands_by_enter = !node;
     // Focus in a frame would send the keys to that frame, and its `n` searches the frame alone.
     const own_node = node?.ownerDocument === document ? node : undefined;
     const link = link_around(own_node);
@@ -99,16 +97,18 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
     link?.focus(FOCUS_IN_PLACE);
     const focused = host.focused_() as HTMLElement | null;
     let asked: Promise<unknown> | undefined;
-    let answer_refused: boolean | undefined;
+    let answer_refused = false;
+    // What the slot holds as long as nothing newer came: `answer`, or nothing once this match turned out to be plain text.
+    let own_slot: PageHostApi["match_target_"];
     const answer = () => {
       // Only repeats came since, which the count leaves out: the Enter that ended the search is still held. A refusal with no message shows nothing.
       if (host.pressed_keys_() === keys_used) throw new RuntimeRefusal("");
       // A removed element loses the focus with no blur, so the focus is read again.
       if (landed) return has_focus(landed) && landed;
-      // An Enter pressed for a match that is gone by then does nothing, because `landed` can hold a newer match's target. When the hints bundle never answered, as after a failed load, the slot tells whether the match is gone.
+      // An Enter pressed for a match that is gone by then does nothing, because `landed` can hold a newer match's target, even when this one was answered first.
       // Thrown here and not in `asked`, which would reject with nobody waiting on it.
       return asked?.then(() => {
-        if (answer_refused ?? host.match_target_ !== answer) throw new RuntimeRefusal("");
+        if (answer_refused || host.match_target_ !== own_slot) throw new RuntimeRefusal("");
         return landed;
       });
     };
@@ -116,7 +116,7 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
     else if ((held && focused === held) || (node && host.get_mode() !== "item" && link_around(focused))) leave();
     if (!own_node) return;
 
-    host.match_target_ = answer;
+    host.match_target_ = own_slot = answer;
     // After `leave`, which moves the focus itself.
     const focused_at_ask = host.focused_();
     asked = host.run_command_("hint.target", "hints", {
@@ -130,6 +130,7 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
         } else if (!target) {
           if (landed) leave();
           forget();
+          own_slot = undefined;
         } else if (target !== landed && focus_any(target, focus!)) watch(target, answer, target.matches(HAS_OWN_ENTER) ? undefined : click);
       },
     });

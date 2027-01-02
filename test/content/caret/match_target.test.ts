@@ -60,7 +60,7 @@ function fake_page() {
     window_events.dispatchEvent(event);
     return taken === 2;
   };
-  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), control, asked, follow: ((node?: unknown) => follow(node as Node, () => facts.may_focus)) as (node?: unknown) => void, press, host, calls, opened, facts };
+  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), control, asked, follow: ((node?: unknown, lands_by_enter?: boolean) => follow(node as Node, () => facts.may_focus, lands_by_enter)) as (node?: unknown, lands_by_enter?: boolean) => void, press, host, calls, opened, facts };
 }
 
 test("the climb finds a link around the text, around a shadow host and around the slot that shows the text", () => {
@@ -162,7 +162,7 @@ test("item mode gets the link on a new key press while it has the focus, and not
   const page = fake_page();
   const link = page.link("a");
   page.follow();
-  page.follow(link);
+  page.follow(link, true);
   assert.throws(() => page.host.match_target_!(), { message: "" });
   page.facts.pressed++;
   assert.equal(page.host.match_target_!(), link);
@@ -383,4 +383,22 @@ test("a dropped answer that no Enter waits for leaves no unhandled rejection", a
     process.off("unhandledRejection", note);
   }
   assert.deepEqual(unhandled, []);
+});
+
+test("an Enter that waits does nothing when n lands between its match's answer and the end of the request", async () => {
+  for (const found of ["a target", "plain text"]) for (const newer of ["a link", "a pending match"]) {
+    const { page, a, waiting, fail_a } = enter_waiting_on_a();
+    if (found === "a target") page.asked[0]!.take(a, () => void (page.facts.focused = a));
+    else page.asked[0]!.take();
+    page.follow(newer === "a link" ? page.link("b") : plain_text(page));
+    fail_a();
+    assert.deepEqual(await waiting, { refused: "" }, `${found}, ${newer}`);
+  }
+});
+
+test("an Enter that waits gets the item when its own match is plain text", async () => {
+  const { page, waiting, fail_a } = enter_waiting_on_a();
+  page.asked[0]!.take();
+  fail_a();
+  assert.deepEqual(await waiting, { target: undefined });
 });

@@ -43,8 +43,6 @@ type Live = {
   colors: Promise<FindColors>;
   // Set once the line is closing. Settles when the search has been kept or dropped.
   finished: Promise<void> | undefined;
-  // Ends the wait of a closing line for its scan, which can still run for a while.
-  stop_waiting_?: () => void;
   // Where the search line sits in this frame's window, as the host last measured it. Undefined until it says, and for good when the line is in the top frame and this is a subframe.
   line_: Band | undefined;
 };
@@ -123,6 +121,8 @@ export function create_find(host: Host, deps: FindDeps) {
   let last: { query: string; direction: Direction } | undefined;
   // Whether the latest search to end keeps its match: Enter ended it, and no Escape came since.
   let keeps_match = false;
+  // Ends the wait of the latest ended search for its scan and for the store of its query, which both go on.
+  let stop_waiting = () => {};
   // Bumped by each `step` that has to scan again, so an older scan does not paint over a newer one.
   let step_generation = 0;
   // Presses of `n` and `N` run one after the other, so each moves one match. A press that ran beside another would cancel it through `step_generation`.
@@ -317,7 +317,7 @@ export function create_find(host: Host, deps: FindDeps) {
       if (open.finished) return open.finished;
       keeps_match = keep;
       if (!keep) open.generation_++;
-      const escaped = new Promise<void>((resolve) => (open.stop_waiting_ = resolve));
+      const escaped = new Promise<void>((resolve) => (stop_waiting = resolve));
       open.finished = (async () => {
         if (keep) await Promise.race([open.pending, escaped]);
         // Enter commits the pattern, so the text fallback that was skipped while typing runs now.
@@ -332,7 +332,7 @@ export function create_find(host: Host, deps: FindDeps) {
         // Before the query is stored, so a quick second Enter finds the link focused.
         if (open.found?.query === open.text) stand_on(open.found, keeps_match, line_holds_mode);
         else if (keeps_match) drop_highlights();
-        if (open.text !== "") await remember(open.text, open.direction);
+        if (open.text !== "") await Promise.race([remember(open.text, open.direction), escaped]);
       })();
       return open.finished;
     },
@@ -376,10 +376,9 @@ export function create_find(host: Host, deps: FindDeps) {
     // Cancelled when it took highlights off or stopped a scan.
     clear(): Outcome | undefined {
       keeps_match = false;
-      if (live?.finished) {
-        live.generation_++;
-        live.stop_waiting_!();
-      } else if (!highlighted || live) return undefined;
+      stop_waiting();
+      if (live?.finished) live.generation_++;
+      else if (!highlighted || live) return undefined;
       drop_highlights();
       return CANCELLED;
     },

@@ -42,16 +42,17 @@ const mirror = create_selection_mirror();
 const send_run = (mode: Mode, id: string, args: Record<string, unknown>, unrecorded?: { from_hints: true }): Promise<RunResponse> => browser.runtime.sendMessage({ type: "run", invocations: [{ id, args }], mode, ...unrecorded });
 // Neither records a plain Enter on a link, so Shift+Enter is not recorded either.
 const focus_match_target = create_match_target(host, (url) => void best_effort(send_run("normal", "open.url", { url, where: "background" }, { from_hints: true })));
-// A session keeps its caret on the match, and a newer mode or line must keep the focus.
-// What had the focus once the line of the latest search closed. Undefined after a newer `n`, `N`, `*` or `#`, which takes the focus from anything.
+// What had the focus once the line of the latest search closed, so a landing with it set is that search's own. Undefined after a newer `n`, `N`, `*` or `#`, which takes the focus from anything.
 let focused_at_end: Element | null | undefined;
 const find = create_find(
   host,
   browser_find_deps(page_text, mirror, (node, line_holds_mode) => {
+    // A session keeps its caret on the match, and a newer mode or line must keep the focus.
     const may_focus = () => !sessions.open_() && (takes_enter(host.get_mode()) || !!line_holds_mode?.());
     // A focus the user moved while the ended search still scanned is newer than its match.
-    const focus_moved = node && focused_at_end !== undefined && host.focused_() !== focused_at_end;
-    if (!focus_moved && may_focus()) focus_match_target(node, may_focus);
+    const lands_by_enter = focused_at_end !== undefined;
+    const focus_moved = node && lands_by_enter && host.focused_() !== focused_at_end;
+    if (!focus_moved && may_focus()) focus_match_target(node, may_focus, lands_by_enter);
   }),
 );
 

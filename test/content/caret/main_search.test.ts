@@ -17,7 +17,7 @@ async function start_bundle() {
   const handlers = new Map<string, Handler>();
   const sinks = new Map<string, { enter?: () => void; exit: (to: string) => void }>();
   const asked: { take: (target?: unknown, focus?: () => void) => void; done: () => void }[] = [];
-  const facts = { mode: "normal", focused: null as unknown };
+  const facts = { mode: "normal", focused: null as unknown, store_fails: false };
   const highlights = new Map<string, FakeRange[]>();
 
   const make_range = () => {
@@ -81,7 +81,7 @@ async function start_bundle() {
     Highlight: view.Highlight,
     MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
     browser: {
-      runtime: { sendMessage: ({ type }: { type: string }) => new Promise((resolve) => (held_types.has(type) ? waiting.push({ type, release: () => resolve(replies[type]) }) : resolve(replies[type]))) },
+      runtime: { sendMessage: ({ type }: { type: string }) => new Promise((resolve, reject) => (held_types.has(type) ? waiting.push({ type, release: () => (facts.store_fails && type === "register_write" ? reject(new Error("no store")) : resolve(replies[type])) }) : resolve(replies[type]))) },
       storage: { local: { get: async () => ({}) } },
     },
   });
@@ -103,6 +103,7 @@ async function start_bundle() {
       waiting.released = false;
       await settle();
     },
+    waiting_for: (type: string) => waiting.filter((message) => message.type === type).length,
     enter: (mode: string) => run("caret.mode", { mode }),
     async type_search() {
       void run("find.open", { direction: "forward" });
@@ -116,6 +117,11 @@ async function start_bundle() {
       facts.focused = null;
     },
     press_escape: () => run("find.clear"),
+    press_line_escape: () => {
+      set_mode("normal");
+      void run("find.end", { keep: false });
+      facts.focused = null;
+    },
     press_n: () => run("find.next"),
     highlighted: () => highlights.has("oasis-find-current"),
     // Where the session shows its caret: the cell in caret mode, the end of the selection in visual mode.
@@ -162,6 +168,31 @@ for (const mode of ["caret", "visual"]) {
     assert.deepEqual(state(), [mode, 0, false], "before the answer");
     await page.answer("find_scan");
     assert.deepEqual(state(), [mode, 0, false], "after the answer");
+  });
+
+  for (const escape_during of ["scan", "store"]) for (const store_fails of [false, true]) test(`Escape during the ${escape_during} brings ${mode} mode back before the query is stored${store_fails ? ", and a failed store is no unhandled rejection" : ""}`, async () => {
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", note);
+    try {
+      const page = await start_bundle();
+      page.facts.store_fails = store_fails;
+      page.hold("register_write");
+      page.enter(mode);
+      await page.type_search();
+      page.press_enter();
+      if (escape_during === "store") await page.answer("find_scan");
+      page.press_escape();
+      await page.settle();
+      const state = () => [page.facts.mode, page.caret_at(), page.highlighted()];
+      assert.deepEqual(state(), [mode, 0, false], "before the store");
+      assert.equal(page.waiting_for("register_write"), 2, "the query was not stored");
+      await page.answer("register_write");
+      assert.deepEqual(state(), [mode, 0, false], "after the store");
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
   });
 
   test(`the late answer of an escaped search from ${mode} mode leaves a newer search alone`, async () => {
@@ -227,4 +258,23 @@ test("a focus the user moves while the ended search scans stays, and a later n t
   const target = button();
   page.asked[0]!.take(target, () => void (page.facts.focused = target));
   assert.equal(page.facts.focused, target);
+});
+
+test("an Enter right after an n waits for its target, also when a moved focus or Escape on the line left the search before it without a landing", async () => {
+  for (const before of ["focus moved", "Escape on the line"]) {
+    const page = await start_bundle();
+    await page.type_search();
+    if (before === "focus moved") {
+      page.press_enter();
+      await page.settle();
+      page.facts.focused = button();
+    } else page.press_line_escape();
+    await page.answer("find_scan");
+    void page.press_n();
+    await page.settle();
+    if (page.asked.length === 0) await page.answer("find_scan");
+    assert.equal(page.asked.length, 1, before);
+    // The fake counts no key press, as when the Enter came before the n landed.
+    assert.doesNotThrow(() => page.host.match_target_!(), before);
+  }
 });
