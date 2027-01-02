@@ -424,7 +424,7 @@ hl.config({
 // Hyprland's --config file. Xwayland is on by default, and a syntax error keeps every line of its file from running. So the
 // line that turns it off shares its file with nothing but the load of the real config, whose errors then come too late.
 export function hyprland_entry_config(main_config) {
-  if (/["\\\n]/.test(main_config)) throw new Error(`the Hyprland config path ${JSON.stringify(main_config)} holds a quote, a backslash or a line break, which would break the Lua file that names it`);
+  if (/["\\\r\n]/.test(main_config)) throw new Error(`the Hyprland config path ${JSON.stringify(main_config)} holds a quote, a backslash or a line break, which would break the Lua file that names it`);
   return `hl.config({ xwayland = { enabled = false } })\ndofile("${main_config}")\n`;
 }
 

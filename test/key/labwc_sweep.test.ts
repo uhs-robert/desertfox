@@ -24,14 +24,24 @@ async function start_fake_labwc(script_path: string, { comm = "labwc", detached 
   writeFileSync(script_path, perl_script(comm, env === undefined));
   const child = spawn("perl", ["-C", script_path], { argv0: "labwc", detached, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
   started.push(child);
-  const lines = createInterface({ input: child.stdout! });
-  // A stand-in that exits or never answers fails the test at once, so its finally still removes the dirs.
-  await new Promise<void>((resolve_ready, reject_ready) => {
-    const timer = setTimeout(() => reject_ready(new Error("the stand-in labwc was not ready within 5 s")), 5000);
-    child.once("exit", (code) => reject_ready(new Error(`the stand-in labwc exited (${code}) before it was ready`)));
-    lines.once("line", () => { clearTimeout(timer); resolve_ready(); });
-  });
+  await wait_ready(child, "the stand-in labwc");
   return child;
+}
+// Waits for the first line of a stand-in. One that fails to start, exits or never answers fails the test, so its finally
+// still stops the others and removes the dirs.
+async function wait_ready(child: ChildProcess, label: string): Promise<void> {
+  const lines = createInterface({ input: child.stdout! });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((resolve_ready, reject_ready) => {
+      timer = setTimeout(() => reject_ready(new Error(`${label} was not ready within 5 s`)), 5000);
+      child.once("error", reject_ready);
+      child.once("exit", (code) => reject_ready(new Error(`${label} exited (${code}) before it was ready`)));
+      lines.once("line", () => resolve_ready());
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const is_running = (pid: number) => {
   try {
@@ -266,9 +276,9 @@ test("stopping a session ends its labwc after the processes nested in it, when i
   const labwc = await session_with_recorded_labwc(tmp_root, name, (real) => real, { env });
   // Takes a moment to end on SIGTERM and writes down whether labwc still ran then.
   const seen_path = join(tmp_root, "labwc-at-exit");
-  const nested = spawn("perl", ["-e", `$SIG{TERM} = sub { select(undef, undef, undef, 0.3); open(my $out, ">", "${seen_path}"); print $out (kill(0, ${labwc.pid}) ? "running" : "gone"); close($out); exit 0 }; $| = 1; print "ready\\n"; sleep 300 while 1;`], { detached: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
+  const nested = spawn("perl", ["-e", `my ($seen_path, $labwc_pid) = @ARGV; $SIG{TERM} = sub { select(undef, undef, undef, 0.3); open(my $out, ">", $seen_path); print $out (kill(0, $labwc_pid) ? "running" : "gone"); close($out); exit 0 }; $| = 1; print "ready\\n"; sleep 300 while 1;`, seen_path, String(labwc.pid)], { detached: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
   started.push(nested);
-  await new Promise((resolve_ready) => nested.stdout!.once("data", resolve_ready));
+  await wait_ready(nested, "the nested stand-in");
   await stop_session_named(name);
   assert.equal(readFileSync(seen_path, "utf8"), "running");
   await wait_gone(labwc.pid!);
