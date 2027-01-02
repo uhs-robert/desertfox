@@ -27,7 +27,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     let current: { item?: Element | undefined; link?: Element | null | undefined } = {};
     await host.run_command_("item.current", "item", { take: (item?: Element, link?: Element | null) => (current = { item, link }) });
     // What a page search found to click wins until a move draws the box, also outside every item.
-    const match_target = await host.match_target_?.(true);
+    const match_target = await host.match_target_?.();
     if (match_target) (current.link = match_target), (current.item ??= match_target);
     if (!current.item) refuse("No current item");
     return current as { item: Element; link?: Element | null | undefined };
@@ -40,7 +40,28 @@ if (!item_act.desertfox_item_act_ready && host) {
     await host.run_command_("item.range", "item", { take: (...taken: Listed) => (list = taken) });
     return list;
   };
-  host.register_handler_("page.item_action", async (args) => {
+  // A link or a form the action starts to load ends item mode while the old page still shows, and so does a range that opens its first item here. Firefox then gets the repeats and clicks the focused element itself, once per repeat. content.js stops the keys it takes, so this hears only the ones it passes.
+  // The press count tells the held key from a later one, which a keyup could not: content.js stops that too.
+  let acted_at: number | undefined;
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      // The page's own click handler can send keydowns while the real key is still down.
+      if (!event.isTrusted) return;
+      // A press in an IME is heard here but not counted.
+      if (!event.repeat) acted_at = undefined;
+      // Firefox clicks on these two only, and another key's repeats can come from a frame that held the focus before.
+      else if (/^(Enter| )$/.test(event.key) && host.pressed_keys_() === acted_at) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+  host.register_handler_("page.item_action", async (args, repeat) => {
+    // A refusal and not a plain return, so the later steps of the same binding do not run either.
+    if (repeat) refuse("");
+    acted_at = host.pressed_keys_();
     if (args.action === "toggle_range") {
       const [items, keys = [], from = 0, to = 0, anchor = 0] = await read_list();
       const anchor_box = items?.[anchor] && checkbox_in(items[anchor]);

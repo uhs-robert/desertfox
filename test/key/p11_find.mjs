@@ -6,6 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
+import { read_while_held } from "./held_key_steps.mjs";
 
 export const areas = ["find", "module"];
 
@@ -1106,17 +1107,35 @@ export async function run_cases(context) {
       return true;
     })()`);
     const presses = async () => Number(await in_active_tab("document.documentElement.dataset.presses"));
-    let expected = 0;
     for (const id of ["press", "above"]) {
       await search_in_items(`extra ${id}`);
       await wait_focused_id(id);
-      for (const [name, keys] of [["holding Enter", ["-P", "Return", "-s", "1500", "-p", "Return"]], ["a new Enter", ENTER]]) {
-        await press_keys(...keys);
-        await sleep(CLICK_SETTLE_MS);
-        expected++;
-        expect((await presses()) === expected, `${await presses()} presses after ${name} on ${id}, not ${expected}`);
-      }
+      const before = await presses();
+      const held = (await read_while_held({ press_keys, sleep }, "Return", presses)) - before;
+      expect(held === 1, `${held} presses on ${id} while Enter was held`);
+      const after = await presses();
+      await press_keys(...ENTER);
+      await poll_until(`a new Enter to press ${id}`, async () => (await presses()) === after + 1);
     }
+  });
+
+  // A disabled button loses the focus, which takes the found target away while Enter is still down.
+  await run_case("in item mode holding the Enter that presses a found button does not open the item when the button disables itself", async () => {
+    await open_item_page("find_item_hold_off");
+    await in_active_tab(`(() => {
+      const press = Object.assign(document.createElement("button"), { id: "press", textContent: "extra press" });
+      press.onclick = () => {
+        press.disabled = true;
+        document.documentElement.dataset.presses = String(Number(document.documentElement.dataset.presses ?? 0) + 1);
+      };
+      document.querySelectorAll(".card")[3].append(press);
+      return true;
+    })()`);
+    await search_in_items("extra press");
+    await wait_focused_id("press");
+    const [presses, opened] = await read_while_held({ press_keys, sleep }, "Return", async () => [await in_active_tab("document.documentElement.dataset.presses"), await hash()]);
+    expect(presses === "1", `${presses} presses while Enter was held`);
+    expect(opened === "", `the held Enter also opened ${opened}`);
   });
 
   await run_case("in item mode a j that scrolls a long item takes the focus back from a found link with the box", async () => {

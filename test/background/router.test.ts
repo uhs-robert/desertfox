@@ -233,6 +233,16 @@ test("a macro replay's Escape is a press of its own, because a held Escape ends 
   assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "mode.escape", args: {} }] })}`]);
 });
 
+test("an item action and a sent key are told of a held key's repeat, and a macro replay's step is a press", async () => {
+  for (const id of ["page.item_action", "page.send_key"]) {
+    for (const [request, told] of [[{ instant: true }, {}], [{}, {}], [{ repeat: true as const }, { repeat: true }]] as const) {
+      const { deps, log } = make_fake({ [id]: { label: "Act", intent: "x", runs_in: "content" } });
+      await create_router(deps).run({ invocations: [{ id }], mode: "item", ...request });
+      assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [{ id, args: {} }], ...told })}`]);
+    }
+  }
+});
+
 test("a content command into a tab without a script refuses and stops the chain", async () => {
   const { deps, log } = make_fake(
     {

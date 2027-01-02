@@ -1,9 +1,10 @@
 // Visual item mode, entered with v in item mode. Escape returns to item mode and a second Escape goes to normal mode. Every other key of item mode ends the selection and runs as in item mode: f, gt and the command line, also after a config reload rebinds the item key. The cursor keys move the end of the selection and o swaps the ends. The tab holds the mode: a second frame stays in item mode.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { read_while_held, start_slow_server } from "./held_key_steps.mjs";
 
 export const areas = ["keys", "tabs", "bundles"];
-export async function run_cases({ run_line, config_copy, load_config_dir, run_case, open_page, press_keys, in_active_tab, in_background, hint_label_count, wait_active_tab, open_cmdline, close_cmdline, poll_until, expect }) {
+export async function run_cases({ run_line, config_copy, load_config_dir, run_case, open_page, press_keys, in_active_tab, in_background, hint_label_count, wait_active_tab, open_cmdline, close_cmdline, poll_until, on_teardown, expect, sleep }) {
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   // The badge of a tab that is not the active one, found by its page id.
@@ -155,6 +156,33 @@ export async function run_cases({ run_line, config_copy, load_config_dir, run_ca
     await poll_until("the first item opened here", async () => (await here_hash()) === "#c0");
     await poll_until("the rest in background tabs", async () => (await background_hashes("iv_open_range_list")).split(",").sort().join(",") === "#c0,#c1,#c2");
     await expect_badge("ITEM");
+  });
+
+  // The first item opens in this tab, which ends item mode for a moment, and Firefox would then click the focused last item.
+  await run_case("holding Enter on selected items that load slowly asks for each page once, and the first opens here", async () => {
+    const slow = await start_slow_server(on_teardown);
+    await open_page("item_list", "iv_slow_list", { new_tab: true });
+    await in_active_tab(`for (const index of [0, 1, 2]) document.getElementById("c" + index).href = ${JSON.stringify(slow.url_of("/item"))} + index; 0`);
+    await press_keys("I");
+    await expect_focus("c0");
+    await press_keys("v", "jj");
+    await expect_range(3);
+    const requests = (await read_while_held({ press_keys, sleep }, "Return", () => [...slow.requests])).sort().join(", ");
+    expect(requests === "GET /item0, GET /item1, GET /item2", `the held Enter sent ${requests}`);
+    await poll_until("the first item to open here", async () => (await in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.url)`)) === slow.url_of("/item0"));
+  });
+
+  // The repeats arrive in item mode, where Enter clicks the link of the current item. The range itself opens with no click.
+  await run_case("holding Enter opens the selected items and nothing more", async () => {
+    await start("iv_open_hold_list");
+    await press_keys("jj");
+    await expect_range(3);
+    await in_active_tab(`document.addEventListener("click", (event) => (document.documentElement.dataset.clicked = (document.documentElement.dataset.clicked ?? "") + event.target.id + " "), true); 0`);
+    const [mode, hash, clicked, tabs] = await read_while_held({ press_keys, sleep }, "Return", async () => [await badge(), await here_hash(), await in_active_tab(`document.documentElement.dataset.clicked ?? ""`), await background_hashes("iv_open_hold_list")]);
+    expect(mode === "ITEM", `the badge says ${mode}`);
+    expect(hash === "#c0", `the held Enter ended on ${hash}`);
+    expect(clicked === "", `the held Enter also clicked ${clicked}`);
+    expect(tabs.split(",").sort().join(",") === "#c0,#c1,#c2", `the tabs are ${tabs}`);
   });
 
   // Last, since it rebinds f for the rest of the piece. The page reads the keymap again after the reload, and the background resolves the new item key into visual item mode.

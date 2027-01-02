@@ -257,3 +257,67 @@ test("a clipboard action queued behind a count of key pairs runs after the last 
     mock.timers.reset();
   }
 });
+
+// The real handler with a fake host. `found` is what `match_target_` answers, and `sent` holds the keys the page got.
+async function run_bundle({ mode = "item", found }: { mode?: string; found?: () => unknown } = {}) {
+  const sent: unknown[] = [];
+  const clicks: unknown[] = [];
+  let send!: (args: Record<string, unknown>, repeat?: boolean) => Promise<unknown>;
+  const host = {
+    register_handler_: (id: string, handler: typeof send) => void (id === "page.send_key" && (send = handler)),
+    get_mode: () => mode,
+    match_target_: found,
+    run_command_: async (id: string) => (clicks.push(id), { ok: true }),
+  };
+  const element = { dispatchEvent: (event: Event) => (event.type === "keydown" && sent.push((event as KeyboardEvent).key), true) };
+  Object.assign(globalThis, {
+    window: { desertfox_host: host },
+    browser: { runtime: { onMessage: { addListener: () => {} } } },
+    document: { querySelector: () => element, activeElement: element },
+    KeyboardEvent: class extends Event {
+      key: string;
+      constructor(type: string, init: { key: string }) {
+        super(type);
+        this.key = init.key;
+      }
+    },
+  });
+  await import(`${new URL("../src/content/site_actions/main.ts", import.meta.url).href}?run_${Math.random()}`);
+  const press = (args: Record<string, unknown>, repeat: boolean) => send({ key_code: 13, ...args }, repeat).then(() => "ok", (error: Error) => error.message);
+  return { sent, clicks, press };
+}
+
+test("in item mode a held Enter reaches the page once, and a new press reaches it again", async () => {
+  const { sent, press } = await run_bundle();
+  assert.equal(await press({ key: "Enter" }, false), "ok");
+  assert.equal(await press({ key: "Enter" }, true), "");
+  assert.equal(await press({ key: "Enter" }, true), "");
+  assert.equal(await press({ key: "Enter" }, false), "ok");
+  assert.deepEqual(sent, ["Enter", "Enter"]);
+});
+
+test("a held key still repeats with a target or a modifier, for any other key, and outside item mode", async () => {
+  const item = await run_bundle();
+  for (const extra of [{ target: "#e" }, { ctrl: true }, { shift: true }, { alt: true }, { meta: true }, { key: "ArrowDown" }]) assert.equal(await item.press({ key: "Enter", ...extra }, true), "ok", JSON.stringify(extra));
+  assert.equal(item.sent.length, 6);
+  const normal = await run_bundle({ mode: "normal" });
+  assert.equal(await normal.press({ key: "Enter" }, true), "ok");
+  assert.deepEqual(normal.sent, ["Enter"]);
+});
+
+test("a repeat that comes while the first Enter waits for the search target does not cancel that Enter", async () => {
+  let land!: (target: unknown) => void;
+  const landing = new Promise((resolve) => (land = resolve));
+  const { sent, clicks, press } = await run_bundle({ found: () => landing });
+  const pressed = press({ key: "Enter" }, false);
+  const repeated = press({ key: "Enter" }, true);
+  land({});
+  assert.deepEqual(await Promise.all([pressed, repeated]), ["ok", ""]);
+  assert.deepEqual([clicks, sent], [["page.item_action"], []]);
+});
+
+test("a held Enter with a target clicks a found target once", async () => {
+  const { clicks, sent, press } = await run_bundle({ found: () => ({}) });
+  for (const repeat of [false, true, true]) await press({ key: "Enter", target: "#e" }, repeat);
+  assert.deepEqual([clicks, sent], [["page.item_action"], []]);
+});
