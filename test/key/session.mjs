@@ -2,9 +2,11 @@
 // Hyprland nested in it, plus one keyboard client (keyboard.py) for the whole session.
 // Each session lives in its own runtime dir, /tmp/dfk-<uid>-<name>, which holds its bus, its Wayland sockets and an
 // owner file with the pid of the process that started it. Every process of the session carries that dir in its
-// environment, which is how stop() and the sweep find them, children and strays included. The one exception is labwc:
-// its file capability makes the kernel hide its environment, so a `pids` file in the dir records each child's pid and
-// start time, and stop() and the sweep end each recorded process group too.
+// environment, which is how stop() and the sweep find them, children and strays included. A `pids` file in the dir records
+// each child's pid and start time, and stop() and the sweep end each recorded process group too: labwc's file capability
+// makes the kernel hide its environment when it runs outside the user namespace of no-x11.sh.
+// Neither compositor may open an X11 display, or it can take the one of the desktop the run is on: labwc starts only
+// through no-x11.sh, and Hyprland gets the entry config below.
 import { execFile, spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -20,6 +22,7 @@ const RUNTIME_PREFIX = `dfk-${process.getuid()}-`;
 const MAX_NAME_LENGTH = 107 - `/tmp/${RUNTIME_PREFIX}`.length - "/hypr/".length - 62 - "/.socket2.sock".length;
 const OWNER_FILE = "owner";
 const PIDS_FILE = "pids";
+const NO_X11_SCRIPT = join(key_test_dir, "no-x11.sh");
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin";
 export const OUTPUT = "WAYLAND-1";
 const STOP_WAIT_MS = 2000;
@@ -116,7 +119,7 @@ function leader_is_running(pid, ticks) {
 }
 
 // Each child is a group leader (start_child), so its pid names its group. kill(-pgid) needs no read access to the
-// processes, so it reaches labwc even though its /proc files are hidden.
+// processes, so it reaches a labwc whose /proc files are hidden.
 function record_child(runtime_dir, pid) {
   if (pid === undefined) return;
   appendFileSync(join(runtime_dir, PIDS_FILE), `${pid} ${process_start_ticks(pid)}\n`);
@@ -180,6 +183,16 @@ function signal_groups(leaders, signal) {
   }
 }
 
+// The config dir on the command line `labwc -C <config dir>`, or undefined for any other process.
+function labwc_config_dir(pid) {
+  try {
+    const [program, flag, config_dir] = readFileSync(`/proc/${pid}/cmdline`, "latin1").split("\0");
+    return basename(program ?? "") === "labwc" && flag === "-C" ? config_dir : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function terminate(pids_now, wait_ms, signal_now = signal_all) {
   signal_now(pids_now(), "SIGTERM");
   await wait_until("processes to exit", () => pids_now().length === 0, { timeout_ms: wait_ms }).catch(() => undefined);
@@ -192,8 +205,9 @@ async function stop_runtime(runtime_dir, client_groups = new Set()) {
   const followed = new Set(recorded_leaders(runtime_dir));
   const is_client = (pid) => client_groups.has(process_group_of(pid));
   if (client_groups.size > 0) await terminate(() => pids_carrying(runtime_dir).filter(is_client), STOP_WAIT_MS);
-  await terminate(() => pids_carrying(runtime_dir), STOP_WAIT_MS);
-  // The recorded groups after the carriers, so labwc outlives the Hyprland nested in it.
+  // The recorded labwc is left to the recorded groups below, so it outlives the Hyprland nested in it.
+  const is_recorded_labwc = (pid) => followed.has(pid) && labwc_config_dir(pid) !== undefined;
+  await terminate(() => pids_carrying(runtime_dir).filter((pid) => !is_recorded_labwc(pid)), STOP_WAIT_MS);
   await terminate(() => recorded_group_members(runtime_dir, followed), STOP_WAIT_MS, signal_groups_of);
   const everything_left = () => [...new Set([...pids_carrying(runtime_dir), ...recorded_leaders(runtime_dir), ...recorded_group_members(runtime_dir, followed)])];
   await wait_until("killed processes to go", () => everything_left().length === 0, { timeout_ms: 1000 }).catch(() => undefined);
@@ -291,10 +305,11 @@ export function make_run_dir(tmp_root = tmpdir()) {
 
 // Whether the run that owns a run folder may still be running. A folder that is gone means its run ended.
 // A folder with no readable owner file counts as live, as the sweeps skip it. So does one that a process still carries:
-// the workers of a SIGKILLed coordinator are still stopping their sessions, and labwc goes last.
+// the workers of a SIGKILLed coordinator are still stopping their sessions, and labwc goes last. The folder's own labwc
+// does not count, or an orphan would keep its dead run alive and never be swept.
 function run_dir_is_live(run_dir) {
   if (!existsSync(run_dir)) return false;
-  if (pids_carrying(run_dir).length > 0) return true;
+  if (pids_carrying(run_dir).some((pid) => !labwc_config_dir(pid)?.startsWith(`${run_dir}/`))) return true;
   try {
     const [owner_pid, owner_start_ticks] = readFileSync(join(run_dir, OWNER_FILE), "utf8").trim().split(" ");
     return !/^\d+$/.test(owner_pid) || !/^\d+$/.test(owner_start_ticks ?? "") || process_start_ticks(Number(owner_pid)) === owner_start_ticks;
@@ -304,7 +319,7 @@ function run_dir_is_live(run_dir) {
 }
 
 // A labwc whose session was never stopped, found by its command line `labwc -C <tmp>/desertfox-key-run-X/.../labwc`, because
-// its environment is hidden. Only a labwc of this user under a run folder whose run is dead is stopped: not one of a live run
+// its environment can be hidden. Only a labwc of this user under a run folder whose run is dead is stopped: not one of a live run
 // (parallel shards, a run holding the lock), and not one anywhere else, such as another job's under /tmp/db-measure.
 export async function sweep_orphan_compositors(tmp_root = tmpdir()) {
   const run_prefix = join(tmp_root, RUN_DIR_PREFIX);
@@ -312,14 +327,15 @@ export async function sweep_orphan_compositors(tmp_root = tmpdir()) {
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
     const pid = Number(entry);
-    let program, flag, config_dir, uid;
+    const config_dir = labwc_config_dir(pid);
+    if (!config_dir?.startsWith(run_prefix)) continue;
+    let uid;
     try {
-      [program, flag, config_dir] = readFileSync(`/proc/${pid}/cmdline`, "latin1").split("\0");
       uid = statSync(`/proc/${pid}`).uid;
     } catch {
       continue;
     }
-    if (basename(program ?? "") !== "labwc" || flag !== "-C" || !config_dir?.startsWith(run_prefix) || uid !== process.getuid()) continue;
+    if (uid !== process.getuid()) continue;
     // From the matched prefix, so an unnormalized tmp_root such as "/tmp/" cannot cut the name at the wrong offset.
     const run_dir_end = config_dir.indexOf("/", run_prefix.length);
     if (run_dir_end === -1) continue;
@@ -333,7 +349,7 @@ export async function sweep_orphan_compositors(tmp_root = tmpdir()) {
   const signal_orphans = (list, signal) => {
     for (const { pid } of list) (process_group_of(pid) === pid ? signal_groups : signal_all)([pid], signal);
   };
-  for (const { pid, run_dir } of orphans) console.log(`sweep: stopping labwc ${pid} of dead run ${basename(run_dir)}, its environment is unreadable (EACCES) so it is found by its command line`);
+  for (const { pid, run_dir } of orphans) console.log(`sweep: stopping labwc ${pid} of dead run ${basename(run_dir)}, found by its command line`);
   if (orphans.length === 0) return;
   signal_orphans(orphans, "SIGTERM");
   await wait_until("labwc to exit", () => !orphans.some(still_orphan), { timeout_ms: STOP_WAIT_MS }).catch(() => undefined);
@@ -402,9 +418,15 @@ hl.monitor({ output = "${OUTPUT}", disabled = not enabled, mode = "1920x1080@60"
 hl.config({
   misc = { disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true },
   ecosystem = { no_update_news = true, no_donation_nag = true },
-  xwayland = { enabled = false },
 })
 `;
+
+// Hyprland's --config file. Xwayland is on by default, and a syntax error keeps every line of its file from running. So the
+// line that turns it off shares its file with nothing but the load of the real config, whose errors then come too late.
+export function hyprland_entry_config(main_config) {
+  if (/["\\\r\n]/.test(main_config)) throw new Error(`the Hyprland config path ${JSON.stringify(main_config)} holds a quote, a backslash or a line break, which would break the Lua file that names it`);
+  return `hl.config({ xwayland = { enabled = false } })\ndofile("${main_config}")\n`;
+}
 
 const tail_of = (path) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).slice(-10).join("\n") : "");
 
@@ -412,6 +434,8 @@ const tail_of = (path) => (existsSync(path) ? readFileSync(path, "utf8").split("
 // process of the session and removes the runtime dir. A failed start stops what it started before it throws.
 export async function start_session({ name, session_dir }) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || name.length > MAX_NAME_LENGTH) throw new Error(`session name "${name}" must be lowercase letters, digits and dashes, at most ${MAX_NAME_LENGTH} characters`);
+  const hypr_main_config = join(session_dir, "hypr", "main.lua");
+  const hypr_entry_text = hyprland_entry_config(hypr_main_config);
   const runtime_dir = runtime_dir_of(name);
   const owner_pid = read_owner_pid(runtime_dir);
   if (owner_pid && owner_pid !== process.pid && process_is_alive(owner_pid)) throw new Error(`session ${name} belongs to live process ${owner_pid}`);
@@ -497,15 +521,21 @@ export async function start_session({ name, session_dir }) {
     start_child(["dbus-daemon", "--session", "--nofork", `--address=unix:path=${runtime_dir}/bus`], base_env, "dbus.log");
     await wait_until("the session bus", () => existsSync(join(runtime_dir, "bus")), { timeout_ms: 5000 });
 
-    writeFileSync(join(session_dir, "labwc", "rc.xml"), "<labwc_config/>\n");
+    const labwc_dir = join(session_dir, "labwc");
+    writeFileSync(join(labwc_dir, "rc.xml"), "<labwc_config/>\n");
     // Headless counts as not nested to labwc, which would then push this env into the caller's systemd and D-Bus activation env.
-    start_child(["labwc", "-C", join(session_dir, "labwc")], { ...base_env, WLR_BACKENDS: "headless", WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1", LABWC_UPDATE_ACTIVATION_ENV: "0", WLR_RENDER_DRM_DEVICE: pick_render_node() }, "host.log");
+    const labwc = start_child([NO_X11_SCRIPT, runtime_dir, labwc_dir, "labwc", "-C", labwc_dir], { ...base_env, WLR_BACKENDS: "headless", WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1", LABWC_UPDATE_ACTIVATION_ENV: "0", WLR_RENDER_DRM_DEVICE: pick_render_node() }, "host.log");
     const host_socket = () => readdirSync(runtime_dir).find((entry) => /^wayland-\d+$/.test(entry));
-    await wait_until("labwc's socket", () => host_socket() !== undefined, { timeout_ms: 10000 });
+    await wait_until("labwc's socket", () => {
+      // no-x11.sh exits before labwc runs where the system allows no user namespaces. Its message is in host.log.
+      if (labwc.exitCode !== null || labwc.signalCode !== null) throw new Error(`labwc exited (${labwc.signalCode ?? labwc.exitCode}) before it opened its socket`);
+      return host_socket() !== undefined;
+    }, { timeout_ms: 10000 });
     const host_display = join(runtime_dir, host_socket());
 
     const hypr_config = join(session_dir, "hypr", "hyprland.lua");
-    writeFileSync(hypr_config, hyprland_config(runtime_dir));
+    writeFileSync(hypr_main_config, hyprland_config(runtime_dir));
+    writeFileSync(hypr_config, hypr_entry_text);
     start_child(["Hyprland", "--config", hypr_config], { ...base_env, WAYLAND_DISPLAY: host_display }, "hypr.log");
     const hypr_dir = join(runtime_dir, "hypr");
     const signature_now = () => (existsSync(hypr_dir) ? readdirSync(hypr_dir).find((entry) => existsSync(join(hypr_dir, entry, ".socket.sock"))) : undefined);

@@ -71,7 +71,7 @@ const pgid_of = (pid) => {
   return stat === undefined ? undefined : Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
 };
 
-// labwc carries a file capability, so the kernel makes it non-dumpable and its environ is unreadable. Its cmdline is readable:
+// labwc carries a file capability, so outside the user namespace of no-x11.sh its environ is unreadable. Its cmdline is always readable:
 // `labwc -C <session dir>/labwc`, with the session dir under a run folder or, outside a run, a desertfox-key-* folder, both under the temp root that make_run_dir uses (os.tmpdir(), which honors TMPDIR).
 const is_session_labwc = (pid) => {
   const [program, flag, config_dir] = (read_proc(pid, "cmdline") ?? "").split("\0");

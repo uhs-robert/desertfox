@@ -8,29 +8,40 @@ import { test } from "node:test";
 
 const { make_run_dir, runtime_dir_of, stop_session_named, sweep_orphan_compositors } = await import(join(import.meta.dirname, "session.mjs"));
 
-// A stand-in for labwc: perl treats `-C <file>` as "run that file", so the command line reads `labwc -C <path>` as labwc's does,
+// A stand-in for labwc outside the user namespace of no-x11.sh, where its environment is hidden: perl treats `-C <file>` as "run that file", so the command line reads `labwc -C <path>` as labwc's does,
 // and the script clears the dumpable flag as a file-capability exec does, so its /proc/<pid>/environ is EACCES (x86_64 prctl).
-const perl_script = (comm: string) => `syscall(157, 4, 0); my $comm = "${comm}"; syscall(157, 15, $comm); $| = 1; print qq(ready\\n); sleep 300;\n`;
+const perl_script = (comm: string, hides_environ: boolean) => `${hides_environ ? "syscall(157, 4, 0); " : ""}my $comm = "${comm}"; syscall(157, 15, $comm); $| = 1; print qq(ready\\n); sleep 300;\n`;
 const skip = process.arch !== "x64" ? "the stand-in clears the dumpable flag with the x86_64 prctl number" : false;
 
 const started: ChildProcess[] = [];
 // Session runtime dirs a test made, removed with the rest in with_tmp_root's finally.
 const runtime_dirs: string[] = [];
 // Started in its own process group, as start_child does.
+// `env` makes it readable with that environment, like the labwc that no-x11.sh starts.
 // `comm` is the name /proc/<pid>/stat shows. `detached: false` leaves it in the test's group, so kill(-pid) cannot reach it.
-async function start_fake_labwc(script_path: string, { comm = "labwc", detached = true } = {}): Promise<ChildProcess> {
+async function start_fake_labwc(script_path: string, { comm = "labwc", detached = true, env }: { comm?: string; detached?: boolean; env?: Record<string, string> } = {}): Promise<ChildProcess> {
   mkdirSync(join(script_path, ".."), { recursive: true });
-  writeFileSync(script_path, perl_script(comm));
-  const child = spawn("perl", ["-C", script_path], { argv0: "labwc", detached, stdio: ["ignore", "pipe", "ignore"] });
+  writeFileSync(script_path, perl_script(comm, env === undefined));
+  const child = spawn("perl", ["-C", script_path], { argv0: "labwc", detached, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
   started.push(child);
-  const lines = createInterface({ input: child.stdout! });
-  // A stand-in that exits or never answers fails the test at once, so its finally still removes the dirs.
-  await new Promise<void>((resolve_ready, reject_ready) => {
-    const timer = setTimeout(() => reject_ready(new Error("the stand-in labwc was not ready within 5 s")), 5000);
-    child.once("exit", (code) => reject_ready(new Error(`the stand-in labwc exited (${code}) before it was ready`)));
-    lines.once("line", () => { clearTimeout(timer); resolve_ready(); });
-  });
+  await wait_ready(child, "the stand-in labwc");
   return child;
+}
+// Waits for the first line of a stand-in. One that fails to start, exits or never answers fails the test, so its finally
+// still stops the others and removes the dirs.
+async function wait_ready(child: ChildProcess, label: string): Promise<void> {
+  const lines = createInterface({ input: child.stdout! });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((resolve_ready, reject_ready) => {
+      timer = setTimeout(() => reject_ready(new Error(`${label} was not ready within 5 s`)), 5000);
+      child.once("error", reject_ready);
+      child.once("exit", (code) => reject_ready(new Error(`${label} exited (${code}) before it was ready`)));
+      lines.once("line", () => resolve_ready());
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const is_running = (pid: number) => {
   try {
@@ -80,12 +91,12 @@ const quietly = async <T>(body: () => Promise<T>): Promise<{ result: T; logged: 
   }
 };
 
-test("the stand-in labwc has an unreadable environment, like the real one", { skip }, () => with_tmp_root(async (tmp_root) => {
+test("the stand-in labwc has an unreadable environment, like the real one without no-x11.sh", { skip }, () => with_tmp_root(async (tmp_root) => {
   const child = await start_fake_labwc(session_labwc(dead_run_dir(tmp_root, "a")));
   assert.throws(() => readFileSync(`/proc/${child.pid}/environ`), { code: "EACCES" });
 }));
 
-test("the sweep stops a labwc of a dead run, reports its unreadable environment, and leaves the other cases alone", { skip }, () => with_tmp_root(async (tmp_root) => {
+test("the sweep stops a labwc of a dead run, reports it, and leaves the other cases alone", { skip }, () => with_tmp_root(async (tmp_root) => {
   const dead = await start_fake_labwc(session_labwc(dead_run_dir(tmp_root, "dead")));
   const reused_run = dead_run_dir(tmp_root, "reused", `${process.pid} ${Number(start_ticks(process.pid)) - 1}\n`);
   const reused = await start_fake_labwc(session_labwc(reused_run));
@@ -97,7 +108,7 @@ test("the sweep stops a labwc of a dead run, reports its unreadable environment,
   assert.ok(!is_running(reused.pid!), "a run whose pid now belongs to a newer process is dead");
   assert.ok(is_running(live.pid!), "the labwc of a live run is spared");
   assert.ok(is_running(other_job.pid!), "a labwc outside a run folder is spared");
-  assert.ok(logged.some((line) => line.includes(String(dead.pid)) && line.includes("EACCES")), `the unreadable environment is reported: ${logged.join("|")}`);
+  assert.ok(logged.some((line) => line.includes(String(dead.pid)) && line.includes("dead run")), `the stop is reported: ${logged.join("|")}`);
 }));
 
 test("the sweep stops a labwc whose run folder is gone", { skip }, () => with_tmp_root(async (tmp_root) => {
@@ -248,4 +259,28 @@ test("stopping a session spares an unrelated group whose pgid a dead recorded le
   writeFileSync(join(runtime_dir, "pids"), `${stranger.pid} 1\n`);
   await stop_session_named(name);
   assert.ok(is_running(child!), "a group of a leader that was dead before the stop is left alone");
+}));
+
+test("the sweep stops an orphan labwc whose own environment carries its dead run's folder", { skip }, () => with_tmp_root(async (tmp_root) => {
+  const run_dir = dead_run_dir(tmp_root, "readable");
+  const orphan = await start_fake_labwc(session_labwc(run_dir), { env: { HOME: join(run_dir, "s1") } });
+  await quietly(() => sweep_orphan_compositors(tmp_root));
+  await wait_gone(orphan.pid!);
+  assert.ok(!is_running(orphan.pid!));
+}));
+
+test("stopping a session ends its labwc after the processes nested in it, when its environment is readable", { skip }, () => with_tmp_root(async (tmp_root) => {
+  const name = `labwc-order-${process.pid}`;
+  const runtime_dir = runtime_dir_of(name);
+  const env = { XDG_RUNTIME_DIR: runtime_dir };
+  const labwc = await session_with_recorded_labwc(tmp_root, name, (real) => real, { env });
+  // Takes a moment to end on SIGTERM and writes down whether labwc still ran then.
+  const seen_path = join(tmp_root, "labwc-at-exit");
+  const nested = spawn("perl", ["-e", `my ($seen_path, $labwc_pid) = @ARGV; $SIG{TERM} = sub { select(undef, undef, undef, 0.3); open(my $out, ">", $seen_path); print $out (kill(0, $labwc_pid) ? "running" : "gone"); close($out); exit 0 }; $| = 1; print "ready\\n"; sleep 300 while 1;`, seen_path, String(labwc.pid)], { detached: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
+  started.push(nested);
+  await wait_ready(nested, "the nested stand-in");
+  await stop_session_named(name);
+  assert.equal(readFileSync(seen_path, "utf8"), "running");
+  await wait_gone(labwc.pid!);
+  assert.ok(!is_running(labwc.pid!));
 }));

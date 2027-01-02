@@ -165,7 +165,7 @@ beta_dispatch:
 host-test:
     python3 -m unittest discover -s host -p 'test_*.py'
 
-# Real key presses in a nested session. A full run takes about 6 to 8 minutes on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon and python3 (test/key/session.mjs).
+# Real key presses in a nested session. A full run takes about 6 to 8 minutes on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon, python3 and unprivileged user namespaces (test/key/session.mjs).
 key-test: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
