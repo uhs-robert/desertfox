@@ -12,7 +12,7 @@ const QUERY = "b.";
 
 // The real bundle entry on a page of one text node. The host stands in for content.js, and `answer` lets the held messages of a type go.
 async function start_bundle() {
-  const waiting: { type: string; release: () => void }[] = [];
+  const waiting: { type: string; release: () => void }[] & { released?: boolean } = [];
   const held_types = new Set(["find_scan"]);
   const handlers = new Map<string, Handler>();
   const sinks = new Map<string, { enter?: () => void; exit: (to: string) => void }>();
@@ -97,8 +97,10 @@ async function start_bundle() {
     settle,
     host,
     hold: (type: string) => void held_types.add(type),
-    answer: async (type: string) => {
-      for (const message of waiting.splice(0)) message.type === type ? message.release() : waiting.push(message);
+    // Lets the held messages of a type go, or only the oldest.
+    answer: async (type: string, only_oldest = false) => {
+      for (const message of waiting.splice(0)) message.type === type && !(only_oldest && waiting.released) ? (message.release(), (waiting.released = true)) : waiting.push(message);
+      waiting.released = false;
       await settle();
     },
     enter: (mode: string) => run("caret.mode", { mode }),
@@ -114,6 +116,7 @@ async function start_bundle() {
       facts.focused = null;
     },
     press_escape: () => run("find.clear"),
+    press_n: () => run("find.next"),
     highlighted: () => highlights.has("oasis-find-current"),
     // Where the session shows its caret: the cell in caret mode, the end of the selection in visual mode.
     caret_at: () => (facts.mode === "caret" ? highlights.get("oasis-caret")?.[0]?.startOffset : ranges[0] && ranges[0].endOffset - 1),
@@ -147,6 +150,37 @@ for (const mode of ["caret", "visual"]) {
     assert.deepEqual([page.facts.mode, page.caret_at(), page.highlighted()], [mode, 0, false]);
   });
 
+  test(`Escape during the scan brings ${mode} mode back before the scan answers, and the late answer changes nothing`, async () => {
+    const page = await start_bundle();
+    page.enter(mode);
+    await page.type_search();
+    page.press_enter();
+    await page.settle();
+    page.press_escape();
+    await page.settle();
+    const state = () => [page.facts.mode, page.caret_at(), page.highlighted()];
+    assert.deepEqual(state(), [mode, 0, false], "before the answer");
+    await page.answer("find_scan");
+    assert.deepEqual(state(), [mode, 0, false], "after the answer");
+  });
+
+  test(`the late answer of an escaped search from ${mode} mode leaves a newer search alone`, async () => {
+    const page = await start_bundle();
+    page.enter(mode);
+    await page.type_search();
+    page.press_enter();
+    page.press_escape();
+    await page.settle();
+    assert.equal(page.facts.mode, mode);
+    await page.type_search();
+    await page.answer("find_scan", true);
+    assert.deepEqual([page.facts.mode, page.highlighted()], ["cmdline", false]);
+    await page.answer("find_scan");
+    page.press_enter();
+    await page.settle();
+    assert.deepEqual([page.facts.mode, page.caret_at(), page.highlighted()], [mode, MATCH_AT, true]);
+  });
+
   test(`a new search from ${mode} mode, opened while the escaped one still scans, lands as usual`, async () => {
     const page = await start_bundle();
     page.enter(mode);
@@ -176,4 +210,21 @@ test("Escape before the answer drops it, and a search onto a button whose line j
     page.asked[0]!.take(target, () => void (page.facts.focused = target));
     assert.equal(page.facts.focused, escaped ? null : target);
   }
+});
+
+test("a focus the user moves while the ended search scans stays, and a later n takes it", async () => {
+  const page = await start_bundle();
+  await page.type_search();
+  page.facts.focused = { name: "search line", blur: () => {} };
+  page.press_enter();
+  await page.settle();
+  const clicked = (page.facts.focused = button());
+  await page.answer("find_scan");
+  assert.deepEqual([page.asked.length, page.highlighted()], [0, true]);
+  assert.equal(page.facts.focused, clicked);
+  void page.press_n();
+  await page.settle();
+  const target = button();
+  page.asked[0]!.take(target, () => void (page.facts.focused = target));
+  assert.equal(page.facts.focused, target);
 });

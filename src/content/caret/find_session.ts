@@ -43,6 +43,8 @@ type Live = {
   colors: Promise<FindColors>;
   // Set once the line is closing. Settles when the search has been kept or dropped.
   finished: Promise<void> | undefined;
+  // Ends the wait of a closing line for its scan, which can still run for a while.
+  stop_waiting_?: () => void;
   // Where the search line sits in this frame's window, as the host last measured it. Undefined until it says, and for good when the line is in the top frame and this is a subframe.
   line_: Band | undefined;
 };
@@ -315,13 +317,14 @@ export function create_find(host: Host, deps: FindDeps) {
       if (open.finished) return open.finished;
       keeps_match = keep;
       if (!keep) open.generation_++;
+      const escaped = new Promise<void>((resolve) => (open.stop_waiting_ = resolve));
       open.finished = (async () => {
-        if (keep) await open.pending;
+        if (keep) await Promise.race([open.pending, escaped]);
         // Enter commits the pattern, so the text fallback that was skipped while typing runs now.
         const text_fallback_skipped = open.timed_out_ === open.text || compile_query(open.text)?.fallback === "costly";
         // A timeout of the last run wins over older results of the same text, which stay on the page only while typing.
         const found_is_current = open.found?.query === open.text && open.timed_out_ !== open.text;
-        if (keeps_match && live === open && !found_is_current && text_fallback_skipped) await run_update(open, open.text, ++open.generation_, () => {}, true);
+        if (keeps_match && live === open && !found_is_current && text_fallback_skipped) await Promise.race([run_update(open, open.text, ++open.generation_, () => {}, true), escaped]);
         // A new search may have begun while the scan finished, and it owns the page now.
         if (live !== open) return;
         live = undefined;
@@ -369,12 +372,14 @@ export function create_find(host: Host, deps: FindDeps) {
       return done;
     },
 
-    // Escape in normal mode: the highlights go, and the search keeps its place. While the search that Enter ended still scans, it then ends as if Escape had closed the line.
+    // Escape in normal mode: the highlights go, and the search keeps its place. While the search that Enter ended still scans, it ends at once, as if Escape had closed the line, and the late scan changes nothing.
     // Cancelled when it took highlights off or stopped a scan.
     clear(): Outcome | undefined {
       keeps_match = false;
-      if (live?.finished) live.generation_++;
-      else if (!highlighted || live) return undefined;
+      if (live?.finished) {
+        live.generation_++;
+        live.stop_waiting_!();
+      } else if (!highlighted || live) return undefined;
       drop_highlights();
       return CANCELLED;
     },

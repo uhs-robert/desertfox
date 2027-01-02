@@ -861,8 +861,9 @@ test("Escape while the ended search still scans lands nothing, and keeps the que
     await new Promise((resume) => setImmediate(resume));
     const before = page.focused.length;
     assert.deepEqual(find.clear(), { ok: true, cancelled: true }, query);
+    // The scan is held until `settle`.
+    assert.equal(await Promise.race([ending.then(() => "ended"), new Promise((resume) => setTimeout(resume, 50, "waits"))]), "ended", query);
     await page.settle();
-    await ending;
     assert.deepEqual([page.focused.slice(before), page.painted_, find.keeps_match_()], [[], [], false], query);
     assert.equal(page.registers.get("/"), query);
   }

@@ -43,11 +43,15 @@ const send_run = (mode: Mode, id: string, args: Record<string, unknown>, unrecor
 // Neither records a plain Enter on a link, so Shift+Enter is not recorded either.
 const focus_match_target = create_match_target(host, (url) => void best_effort(send_run("normal", "open.url", { url, where: "background" }, { from_hints: true })));
 // A session keeps its caret on the match, and a newer mode or line must keep the focus.
+// What had the focus once the line of the latest search closed. Undefined after a newer `n`, `N`, `*` or `#`, which takes the focus from anything.
+let focused_at_end: Element | null | undefined;
 const find = create_find(
   host,
   browser_find_deps(page_text, mirror, (node, line_holds_mode) => {
     const may_focus = () => !sessions.open_() && (takes_enter(host.get_mode()) || !!line_holds_mode?.());
-    if (may_focus()) focus_match_target(node, may_focus);
+    // A focus the user moved while the ended search still scanned is newer than its match.
+    const focus_moved = node && focused_at_end !== undefined && host.focused_() !== focused_at_end;
+    if (!focus_moved && may_focus()) focus_match_target(node, may_focus);
   }),
 );
 
@@ -357,6 +361,7 @@ const counted = (args: Record<string, unknown>): number => (Number.isSafeInteger
 // Runs `search` from the open session, which first catches up with the page and takes its caret to the match after. Normal mode has no session. A string from `search` is its refusal.
 async function find_from_session(search: (started: Session | undefined) => Promise<Outcome> | string): Promise<Outcome> {
   find_mode.end();
+  focused_at_end = undefined;
   try {
     const started = sessions.current_();
     if (typeof started === "string") return refused(started);
@@ -387,6 +392,8 @@ const find_word = (direction: "forward" | "backward", count: number): Promise<Ou
 
 // Enter takes the caret to the match unless an Escape came before the search was done, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
 async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promise<void> {
+  // The line gives up the focus right after this call, in the same turn. Queued ahead of the search, so it is read before the search can land.
+  queueMicrotask(() => (focused_at_end = host.focused_()));
   try {
     await sessions.end_search_(find.end(keep, line_holds_mode_), (open) => follow_search(open, find.keeps_match_()), line_holds_mode_);
   } finally {
