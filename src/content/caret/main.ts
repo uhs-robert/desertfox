@@ -385,10 +385,10 @@ const find_word = (direction: "forward" | "backward", count: number): Promise<Ou
     return typeof target === "string" ? target : find.jump(target.pattern, direction, target.from, count);
   });
 
-// Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
+// Enter takes the caret to the match unless an Escape came before the search was done, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
 async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promise<void> {
   try {
-    await sessions.end_search_(find.end(keep, line_holds_mode_), (open) => follow_search(open, keep), line_holds_mode_);
+    await sessions.end_search_(find.end(keep, line_holds_mode_), (open) => follow_search(open, find.keeps_match_()), line_holds_mode_);
   } finally {
     release_if_idle();
   }
@@ -424,5 +424,9 @@ if (!page.desertfox_caret_ready) {
   register_handler_("find.live", (args) => find.update(args.text, args.report));
   register_handler_("find.line_box", find.place_line);
   register_handler_("find.end", end_search);
-  register_handler_("find.clear", find.clear);
+  register_handler_("find.clear", () => {
+    // The hints bundle can still be looking for what the match can click, and its answer must not take the focus after Escape.
+    host.match_target_ = undefined;
+    return find.clear();
+  });
 }

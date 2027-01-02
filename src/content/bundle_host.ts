@@ -53,7 +53,7 @@ export type BundleHostApi = {
   // Holds the keys that can bind until `handed_back` settles, then replays its keys ahead of them. The command line hands back this way the keys its frame got after the line ended.
   // `drop_on_hide` ends the hold, with no keys handed back, when the page goes away, so a reply lost to the page cache cannot leave the keys held.
   hold_keys_until_: (handed_back: Promise<HandBack>, drop_on_hide?: boolean) => void;
-  // What the current search match can click, while it has the focus, which Enter in item mode clicks in place of the item's own link. A promise while the hints bundle still looks for it. Throws with no message while the Enter that ended the search is still held, whose repeats can arrive with no repeat flag, because the search line hands them back. Set by the caret bundle, and cleared by the item bundle once a move draws the box.
+  // What the current search match can click, while it has the focus, which Enter in item mode clicks in place of the item's own link. A promise while the hints bundle still looks for it, which rejects with no message when something newer, such as Escape or another match, came before the answer. Throws with no message while the Enter that ended the search is still held, whose repeats can arrive with no repeat flag, because the search line hands them back. Set by the caret bundle, which clears it on Escape, and cleared by the item bundle once a move draws the box.
   match_target_?: (() => Element | false | undefined | Promise<Element | undefined>) | undefined;
   // In another add-on's panel: the which-key bundle asked the module for the key list over the page, which the next key closes.
   root_listed_?: boolean;

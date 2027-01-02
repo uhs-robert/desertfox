@@ -15,13 +15,10 @@ if (!site_actions.desertfox_site_actions_ready && host) {
   site_actions.desertfox_site_actions_ready = true;
   // A row that sends Enter from item mode means the current item, so what a page search found to click goes first there too, by the same action as on a page with no row.
   host.register_handler_("page.send_key", async (args, repeat) => {
-    if (args.key === "Enter" && host.get_mode() === "item") {
-      // With a `target` or a modifier the key is the site's own, which may repeat.
-      if (repeat && !(args.target || args.ctrl || args.shift || args.alt || args.meta)) throw new RuntimeRefusal("");
-      if (await host.match_target_?.()) {
-        if (repeat) throw new RuntimeRefusal("");
-        return host.run_command_("page.item_action", "item_act", { action: "open" });
-      }
+    // With a `target` or a modifier the key is the site's own, so it always reaches the page and may repeat.
+    if (args.key === "Enter" && host.get_mode() === "item" && !(args.target || args.ctrl || args.shift || args.alt || args.meta)) {
+      if (repeat) throw new RuntimeRefusal("");
+      if (await host.match_target_?.()) return host.run_command_("page.item_action", "item_act", { action: "open" });
     }
     return send_key_queued(document, args, (type, init) => new KeyboardEvent(type, init));
   });

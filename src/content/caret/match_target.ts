@@ -98,30 +98,40 @@ export function create_match_target(host: Pick<PageHostApi, "get_mode" | "focuse
     forget();
     link?.focus(FOCUS_IN_PLACE);
     const focused = host.focused_() as HTMLElement | null;
-    let asked: Promise<Element | undefined> | undefined;
+    let asked: Promise<unknown> | undefined;
+    let answer_refused: boolean | undefined;
     const answer = () => {
       // Only repeats came since, which the count leaves out: the Enter that ended the search is still held. A refusal with no message shows nothing.
       if (host.pressed_keys_() === keys_used) throw new RuntimeRefusal("");
       // A removed element loses the focus with no blur, so the focus is read again.
-      return landed ? has_focus(landed) && landed : asked;
+      if (landed) return has_focus(landed) && landed;
+      // An Enter pressed for a match that is gone by then does nothing, because `landed` can hold a newer match's target. When the hints bundle never answered, as after a failed load, the slot tells whether the match is gone.
+      // Thrown here and not in `asked`, which would reject with nobody waiting on it.
+      return asked?.then(() => {
+        if (answer_refused ?? host.match_target_ !== answer) throw new RuntimeRefusal("");
+        return landed;
+      });
     };
     if (link && focused === link) watch(link, answer);
     else if ((held && focused === held) || (node && host.get_mode() !== "item" && link_around(focused))) leave();
     if (!own_node) return;
 
     host.match_target_ = answer;
-    asked = host
-      .run_command_("hint.target", "hints", {
-        node: own_node,
-        take: (target, focus, click) => {
-          // Not when a newer match, a move of the item box or a focus that left the link came first.
-          if (host.match_target_ !== answer || !may_focus?.()) return;
-          if (!target) {
-            if (landed) leave();
-            forget();
-          } else if (target !== landed && focus_any(target, focus!)) watch(target, answer, target.matches(HAS_OWN_ENTER) ? undefined : click);
-        },
-      })
-      .then(() => landed);
+    // After `leave`, which moves the focus itself.
+    const focused_at_ask = host.focused_();
+    asked = host.run_command_("hint.target", "hints", {
+      node: own_node,
+      take: (target, focus, click) => {
+        // Not when a newer match, a move of the item box, Escape, a new mode or a new focus came first.
+        answer_refused = host.match_target_ !== answer || !may_focus?.() || host.focused_() !== focused_at_ask;
+        if (answer_refused) {
+          // The next Enter is the current item's again.
+          if (host.match_target_ === answer && !landed) forget();
+        } else if (!target) {
+          if (landed) leave();
+          forget();
+        } else if (target !== landed && focus_any(target, focus!)) watch(target, answer, target.matches(HAS_OWN_ENTER) ? undefined : click);
+      },
+    });
   };
 }
