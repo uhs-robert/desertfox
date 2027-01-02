@@ -128,7 +128,7 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
       if (!opened.ok && search_hold === hold && !is_line_mode()) void end_refused();
       return opened;
     },
-    // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
+    // The search line closed, and `search_ended` settles once its search has been stored, or at once when an Escape comes meanwhile. The held session then takes the match, unless Escape came, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
     // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
     // Any other mode change meanwhile (a `:` line, hints, `i`) is newer too, so the mode comes back only while the page is still in the mode the search left it in.
     // A search that could not be stored still gives the mode back.

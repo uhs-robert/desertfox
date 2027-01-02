@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const areas = ["hints", "config"];
+export const areas = ["hints", "config", "find"];
 
 const TILES = `for (const name of ["tile one", "tile two"]) { const tile = document.createElement("div"); tile.className = "hsite-tile"; tile.textContent = name; tile.style.cssText = "width:120px;height:24px"; document.body.prepend(tile); } true`;
 

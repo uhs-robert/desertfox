@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { read_while_held } from "./held_key_steps.mjs";
 
-export const areas = ["keys", "config", "bundles", "hints"];
+export const areas = ["keys", "config", "bundles", "hints", "find"];
 
 const toml = (value) => (typeof value !== "object" ? JSON.stringify(value) : Array.isArray(value) ? `[${value.map(toml).join(", ")}]` : `{ ${Object.entries(value).map(([key, entry]) => `${JSON.stringify(key)} = ${toml(entry)}`).join(", ")} }`);
 const FILES = 60;

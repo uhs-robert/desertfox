@@ -849,3 +849,39 @@ test("n, N, a count and a jump follow each match they land on, once", async () =
   await jumped;
   assert.deepEqual(page.focused, [undefined, 0, 3, 0, 6, 3]);
 });
+
+test("Escape while the ended search still scans lands nothing, and keeps the query for n", async () => {
+  // As a regex the scan is the background's, and a costly one starts a second scan, as text, only after Enter.
+  for (const [query, page_text] of [["ab", "ab ab"], ["a.", "ab ab"], ["(a+)+", "(a+)+ (a+)+"]] as const) {
+    const page = fake_page(page_text);
+    const find = create_find(page.host, page.deps);
+    find.begin("forward");
+    find.update(query, () => {});
+    const ending = find.end(true);
+    await new Promise((resume) => setImmediate(resume));
+    const before = page.focused.length;
+    assert.deepEqual(find.clear(), { ok: true, cancelled: true }, query);
+    // The scan is held until `settle`.
+    assert.equal(await Promise.race([ending.then(() => "ended"), new Promise((resume) => setTimeout(resume, 50, "waits"))]), "ended", query);
+    await page.settle();
+    assert.deepEqual([page.focused.slice(before), page.painted_, find.keeps_match_()], [[], [], false], query);
+    assert.equal(page.registers.get("/"), query);
+  }
+});
+
+test("a new search opened after the Escape is not touched by the end of the old scan", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  find.begin("forward");
+  find.update("ab", () => {});
+  const ending = find.end(true);
+  find.clear();
+  find.begin("forward");
+  find.update("ab", () => {});
+  await page.settle();
+  await ending;
+  assert.equal(find.clear(), undefined, "the open line counts as closed");
+  await find.end(true);
+  assert.equal(page.focused.at(-1), 0);
+  assert.equal(find.keeps_match_(), true);
+});

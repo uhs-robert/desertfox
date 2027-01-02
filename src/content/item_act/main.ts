@@ -2,6 +2,7 @@
 
 import { RuntimeRefusal } from "../../shared/command.ts";
 import type { PageHostApi } from "../bundle_host.ts";
+import { refused_as } from "../../shared/swallow.ts";
 import { click_like_a_hint } from "../lib/actions.ts";
 import { checkbox_in, shown_label_of } from "./checkbox.ts";
 import { toggle_control_in } from "./fold.ts";
@@ -23,11 +24,13 @@ if (!item_act.desertfox_item_act_ready && host) {
   item_act.desertfox_item_act_ready = true;
   // The element `page.item_focus` focused last. Enter clicks it only while it still has the focus, so a focus from a click or Space leaves Enter on the link.
   let tabbed: Element | null = null;
-  const current_item = async () => {
+  // `for_target`: the key means what the search found, so it does nothing when that is gone by the time it is known. The other keys act on the item they were pressed for.
+  const current_item = async (for_target: boolean) => {
     let current: { item?: Element | undefined; link?: Element | null | undefined } = {};
     await host.run_command_("item.current", "item", { take: (item?: Element, link?: Element | null) => (current = { item, link }) });
     // What a page search found to click wins until a move draws the box, also outside every item.
-    const match_target = await host.match_target_?.();
+    const asked = host.match_target_?.();
+    const match_target = await (for_target ? asked : refused_as(Promise.resolve(asked), undefined));
     if (match_target) (current.link = match_target), (current.item ??= match_target);
     if (!current.item) refuse("No current item");
     return current as { item: Element; link?: Element | null | undefined };
@@ -83,7 +86,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     // `open_range` or `open_background`.
     if (/^open_/.test(args.action as string)) {
       const [items, , from = 0, to = 0, , link_of] = await read_list();
-      const [first, ...rest] = (items ? items.slice(from, to + 1).map(link_of!) : [(await current_item()).link]).flatMap((link) => ((link as HTMLAnchorElement | null)?.href && URL.parse(link!.getAttribute("href")!, link!.baseURI)?.href) || []);
+      const [first, ...rest] = (items ? items.slice(from, to + 1).map(link_of!) : [(await current_item(true)).link]).flatMap((link) => ((link as HTMLAnchorElement | null)?.href && URL.parse(link!.getAttribute("href")!, link!.baseURI)?.href) || []);
       if (!first) refuse("No link to open");
       // An SVG link's `href` is an object, so the attribute is read for both kinds.
       // One message per address, as a hint pick sends it, so `.` repeats none of them. The first goes last when it opens here, so the page is still there while the rest are sent.
@@ -91,8 +94,8 @@ if (!item_act.desertfox_item_act_ready && host) {
       if (items) host.set_mode_("item");
       return;
     }
-    const current = await current_item();
     const toggle = args.action === "toggle";
+    const current = await current_item(!toggle);
     const clicked = toggle ? toggle_control_in(current.item, args.target as string) : (document.activeElement === tabbed && current.item.contains(tabbed) ? tabbed : current.link);
     // Media is the last step, and a site row's `target` never reaches it.
     if (!clicked && toggle && toggle_media_in(current.item, args.target as string)) return;
@@ -100,7 +103,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     click_like_a_hint(clicked as HTMLElement);
   });
   host.register_handler_("page.item_focus", async (args) => {
-    const target = next_focus((await current_item()).item, document.activeElement, args.direction as "next" | "prev", () => focusables_in(document.documentElement, host.is_editable_), host.is_editable_);
+    const target = next_focus((await current_item(false)).item, document.activeElement, args.direction as "next" | "prev", () => focusables_in(document.documentElement, host.is_editable_), host.is_editable_);
     if (!target) refuse("Nothing to focus");
     (tabbed = target as HTMLElement).focus();
   });

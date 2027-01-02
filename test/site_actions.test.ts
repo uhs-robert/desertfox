@@ -316,8 +316,19 @@ test("a repeat that comes while the first Enter waits for the search target does
   assert.deepEqual([clicks, sent], [["page.item_action"], []]);
 });
 
-test("a held Enter with a target clicks a found target once", async () => {
+test("an Enter with a target or a modifier reaches the page although a search found something to click, and a plain one clicks that", async () => {
+  for (const extra of [{ target: "#e" }, { ctrl: true }, { shift: true }, { alt: true }, { meta: true }]) {
+    const { clicks, sent, press } = await run_bundle({ found: () => ({}) });
+    for (const repeat of [false, true]) assert.equal(await press({ key: "Enter", ...extra }, repeat), "ok");
+    assert.deepEqual([clicks, sent], [[], ["Enter", "Enter"]], JSON.stringify(extra));
+  }
   const { clicks, sent, press } = await run_bundle({ found: () => ({}) });
-  for (const repeat of [false, true, true]) await press({ key: "Enter", target: "#e" }, repeat);
+  await press({ key: "Enter" }, false);
   assert.deepEqual([clicks, sent], [["page.item_action"], []]);
+});
+
+test("an Enter whose search match is gone sends the page nothing", async () => {
+  const { clicks, sent, press } = await run_bundle({ found: () => Promise.reject(new RuntimeRefusal("")) });
+  assert.equal(await press({ key: "Enter" }, false), "");
+  assert.deepEqual([clicks, sent], [[], []]);
 });

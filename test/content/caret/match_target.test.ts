@@ -60,7 +60,7 @@ function fake_page() {
     window_events.dispatchEvent(event);
     return taken === 2;
   };
-  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), control, asked, follow: ((node?: unknown) => follow(node as Node, () => facts.may_focus)) as (node?: unknown) => void, press, host, calls, opened, facts };
+  return { box, link: (...args: Parameters<typeof link>) => add(link(...args)), control, asked, follow: ((node?: unknown, lands_by_enter?: boolean) => follow(node as Node, () => facts.may_focus, lands_by_enter)) as (node?: unknown, lands_by_enter?: boolean) => void, press, host, calls, opened, facts };
 }
 
 test("the climb finds a link around the text, around a shadow host and around the slot that shows the text", () => {
@@ -162,7 +162,7 @@ test("item mode gets the link on a new key press while it has the focus, and not
   const page = fake_page();
   const link = page.link("a");
   page.follow();
-  page.follow(link);
+  page.follow(link, true);
   assert.throws(() => page.host.match_target_!(), { message: "" });
   page.facts.pressed++;
   assert.equal(page.host.match_target_!(), link);
@@ -283,4 +283,122 @@ test("a later press gets the target each time it asks, and so does a macro step 
   // A macro steps on with no key pressed.
   page.follow(page.link("b"));
   assert.ok(page.host.match_target_!());
+});
+
+const plain_text = (page: ReturnType<typeof fake_page>) => ({ parentNode: page.box("span"), ownerDocument: globalThis.document });
+const outcome_of = (waiting: unknown) => Promise.resolve(waiting).then((target) => ({ target }), (error: Error) => ({ refused: error.message }));
+
+// An Enter of item mode that waits on match A, whose answer `answer_a` gives.
+function enter_waiting_on_a() {
+  const page = fake_page();
+  page.facts.mode = "item";
+  const a = page.control("a", { native: true });
+  page.follow(plain_text(page));
+  page.facts.pressed++;
+  const waiting = outcome_of(page.host.match_target_!());
+  const { take, end } = page.asked[0]!;
+  return { page, a, waiting, answer_a: () => (take(a, () => void (page.facts.focused = a)), end()), fail_a: end };
+}
+const next_turn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("an Enter that waits for a match does nothing once n moved on, whichever answer comes first", async () => {
+  for (const order of ["a link", "newer first", "older first", "older never"]) {
+    const { page, waiting, answer_a, fail_a } = enter_waiting_on_a();
+    const b = page.control("b", { native: true });
+    if (order === "a link") page.follow(page.link("b_link"));
+    else page.follow(plain_text(page));
+    if (order === "newer first") b.answer();
+    if (order === "older never") (b.answer(), fail_a());
+    else answer_a();
+    await next_turn();
+    if (order === "older first") b.answer();
+    assert.deepEqual(await waiting, { refused: "" }, order);
+    assert.equal((page.facts.focused as { name: string }).name, order === "a link" ? "b_link" : "b", order);
+  }
+});
+
+test("an Enter that waits for a match does nothing once j, Escape or a new mode came, and the next Enter is the item's", async () => {
+  const overtakes: [string, (page: ReturnType<typeof fake_page>) => void][] = [
+    ["j or Escape", (page) => void (page.host.match_target_ = undefined)],
+    ["a new mode", (page) => void (page.facts.may_focus = false)],
+    ["a click on another control", (page) => void (page.facts.focused = page.control("other"))],
+  ];
+  for (const [name, overtake] of overtakes) {
+    const { page, a, waiting, answer_a } = enter_waiting_on_a();
+    overtake(page);
+    answer_a();
+    assert.deepEqual(await waiting, { refused: "" }, name);
+    assert.notEqual(page.facts.focused, a, name);
+    assert.equal(page.host.match_target_, undefined, name);
+  }
+});
+
+test("a new Enter after the n waits for the newer match and gets its target", async () => {
+  const { page, waiting, answer_a } = enter_waiting_on_a();
+  page.follow(plain_text(page));
+  page.facts.pressed++;
+  const second = outcome_of(page.host.match_target_!());
+  answer_a();
+  const b = page.control("b", { native: true });
+  b.answer();
+  assert.deepEqual(await waiting, { refused: "" });
+  assert.deepEqual(await second, { target: b });
+});
+
+test("when the hints bundle never answers, a waiting Enter falls back to the item", async () => {
+  const { waiting, fail_a } = enter_waiting_on_a();
+  fail_a();
+  assert.deepEqual(await waiting, { target: undefined });
+});
+
+test("a late answer leaves the focus on a control the user took meanwhile", () => {
+  const page = fake_page();
+  page.follow(plain_text(page));
+  const other = (page.facts.focused = page.control("other", { native: true }));
+  page.control("a", { native: true }).answer();
+  assert.equal(page.facts.focused, other);
+});
+
+test("the blur that plain text gives an old link does not count as a focus change", () => {
+  const page = fake_page();
+  page.follow(page.link("old"));
+  page.follow(plain_text(page));
+  const target = page.control("a", { native: true });
+  target.answer();
+  assert.equal(page.facts.focused, target);
+});
+
+test("a dropped answer that no Enter waits for leaves no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const note = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", note);
+  try {
+    const page = fake_page();
+    page.follow(plain_text(page));
+    page.follow(plain_text(page));
+    for (const { take, end } of page.asked) (take(page.control("a", { native: true }), () => {}), end());
+    await next_turn();
+    await next_turn();
+  } finally {
+    process.off("unhandledRejection", note);
+  }
+  assert.deepEqual(unhandled, []);
+});
+
+test("an Enter that waits does nothing when n lands between its match's answer and the end of the request", async () => {
+  for (const found of ["a target", "plain text"]) for (const newer of ["a link", "a pending match"]) {
+    const { page, a, waiting, fail_a } = enter_waiting_on_a();
+    if (found === "a target") page.asked[0]!.take(a, () => void (page.facts.focused = a));
+    else page.asked[0]!.take();
+    page.follow(newer === "a link" ? page.link("b") : plain_text(page));
+    fail_a();
+    assert.deepEqual(await waiting, { refused: "" }, `${found}, ${newer}`);
+  }
+});
+
+test("an Enter that waits gets the item when its own match is plain text", async () => {
+  const { page, waiting, fail_a } = enter_waiting_on_a();
+  page.asked[0]!.take();
+  fail_a();
+  assert.deepEqual(await waiting, { target: undefined });
 });

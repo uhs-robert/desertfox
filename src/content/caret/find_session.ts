@@ -119,6 +119,10 @@ export function create_find(host: Host, deps: FindDeps) {
   let shown_mark: SelectionMark = [];
   let highlighted = false;
   let last: { query: string; direction: Direction } | undefined;
+  // Whether the latest search to end keeps its match: Enter ended it, and no Escape came since.
+  let keeps_match = false;
+  // Ends the wait of the latest ended search for its scan and for the store of its query, which both go on.
+  let stop_waiting = () => {};
   // Bumped by each `step` that has to scan again, so an older scan does not paint over a newer one.
   let step_generation = 0;
   // Presses of `n` and `N` run one after the other, so each moves one match. A press that ran beside another would cancel it through `step_generation`.
@@ -311,22 +315,24 @@ export function create_find(host: Host, deps: FindDeps) {
       const open = live;
       if (!open) return Promise.resolve();
       if (open.finished) return open.finished;
+      keeps_match = keep;
       if (!keep) open.generation_++;
+      const escaped = new Promise<void>((resolve) => (stop_waiting = resolve));
       open.finished = (async () => {
-        if (keep) await open.pending;
+        if (keep) await Promise.race([open.pending, escaped]);
         // Enter commits the pattern, so the text fallback that was skipped while typing runs now.
         const text_fallback_skipped = open.timed_out_ === open.text || compile_query(open.text)?.fallback === "costly";
         // A timeout of the last run wins over older results of the same text, which stay on the page only while typing.
         const found_is_current = open.found?.query === open.text && open.timed_out_ !== open.text;
-        if (keep && live === open && !found_is_current && text_fallback_skipped) await run_update(open, open.text, ++open.generation_, () => {}, true);
+        if (keeps_match && live === open && !found_is_current && text_fallback_skipped) await Promise.race([run_update(open, open.text, ++open.generation_, () => {}, true), escaped]);
         // A new search may have begun while the scan finished, and it owns the page now.
         if (live !== open) return;
         live = undefined;
-        if (!keep) drop_highlights();
+        if (!keeps_match) drop_highlights();
         // Before the query is stored, so a quick second Enter finds the link focused.
-        if (open.found?.query === open.text) stand_on(open.found, keep, line_holds_mode);
-        else if (keep) drop_highlights();
-        if (open.text !== "") await remember(open.text, open.direction);
+        if (open.found?.query === open.text) stand_on(open.found, keeps_match, line_holds_mode);
+        else if (keeps_match) drop_highlights();
+        if (open.text !== "") await Promise.race([remember(open.text, open.direction), escaped]);
       })();
       return open.finished;
     },
@@ -366,13 +372,18 @@ export function create_find(host: Host, deps: FindDeps) {
       return done;
     },
 
-    // Escape in normal mode: the highlights go, and the search keeps its place.
-    // Cancelled when it took highlights off.
+    // Escape in normal mode: the highlights go, and the search keeps its place. While the search that Enter ended still scans, it ends at once, as if Escape had closed the line, and the late scan changes nothing.
+    // Cancelled when it took highlights off or stopped a scan.
     clear(): Outcome | undefined {
-      if (!highlighted || live) return undefined;
+      keeps_match = false;
+      stop_waiting();
+      if (live?.finished) live.generation_++;
+      else if (!highlighted || live) return undefined;
       drop_highlights();
       return CANCELLED;
     },
+
+    keeps_match_: (): boolean => keeps_match,
 
     // True while the line is open or a match stays for `n`, `N` and a new session to go on from.
     uses_page_text_: (): boolean => live !== undefined || shown !== undefined,

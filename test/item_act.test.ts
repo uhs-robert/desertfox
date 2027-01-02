@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkbox_in } from "../src/content/item_act/checkbox.ts";
+import { create_match_target } from "../src/content/caret/match_target.ts";
 import { toggle_media_in } from "../src/content/item_act/media.ts";
 import { fold_control_in, toggle_control_in } from "../src/content/item_act/fold.ts";
 
@@ -479,4 +480,51 @@ test("what a page search found stands in for the item's link, and for the item o
   assert.deepEqual([held.sent, held.outcome], [[], ""]);
   const none = await run_open("open_background", "item", { addresses: ["https://a/"], from: 0, to: 0 }, () => undefined);
   assert.deepEqual(none.sent, [{ url: "https://a/", where: "background" }]);
+});
+
+// The real item actions and the real search target on one host: the key is pressed while the hints bundle still looks, and then something newer drops its answer.
+async function press_then_drop(id: string, args: Record<string, unknown>, drop: "j" | "n" | "click") {
+  const log: string[] = [];
+  const own_document = { activeElement: null as unknown, documentElement: { querySelectorAll: () => [] }, addEventListener() {}, removeEventListener() {} };
+  const control = (name: string, ...kinds: string[]) => ({ name, tabIndex: 0, labels: [], matches: (selector: string) => kinds.some((kind) => selector.includes(kind)), checkVisibility: () => true, getClientRects: () => [{}], focus: () => void log.push(`focus ${name}`), click: () => void log.push(`click ${name}`) });
+  const box = control("box", 'input[type="checkbox"]', "input,");
+  const link = control("link", "a[href]");
+  const item = { matches: () => false, contains: () => false, querySelectorAll: (selector: string) => [box, link].filter((own) => own.matches(selector)) };
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<void>>();
+  const answers: (() => void)[] = [];
+  const facts = { focused: null as unknown, pressed: 0 };
+  const host = {
+    register_handler_: (command: string, handler: never) => void handlers.set(command, handler),
+    run_command_: (command: string, _bundle: string, call: { take: (...taken: unknown[]) => void }) => {
+      if (command === "item.current") return Promise.resolve(call.take(item, link));
+      if (command !== "hint.target") return Promise.resolve();
+      return new Promise((resolve) => answers.push(() => (call.take(control("target", "button"), () => void log.push("focus target")), resolve({ ok: true }))));
+    },
+    get_mode: () => "item",
+    focused_: () => facts.focused,
+    is_editable_: () => false,
+    pressed_keys_: () => facts.pressed,
+    match_target_: undefined as unknown,
+  };
+  Object.assign(globalThis, { document: own_document, window: { desertfox_host: host, addEventListener() {} } });
+  await import(`${new URL("../src/content/item_act/main.ts", import.meta.url).href}?drop_${Math.random()}`);
+  const follow = create_match_target(host as never, () => {});
+  const land = () => follow({ ownerDocument: own_document } as never, () => true);
+  land();
+  facts.pressed++;
+  const outcome = handlers.get(id)!(args).then(() => "ok", (error: Error) => error.message);
+  await new Promise((resolve) => setImmediate(resolve));
+  if (drop === "j") host.match_target_ = undefined;
+  else if (drop === "n") land();
+  else facts.focused = control("other", "button");
+  answers[0]!();
+  return { log, outcome: await outcome };
+}
+
+test("Space and Tab still act on their item when j, n or a click drops the search's answer, and only Enter and Ctrl+Enter do nothing", async () => {
+  for (const drop of ["j", "n", "click"] as const) {
+    assert.deepEqual(await press_then_drop("page.item_action", { action: "toggle" }, drop), { log: ["focus box", "click box"], outcome: "ok" }, `Space, ${drop}`);
+    assert.deepEqual(await press_then_drop("page.item_focus", { direction: "next" }, drop), { log: ["focus box"], outcome: "ok" }, `Tab, ${drop}`);
+    for (const action of ["open", "open_background"]) assert.deepEqual(await press_then_drop("page.item_action", { action }, drop), { log: [], outcome: "" }, `${action}, ${drop}`);
+  }
 });

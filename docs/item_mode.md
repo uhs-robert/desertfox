@@ -90,6 +90,8 @@ A page does not start in item mode after you have pressed a key or clicked in it
 
 When a `/` or `?` search, or `n`, `N`, `*` or `#`, lands on a link, a button or anything else `f` can click, the box moves onto it and `Enter` clicks it instead of the item's link. `Shift+Enter` and `Ctrl+Enter` open a link in a background tab. `j`, `k` or another item move takes the box back to the items, starting from the item that holds the match, and `Enter` opens the boxed item again. A move that only scrolls past the last item leaves the box where it is.
 
+The search leaves out two things. An element that only takes the focus, such as a whole panel, is not a target. Neither is text on a disabled button, even inside a card that `f` can click.
+
 When the match is in nothing you can click, `Enter` opens the item the box was on last. `Escape` on the search line does the same. `Escape` after the search leaves item mode, as it always does.
 
 ## Site rows
