@@ -46,6 +46,8 @@ if (!item_act.desertfox_item_act_ready && host) {
   window.addEventListener(
     "keydown",
     (event) => {
+      // The page's own click handler can send keydowns while the real key is still down.
+      if (!event.isTrusted) return;
       // A press in an IME is heard here but not counted.
       if (!event.repeat) acted_at = undefined;
       // Firefox clicks on these two only, and another key's repeats can come from a frame that held the focus before.

@@ -262,9 +262,9 @@ async function run_open(action: string, mode: "item" | "item_visual", range: { a
   await import(`${new URL("../src/content/item_act/main.ts", import.meta.url).href}?open_${Math.random()}`);
   const outcome = await handlers.get("page.item_action")!({ action }, repeat).then(() => "ok", (error: Error) => error.message);
   // A keydown that content.js passed on. Answers whether the page and Firefox still get it.
-  const passes_on = (key: string, repeat_of_held: boolean): boolean => {
+  const passes_on = (key: string, repeat_of_held: boolean, isTrusted = true): boolean => {
     let kept = true;
-    for (const listener of listeners) listener({ key, repeat: repeat_of_held, preventDefault: () => (kept = false), stopImmediatePropagation: () => {} } as unknown as KeyboardEvent);
+    for (const listener of listeners) listener({ key, repeat: repeat_of_held, isTrusted, preventDefault: () => (kept = false), stopImmediatePropagation: () => {} } as unknown as KeyboardEvent);
     return kept;
   };
   return { sent, events, outcome, presses, passes_on };
@@ -284,6 +284,13 @@ test("a press that content.js neither counts nor takes, as in an IME, ends the s
   const { passes_on } = await run_open("open_background", "item", ONE_LINK);
   assert.equal(passes_on("Process", false), true);
   assert.equal(passes_on("Enter", true), true);
+});
+
+test("a keydown the page sends itself neither ends the swallowing nor is swallowed", async () => {
+  const { passes_on } = await run_open("open_background", "item", ONE_LINK);
+  assert.equal(passes_on("Enter", false, false), true);
+  assert.equal(passes_on("Enter", true, false), true);
+  assert.equal(passes_on("Enter", true), false);
 });
 
 test("the swallowing leaves presses, the repeats of other keys and a page with no action alone", async () => {
